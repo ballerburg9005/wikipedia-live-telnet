@@ -7,7 +7,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "telnet-server"))
 import multivac as ai
-from retrieval import Source, parse_results, parse_bing, validate_url, public_ip, extract_text, extract_links
+from retrieval import Source, parse_results, parse_bing, validate_url, public_ip, extract_text, extract_links, search_query, retrieve_evidence
 
 class RetrievalTests(unittest.TestCase):
     def test_private_urls_rejected(self):
@@ -30,6 +30,11 @@ class RetrievalTests(unittest.TestCase):
         html = '<main><a href="/chapter2">Next chapter</a><a href="http://127.0.0.1">Private</a><a href="#anchor">Anchor</a><a href="javascript:alert(1)">JS</a></main>'
         self.assertEqual(extract_links(html,"https://example.org/"),[("Next chapter","https://example.org/chapter2")])
 
+    def test_question_search_removes_instructions(self):
+        self.assertEqual(search_query("What year was the Osborne 1 released? Answer in one sentence."), "Osborne 1 released")
+        self.assertEqual(search_query("https://example.org/"), "https://example.org/")
+        self.assertIn("Osborne 1", search_query("What about weight?", [{"speaker":"You","text":"Osborne 1 release"}]))
+
 class AITests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         ai.MODEL_CALLS.clear()
@@ -47,28 +52,28 @@ class AITests(unittest.IsolatedAsyncioTestCase):
         context = ("unrelated sentence " * 15000) + "The Xenon backup controller was developed in 1982."
         self.assertIn("Xenon backup controller", ai.relevant_context(context,"Xenon backup controller"))
     async def test_retrieval_required_and_structured(self):
-        async def retrieve(query):
+        async def retrieve(query, history=()):
             self.assertEqual(query, "test")
             return [Source("Example", "https://example.com/", "Evidence")]
         async def stream(config, messages):
             self.assertIn("Evidence", messages[-1]["content"])
             yield "Answer [1]"
-        with patch.object(ai,"retrieve",retrieve), patch.object(ai,"stream_model",stream):
+        with patch.object(ai,"retrieve_evidence",retrieve), patch.object(ai,"stream_model",stream):
             await self.service.answer({"new_question":"test"},self.emit)
         self.assertEqual([e[0] for e in self.events], ["status","status","delta","delta"])
         self.assertIn("https://example.com/",self.events[-1][1])
     async def test_provider_failure_returns_sources(self):
-        async def retrieve(query):
+        async def retrieve(query, history=()):
             return [Source("Example", "https://example.com/", "Evidence")]
         async def stream(config, messages):
             raise ai.ProviderError("AI unavailable.")
             yield ""
-        with patch.object(ai,"retrieve",retrieve), patch.object(ai,"stream_model",stream):
+        with patch.object(ai,"retrieve_evidence",retrieve), patch.object(ai,"stream_model",stream):
             await self.service.answer({"new_question":"test"},self.emit)
         self.assertIn("error",[e[0] for e in self.events])
         self.assertTrue(any("Evidence" in e[1] for e in self.events))
     async def test_browse_does_not_spend_model_calls(self):
-        async def retrieve(query):
+        async def retrieve(query, history=()):
             return [Source("Example", "https://example.com/", "Evidence")]
         with patch.object(ai,"retrieve",retrieve), patch.object(ai,"stream_model", side_effect=AssertionError("should not call model")):
             results = await self.service.search("test")
@@ -76,10 +81,10 @@ class AITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ai.MODEL_CALLS),0)
     async def test_ai_cancel_releases_slot(self):
         entered = asyncio.Event()
-        async def retrieve(query):
+        async def retrieve(query, history=()):
             entered.set()
             await asyncio.Future()
-        with patch.object(ai,"retrieve",retrieve):
+        with patch.object(ai,"retrieve_evidence",retrieve):
             task = asyncio.create_task(self.service.answer({"new_question":"test"},self.emit))
             await entered.wait()
             task.cancel()

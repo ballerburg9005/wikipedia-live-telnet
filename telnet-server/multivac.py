@@ -12,7 +12,7 @@ import json
 import re
 import os
 import aiohttp
-from retrieval import retrieve
+from retrieval import retrieve, retrieve_evidence
 
 CONFIG_PATH = os.environ.get("SERVER_CONFIG_PATH", "server.cfg")
 MAX_CONCURRENT = 3
@@ -164,7 +164,7 @@ class Multivac:
                 return
             await emit("status", "Searching the internet...")
             try:
-                sources = await asyncio.wait_for(retrieve(question), 18)
+                sources = await asyncio.wait_for(retrieve_evidence(question, data.get("conversation", [])), 18)
             except (asyncio.TimeoutError, aiohttp.ClientError):
                 sources = []
             context = str(data.get("context", ""))

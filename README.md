@@ -78,8 +78,7 @@ paginated on every terminal. Very long link labels remain readable plain text.
 
 ## MULTIVAC
 
-The integrated read-only retrieval layer searches DuckDuckGo HTML with Bing
-as a fallback, extracts selected relevant passages, and then calls a model
+The integrated read-only retrieval layer extracts topic keywords from questions, searches DuckDuckGo HTML with Bing as a fallback, retrieves independent Wikipedia evidence and ranks relevant passages, and then calls a model
 once using the OpenAI-compatible API. It supplies article evidence from
 throughout a long article and includes source URLs in answers. Model/provider
 failure falls back to evidence excerpts. :web never calls the model.
