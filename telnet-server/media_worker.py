@@ -25,11 +25,13 @@ else:
         if im.width*im.height>12_000_000:
             raise ValueError('Image dimensions too large')
         im=ImageOps.exif_transpose(im).convert('RGB')
-        im.thumbnail((160,120))
+        small=sys.argv[1]=='image-tiny'
+        im.thumbnail((80,60) if small else (160,120))
         out=io.BytesIO()
-        im.save(out,format='JPEG',quality=45,optimize=True)
-        if len(out.getvalue())>12000:
-            out=io.BytesIO();im.thumbnail((100,75));im.save(out,format='JPEG',quality=35)
-        if len(out.getvalue())>12000:
+        im.save(out,format='JPEG',quality=30 if small else 45,optimize=True)
+        limit=3000 if small else 12000
+        if len(out.getvalue())>limit:
+            out=io.BytesIO();im.thumbnail((60,45) if small else (100,75));im.save(out,format='JPEG',quality=25 if small else 35)
+        if len(out.getvalue())>limit:
             raise ValueError('Frame too large')
         sys.stdout.buffer.write(out.getvalue())

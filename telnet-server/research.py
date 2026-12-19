@@ -8,6 +8,7 @@ import asyncio
 from collections import deque
 import time
 import configparser
+from email.utils import parsedate_to_datetime
 import json
 import re
 import os
@@ -36,6 +37,38 @@ TOOLS = [
 
 class ProviderError(Exception):
     pass
+
+class RateLimitedError(ProviderError):
+    def __init__(self,retry_after=None):
+        super().__init__("AI request limit reached. The source browser still works.")
+        self.retry_after=retry_seconds(retry_after)
+
+def retry_seconds(value):
+    # Respect HTTP Retry-After (seconds or HTTP date). A missing or malformed
+    # value earns a short cooldown rather than hammering a free API.
+    try:
+        delay=float(value)
+    except (TypeError,ValueError):
+        try:delay=parsedate_to_datetime(str(value)).timestamp()-time.time()
+        except (TypeError,ValueError,OverflowError):delay=60
+    if not (0<=delay<=86400*30):delay=60
+    return max(15,delay)
+
+def source_excerpt(source,question,limit=650):
+    """Extract directly from source; no model, no invented factual answer."""
+    from retrieval import search_query
+    terms=set(re.findall(r"\w{3,}",search_query(question).casefold()))
+    body=source.text[:60_000]
+    chunks=[re.sub(r"\s+"," ",chunk).strip() for chunk in re.split(r"\n+|(?<=[.!?])\s+",body) if chunk.strip()]
+    if not chunks:return "No readable source text."
+    scores=[len(terms & set(re.findall(r"\w{3,}",chunk.casefold()))) for chunk in chunks]
+    # Choose an informative sentence and surrounding original text. Retain
+    # publisher order; no synthesized claims or paraphrased evidence.
+    best=max(range(len(chunks)),key=lambda i:(scores[i],min(len(chunks[i]),120),-i))
+    text=" ".join(chunks[best:best+3])
+    if len(text)>limit:text=text[:limit].rsplit(" ",1)[0]+"..."
+    return text
+
 
 def load_config(path=CONFIG_PATH):
     cfg = configparser.ConfigParser(interpolation=None)
@@ -114,7 +147,7 @@ async def stream_model(cfg, messages, *, tools=None, tool_choice="auto"):
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(cfg["URI"], json=payload, headers=headers) as response:
             if response.status == 429:
-                raise ProviderError("AI request limit reached. Please try later.")
+                raise RateLimitedError(response.headers.get("Retry-After"))
             if response.status != 200:
                 raise ProviderError("AI provider unavailable.")
             seen = False
@@ -252,6 +285,7 @@ class ResearchService:
     def __init__(self, config):
         self.config = config
         self.slots = asyncio.Semaphore(MAX_CONCURRENT)
+        self.model_cooldown_until=0.0
 
     async def search(self, query):
         from knowledge import route_query, science_search, open_fulltext, read_feed, doi_lookup
@@ -317,6 +351,8 @@ class ResearchService:
             try:
                 if not self.config["API_KEY"] and "openrouter.ai" in self.config["URI"]:
                     raise ProviderError("AI key not configured.")
+                if time.monotonic()<self.model_cooldown_until:
+                    raise ProviderError("Free model cooling down. Browse the retrieved evidence below.")
                 if not allow_model_call(self.config):
                     raise ProviderError("Local model request limit reached.")
                 messages = make_messages(data, sources, self.config["SYSTEM_TEXT"])
@@ -361,10 +397,12 @@ class ResearchService:
                             if attempt or (isinstance(exc, ProviderError) and "limit" in str(exc).lower()):
                                 raise
             except (ProviderError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                if isinstance(exc,RateLimitedError):
+                    self.model_cooldown_until=max(self.model_cooldown_until,time.monotonic()+exc.retry_after)
                 message = str(exc) if isinstance(exc, ProviderError) else "AI provider timed out."
                 await emit("error", message + " Retrieved sources:")
                 for i, source in enumerate(sources, 1):
-                    await emit("delta", f"\n[{i}] {source.title}: {source.text[:300]}")
+                    await emit("delta", f"\n[{i}] {source.title} (source extract): {source_excerpt(source,question,650 if i<=4 else 300)}")
                 if not sources and context:
                     await emit("delta", "\nArticle excerpt:\n" + relevant_context(context, question, 1200))
             if sources:

@@ -257,3 +257,53 @@ copy check (two attempts; uppercase or lowercase accepted). It stops casual
 random-input scanners but is deliberately not a strong security boundary.
 `captcha_disabled=true` is still available for private deployments. Public
 Telnet is not encrypted, so never enter secrets or confidential information.
+
+### Automatic second monitor (no capture-log handling)
+
+The optional companion runs on your own **modern computer or Raspberry Pi**,
+not on the public gateway. It is a transparent, loopback-only Telnet proxy
+that extracts verified picture frames and replaces the base64 payload in the
+terminal with a short receipt; regular Telnet negotiation, input and screen
+controls pass unchanged. The companion monitor automatically displays the
+latest picture. No additional port is exposed on the public server.
+
+From the repository root:
+
+    python tools/rnet_proxy.py
+
+Open `http://127.0.0.1:2324` on the second monitor and connect your preferred
+terminal to `telnet 127.0.0.1 2323`. It forwards to telnet.wiki.gd:23. One local
+terminal session at a time. For other hosts use `--host` and `--port`.
+In a picture preview press `f` for the normal JPEG or `t` for the tiny image
+(max 80x60, 3,000 JPEG bytes). `:tinyframe <URL>` works directly, too.
+A tiny image's base64 adds about a third to the byte count; no binary escape
+protocol is needed. A normal Telnet client without the companion still works
+and can capture the frame for offline decoding instead.
+
+For the SSTV demonstration, install the optional companion dependencies:
+
+    python -m pip install Pillow pysstv
+    python tools/rnet_proxy.py --robot36
+
+The local picture monitor offers a Play Robot36 button once the audio is
+ready. Put a phone with an SSTV decoder near a speaker or connect a separate
+sound input to the receiver. This is not a raw modem or radio implementation;
+no audio is carried by the Telnet session. No images or audio are retained
+by the proxy after it exits. It binds exclusively to localhost and does not
+serve files or accept remote commands. This companion is designed for a
+modern host; ESP32-native image parsing remains a possible later extension.
+
+### Free AI and multi-architecture checks
+
+If the free provider sends a rate-limit response, the gateway respects its
+Retry-After interval (or briefly cools down if none is supplied). During
+cooldown, live public-source retrieval continues without consuming another
+model call. Extracts are clearly labeled; there is no invented substitute
+answer. Press `s` on an answer to open the numbered source menu and read
+sources without using AI quota. No paid fallback is enabled.
+
+The container-architecture GitHub Actions workflow builds each of amd64,
+arm64 and arm/v7, loads each image into the test runner, then runs offline
+TCP terminal and media decoder checks. The ARM jobs use QEMU CPU emulation;
+this does not represent full vintage computer or Windows 1 hardware emulation.
+The workflow does not push images or need Docker Hub credentials.

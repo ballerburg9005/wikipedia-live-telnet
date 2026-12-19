@@ -121,6 +121,8 @@ def epmc_source(item):
         if target and not any(target == v for _, v in links):
             link = valid_link("Full text: " + plain(entry.get("site") or entry.get("documentStyle") or "publisher", 80), target)
             if link:
+                if str(entry.get("documentStyle", "")).lower()=="pdf":
+                    link=(link[0]+" (PDF text)",":pdf "+link[1])
                 links.append(link)
     return Source(title, url, text, links, published=date, kind="paper")
 

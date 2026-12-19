@@ -946,6 +946,23 @@ async def show_home(writer):
         writer.write(line+"\r\n")
     await writer.drain()
 
+def answer_sources(reply):
+    """Extract the final numbered source list for read-only navigation."""
+    from retrieval import validate_url
+    footer=reply.rpartition("\n\nSources:\n")
+    if not footer[1]:return []
+    links=[];seen=set()
+    for line in footer[2].splitlines()[:8]:
+        match=re.fullmatch(r"\[(\d+)\] (.{1,400}) — (https?://[^\s]{1,1500})",line)
+        if not match:continue
+        url=match[3]
+        try:validate_url(url)
+        except (ValueError,TypeError):continue
+        if url not in seen:
+            seen.add(url);links.append((match[2],url))
+    return links
+
+
 async def show_ai_conversation_overlay(
     conf, writer, reader, article_text, article_page,
     user_id, line_width, page_size, is_top_level=False,
@@ -975,8 +992,16 @@ async def show_ai_conversation_overlay(
         conversation=conversation[-24:]
         lines=wrap_block_of_text(["You: "+question,"",*("AI: "+reply).splitlines()],line_width)
         state={}
+        links=answer_sources(reply)
+        keys={"b":"transcript"}
+        if links:keys["s"]="sources"
         while True:
-            result=await paginate(lines,writer,reader,page_size,enter_label="ask",state=state,extra_keys={"b":"transcript"},extra_hint="b:chat")
+            result=await paginate(lines,writer,reader,page_size,enter_label="ask",state=state,extra_keys=keys,extra_hint="b:chat"+(" s:src" if links else ""))
+            if result=="sources":
+                selected=await select_option([label for label,_ in links],writer,reader,page_size,"Research sources")
+                if selected=="superquit":return True
+                if isinstance(selected,int) and await browse_web(conf,writer,reader,links[selected][1],line_width,page_size):return True
+                continue
             if result=="transcript":
                 transcript=[]
                 for _,speaker,txt in conversation: transcript.extend([*(speaker+": "+txt).splitlines(),""])
@@ -1456,15 +1481,20 @@ async def show_archive(conf,writer,reader,query,width,page_size):
                 if await browse_web(conf,writer,reader,source.url,width,page_size): return True
             elif await browse_source(conf,writer,reader,source,width,page_size): return True
 
-async def show_picture(writer,reader,url,width,page_size,send=False):
+async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False):
     writer.write("Receiving reduced picture...\r\n"); await writer.drain()
-    jpeg=await picture(url)
+    jpeg=await picture(url,tiny=tiny)
     if not jpeg:
         writer.write("Picture unavailable or too large.\r\n"); await writer.drain(); return False
     if not send:
-        result=await paginate(["PICTURE / MONO PREVIEW",*preview_lines(jpeg,width,page_size*2),"", "f: transmit printable JPEG frame", "Use a capture log and companion decoder."],writer,reader,page_size,enter_label="back",extra_keys={"f":"frame"},extra_hint="f:frame")
-        if result!="frame":return result is True
-    writer.write("Capture output in a log for the companion decoder.\r\n")
+        result=await paginate(["PICTURE / MONO PREVIEW",*preview_lines(jpeg,width,page_size*2),"", "f: normal frame  t: tiny frame", "Use the companion or a capture log."],writer,reader,page_size,enter_label="back",extra_keys={"f":"frame","t":"tiny"},extra_hint="f:frame t:tiny")
+        if result not in ("frame","tiny"):return result is True
+        if result=="tiny":
+            from media_station import tiny_picture
+            jpeg=await tiny_picture(jpeg)
+            if not jpeg:
+                writer.write("Tiny picture unavailable.\r\n");await writer.drain();return False
+    writer.write(f"Picture frame: {len(jpeg)} JPEG bytes. Capture log or companion.\r\n")
     for line in frame_lines(jpeg,min(64,width)):
         writer.write(line+"\r\n"); await writer.drain()
     writer.write("Frame complete. Enter:back "); await writer.drain()
@@ -1549,12 +1579,12 @@ async def run_shell(reader, writer):
                     await show_market(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 elif c in (":archive",":kiwix"):
                     await show_archive(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
-                elif c in (":image",":frame"):
+                elif c in (":image",":frame",":tinyframe"):
                     url=cmd.partition(" ")[2].strip()
                     if not url:
                         writer.write("Public JPEG/PNG/GIF/WebP URL: "); await writer.drain()
                         url=(await read_line_custom(writer,reader)).strip()
-                    if url: await show_picture(writer,reader,url,article_width,page_size,send=c==":frame")
+                    if url: await show_picture(writer,reader,url,article_width,page_size,send=c in (":frame",":tinyframe"),tiny=c==":tinyframe")
                 elif c==":brief":
                     await show_brief(CONF,writer,reader,article_width,page_size)
                 elif c in (":web",":news",":pubmed",":science",":papers",":arxiv",":paper",":feed",":pdf",":doi"):
@@ -1610,7 +1640,7 @@ async def run_shell(reader, writer):
                         continue
                     shell_mode = "wiki"
                 elif c == ":help":
-                    await paginate(wrap_block_of_text(HOME_LINES+["", "READER: h/l page, j/k select, Enter links, q back, w exit, r redraw, i image, a AI (Wikipedia).", "AI: :ai question; Enter follow-up, b transcript, q back, w exit; c cancel during generation.", "MARKET: :market gold; d session, v or 7 for seven days.", "DOCUMENT: :doi identifier, :pdf public URL.", "PICTURE: :image URL preview, f transmit, :frame URL printable JPEG (save log).", "HISTORY: Up/Down recall, Tab complete; :history or :again on plain terminals.", "Full manual: github.com/ballerburg9005/wikipedia-live-telnet"],article_width),writer,reader,page_size,enter_label="back")
+                    await paginate(wrap_block_of_text(HOME_LINES+["", "READER: h/l page, j/k select, Enter links, q back, w exit, r redraw, i image, a AI (Wikipedia).", "AI: :ai question; Enter follow-up, b transcript, s sources, q back, w exit; c cancel during generation.", "MARKET: :market gold; d session, v or 7 for seven days.", "DOCUMENT: :doi identifier, :pdf public URL.", "PICTURE: :image URL preview; f normal, t tiny. :frame or :tinyframe URL; use companion or capture log.", "HISTORY: Up/Down recall, Tab complete; :history or :again on plain terminals.", "Full manual: github.com/ballerburg9005/wikipedia-live-telnet"],article_width),writer,reader,page_size,enter_label="back")
                 else:
                     try:
                         writer.write("[Unknown command]\r\n")

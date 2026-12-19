@@ -1,0 +1,44 @@
+name: Build and smoke test container architectures
+on:
+  push:
+    branches: [main, master, 'dev/**']
+    paths:
+      - 'telnet-server/**'
+      - 'tests/**'
+      - 'tools/**'
+      - '.github/workflows/container-architectures.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64, linux/arm/v7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v4
+        if: matrix.platform != 'linux/amd64'
+        with:
+          platforms: arm64,arm
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: ./telnet-server
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          tags: rnet-container:smoke
+      - name: Offline Telnet and media smoke in built image
+        run: |
+          docker run --rm --platform '${{ matrix.platform }}' --network none \
+            --cap-drop ALL --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges \
+            -v "$PWD/tests:/tests:ro" -v "$PWD/tools:/tools:ro" \
+            -e PYTHONPATH=/app:/tests:/tools --entrypoint python rnet-container:smoke \
+            -m unittest -v test_gateway.TCPTests.test_raw_legacy_then_modern \
+            test_stations.StationTests.test_pdf_extraction \
+            test_stations.StationTests.test_image_worker_roundtrip \
+            test_companion.CompanionTests.test_tiny_picture

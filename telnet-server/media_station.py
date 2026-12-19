@@ -12,7 +12,7 @@ import aiohttp
 from bs4 import BeautifulSoup
 from retrieval import Source, validate_url, web_session
 
-_slots=asyncio.Semaphore(2)
+_slots=asyncio.Semaphore(1) # one decoder fits the 512 MiB live container budget
 PDF_MAX=8*1024*1024
 IMAGE_MAX=4*1024*1024
 WORKER=str(Path(__file__).with_name('media_worker.py'))
@@ -84,13 +84,19 @@ async def read_pdf(url):
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
         return []
 
-async def picture(url):
+async def picture(url,tiny=False):
     if _slots.locked(): return None
     try:
         async with _slots:
             data,_=await download(url,'image')
-            return await run_worker(data,'image')
+            return await run_worker(data,'image-tiny' if tiny else 'image')
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError): return None
+
+async def tiny_picture(jpeg):
+    if _slots.locked():return None
+    try:
+        async with _slots:return await run_worker(jpeg,'image-tiny')
+    except (OSError,ValueError,asyncio.TimeoutError):return None
 
 def image_links(html,base):
     soup=BeautifulSoup(html,'html.parser'); out=[]; seen=set()
