@@ -144,7 +144,7 @@ repeats it. History is not shared with other users or written to disk.
   feed and selects stories. Feed-provided article text is usable when a website
   blocks retrieval. Returning to results or links preserves the selection.
 - `:pubmed artefin`, `:web artefin pubmed`, `:web pubmed artefin`: direct
-  PubMed-indexed Europe PMC records with authors, abstracts, PMID, DOI and
+  NCBI PubMed records (Europe PMC fallback) with authors, abstracts, PMID, DOI and
   open-access full-text links where available.
 - `:paper 30853893`, `:paper PMC6396024`: open a known paper. Enter opens
   the link menu; choose "Read open-access full text (PMC)" to retrieve the

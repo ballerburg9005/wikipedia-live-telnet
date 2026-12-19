@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+import time
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit, parse_qs, quote, urljoin
 from dataclasses import replace
@@ -12,6 +13,18 @@ from retrieval import Source, fetch, web_session, validate_url, parse_feed, extr
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 ARXIV = "https://export.arxiv.org/api/query"
 CROSSREF = "https://api.crossref.org/works"
+NCBI = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
+_rate_locks = {}
+_last_request = {}
+
+async def paced(service, delay):
+    # Keep public index access within provider rate guidelines per process.
+    lock = _rate_locks.setdefault(service, asyncio.Lock())
+    async with lock:
+        wait = delay - (time.monotonic() - _last_request.get(service, 0))
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _last_request[service] = time.monotonic()
 MAX_PAPERS = 12
 FEEDS = [
     ("ScienceDaily - Science news", "https://www.sciencedaily.com/rss/top/science.xml"),
@@ -53,7 +66,7 @@ def route_query(query):
                 return "paper", p.path.strip("/")
             if p.path in ("", "/") and parse_qs(p.query).get("term"):
                 return "pubmed", parse_qs(p.query)["term"][0]
-        if host in ("pmc.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov", "www.ebi.ac.uk"):
+        if host in ("pmc.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "europepmc.org", "www.europepmc.org"):
             m = re.search(r"/(PMC\d{1,12})(?:/fullTextXML|/|$)", p.path, re.I)
             if m:
                 return "fulltext", m[1].upper()
@@ -105,6 +118,72 @@ def epmc_source(item):
                 links.append(link)
     return Source(title, url, text, links, published=date, kind="paper")
 
+def parse_pubmed(raw):
+    """Parse NCBI XML without loading an external DTD; keep completed records."""
+    if re.search(r"<!ENTITY",raw,re.I):
+        return []
+    result=[]
+    parser=ET.XMLPullParser(events=("end",))
+    def text(node,path):
+        x=node.find(path)
+        return "".join(x.itertext()).strip() if x is not None else ""
+    try:
+        for offset in range(0,len(raw),8192):
+            parser.feed(raw[offset:offset+8192])
+            for _,node in parser.read_events():
+                if node.tag != "PubmedArticle":
+                    continue
+                citation=node.find("MedlineCitation")
+                if citation is None:
+                    continue
+                art=citation.find("Article")
+                if art is None:
+                    continue
+                ids={x.attrib.get("IdType"):x.text or "" for x in node.findall(".//PubmedData/ArticleIdList/ArticleId")}
+                pid=text(citation,"PMID")
+                pmcid=ids.get("pmc","")
+                if not pid.isdigit():
+                    continue
+                authors=[]
+                for author in art.findall("AuthorList/Author")[:30]:
+                    name=" ".join(x for x in (text(author,"ForeName"),text(author,"LastName")) if x)
+                    authors.append(name or text(author,"CollectiveName"))
+                date=art.find("Journal/JournalIssue/PubDate")
+                date_text=" ".join(x for x in (text(date,"Year"),text(date,"Month"),text(date,"Day"),text(date,"MedlineDate")) if x) if date is not None else ""
+                paragraphs=[]
+                for para in art.findall("Abstract/AbstractText"):
+                    label=para.get("Label","")
+                    paragraphs.append((label+": " if label else "")+"".join(para.itertext()))
+                item={"title":text(art,"ArticleTitle"),"pmid":pid,"pmcid":pmcid,"doi":ids.get("doi",""),
+                      "authorString":", ".join(x for x in authors if x),"journalTitle":text(art,"Journal/Title"),
+                      "firstPublicationDate":date_text,"abstractText":" ".join(paragraphs),
+                      "pubTypeList":{"pubType":[p.text or "" for p in art.findall("PublicationTypeList/PublicationType")]}}
+                source=epmc_source(item)
+                if source:
+                    source.text="Indexed by PubMed (NCBI).\n"+source.text
+                    if re.fullmatch(r"PMC\d+",pmcid):
+                        source.links.insert(0,("Read open-access full text (PMC, if available)",EPMC+pmcid+"/fullTextXML"))
+                    result.append(source)
+                node.clear()
+                if len(result)>=MAX_PAPERS:
+                    return result
+    except ET.ParseError:
+        pass
+    return result
+
+async def ncbi_search(session,query,identifier=False):
+    if identifier:
+        ids=[query] if query.isdigit() else []
+    else:
+        await paced("ncbi",.4)
+        raw,_=await fetch(session,NCBI+"esearch.fcgi",{"db":"pubmed","term":query[:300],"retmode":"json","retmax":str(MAX_PAPERS),"tool":"wikipedia-live-telnet"})
+        ids=[str(x) for x in json.loads(raw).get("esearchresult",{}).get("idlist",[])[:MAX_PAPERS] if str(x).isdigit()]
+    if not ids:
+        return []
+    await paced("ncbi",.4)
+    raw,_=await fetch(session,NCBI+"efetch.fcgi",{"db":"pubmed","id":",".join(ids),"retmode":"xml","tool":"wikipedia-live-telnet"})
+    return parse_pubmed(raw)
+
 async def epmc_search(session, query, med=False, limit=MAX_PAPERS):
     if not query.strip():
         return []
@@ -144,6 +223,7 @@ async def arxiv_search(session, query, identifier=False, limit=6):
     else:
         # Literal words/phrase, not raw query syntax.
         params["search_query"] = 'all:"' + query[:260].replace('"'," ").strip() + '"'
+    await paced("arxiv",3.0)
     raw, _ = await fetch(session, ARXIV, params)
     return parse_arxiv(raw)
 
@@ -172,14 +252,23 @@ async def science_search(mode, query):
     async with web_session() as session:
         if mode=="paper":
             if re.fullmatch(r"\d{1,10}",query):
-                return await bounded(epmc_search(session,"EXT_ID:"+query,med=True,limit=1))
+                try:
+                    return await asyncio.wait_for(ncbi_search(session,query,identifier=True),10)
+                except (ValueError,ET.ParseError,aiohttp.ClientError,asyncio.TimeoutError):
+                    return await bounded(epmc_search(session,"EXT_ID:"+query,med=True,limit=1))
             if re.fullmatch(r"PMC\d{1,12}",query,re.I):
                 return await bounded(epmc_search(session,"PMCID:"+query.upper(),limit=1))
             return await bounded(arxiv_search(session,query,identifier=True,limit=1))
         if mode=="arxiv-id":
             return await bounded(arxiv_search(session,query,identifier=True,limit=1))
         if mode=="pubmed":
-            return await bounded(epmc_search(session,query,med=True))
+            try:
+                return await asyncio.wait_for(ncbi_search(session,query),16)
+            except (ValueError,ET.ParseError,aiohttp.ClientError,asyncio.TimeoutError,TypeError,KeyError):
+                result=await bounded(epmc_search(session,query,med=True))
+                for source in result:
+                    source.text="PubMed API unavailable; Europe PMC indexed-record fallback.\n"+source.text
+                return result
         if mode=="arxiv":
             return await bounded(arxiv_search(session,query))
         # Multi-index science search, interleave to expose diverse sources.
@@ -210,6 +299,8 @@ async def open_fulltext(pmcid):
     async with web_session() as session:
         for url,params in attempts:
             try:
+                if url==endpoint:
+                    await paced("pmc-oai",.4)
                 raw,_=await fetch(session,url,params)
                 soup=BeautifulSoup(raw,"html.parser")
                 article=soup.find("article")

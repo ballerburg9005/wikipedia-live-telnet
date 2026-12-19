@@ -261,7 +261,7 @@ class Multivac:
         async with self.slots:
             try:
                 if mode in ("pubmed","science","arxiv","paper","arxiv-id"):
-                    return await asyncio.wait_for(science_search(mode,term), 15)
+                    return await asyncio.wait_for(science_search(mode,term), 28)
                 if mode == "fulltext":
                     return await asyncio.wait_for(open_fulltext(term), 18)
                 if mode == "feed":

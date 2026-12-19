@@ -26,7 +26,7 @@ class KnowledgeTests(unittest.IsolatedAsyncioTestCase):
         async def fetch(session,url,params):
             self.assertEqual(params["query"],"SRC:MED AND (artefin)")
             return json.dumps({"resultList":{"result":[item]}}),url
-        with patch("knowledge.fetch",fetch):
+        with patch("knowledge.fetch",fetch), patch("knowledge.ncbi_search",side_effect=asyncio.TimeoutError):
             result=await science_search("pubmed","artefin")
         self.assertEqual(result[0].kind,"paper")
         self.assertIn("Cell survival abstract.",result[0].text)
@@ -112,3 +112,18 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
         result=await server.select_option(["One","Two","Three"],term,keyboard(b"\r\n"),term.body_rows,"",initial_index=2)
         self.assertEqual(result,2)
         self.assertIn(b"2. -> Three",w.data)
+
+class NativePubmedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_native_esearch_and_efetch(self):
+        async def fetch(session,url,params):
+            if url.endswith("esearch.fcgi"):
+                self.assertEqual(params["term"],"artefin")
+                return '{"esearchresult":{"idlist":["30853893"]}}',url
+            self.assertEqual(params["id"],"30853893")
+            return """<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>30853893</PMID><Article><ArticleTitle>Artefin study</ArticleTitle><Journal><Title>Journal</Title><JournalIssue><PubDate><Year>2019</Year></PubDate></JournalIssue></Journal><Abstract><AbstractText Label="METHODS">Study abstract</AbstractText></Abstract></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="pmc">PMC6396024</ArticleId><ArticleId IdType="doi">10.1234/test</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>""",url
+        async def no_wait(*args): pass
+        with patch("knowledge.fetch",fetch),patch("knowledge.paced",no_wait):
+            result=await science_search("pubmed","artefin")
+        self.assertIn("Indexed by PubMed",result[0].text)
+        self.assertIn("METHODS: Study abstract",result[0].text)
+        self.assertIn("PMC6396024/fullTextXML",result[0].links[0][1])

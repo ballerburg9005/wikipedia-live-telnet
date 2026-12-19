@@ -806,7 +806,7 @@ async def stream_ai_with_spinner_and_interrupts(
 async def browse_web(conf, writer, reader, query, line_width, page_size):
     """Read-only results browser; fetch selected articles, keep result cursor."""
     mode, term = route_query(query)
-    status = {"pubmed":"Searching PubMed via Europe PMC...", "science":"Searching science indexes...",
+    status = {"pubmed":"Searching PubMed...", "science":"Searching science indexes...",
               "arxiv":"Searching arXiv...", "feed":"Loading feed...", "paper":"Loading paper...",
               "fulltext":"Loading open-access full text...", "news":"Searching news..."}.get(mode,"Searching web...")
     writer.write(status+"\r\n")
