@@ -338,13 +338,11 @@ async def retrieve(query):
         async def enrich(source):
             # Google News RSS redirect links often resolve to a consent or JS
             # page, not the publisher. Preserve labeled headlines instead.
-            if not direct and urlsplit(source.url).hostname == "news.google.com":
-                return source
             try:
                 html, final = await fetch(session, source.url)
                 title, body = await asyncio.to_thread(extract_text, html, query)
                 candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher)
-                if not body or generic_page(final, title, body):
+                if not body or generic_page(final, title, body) or (not direct and urlsplit(final).hostname == "news.google.com"):
                     return source if not direct else None
                 if not direct and not relevance(candidate, query):
                     # Redirected to an unrelated article (rather than an
@@ -408,10 +406,22 @@ async def wiki_evidence(query):
             if not titles:
                 return []
             raw, _ = await fetch(session, base, {"action":"query", "format":"json","formatversion":"2",
-                   "titles":"|".join(titles), "prop":"extracts", "exintro":"1", "explaintext":"1", "exlimit":"2", "redirects":"1"})
+                   "titles":"|".join(titles), "prop":"extracts|extlinks", "exintro":"1", "explaintext":"1", "exlimit":"2", "ellimit":"12", "redirects":"1"})
             pages = json.loads(raw).get("query", {}).get("pages", [])
-            result = [Source(p["title"] + " (Wikipedia)", "https://en.wikipedia.org/wiki/" + quote(p["title"].replace(" ","_")), p.get("extract","")[:4000])
-                      for p in pages if p.get("extract")]
+            result = []
+            for page in pages:
+                if not page.get("extract"):
+                    continue
+                links = []
+                for link in page.get("extlinks", [])[:12]:
+                    url = link.get("url", "")
+                    try:
+                        validate_url(url)
+                    except ValueError:
+                        continue
+                    parsed = urlsplit(url)
+                    links.append(((parsed.hostname + parsed.path)[:120], url))
+                result.append(Source(page["title"] + " (Wikipedia)", "https://en.wikipedia.org/wiki/" + quote(page["title"].replace(" ","_")), page["extract"][:4000], links))
             return result
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError):
             return []

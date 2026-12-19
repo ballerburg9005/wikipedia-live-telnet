@@ -90,6 +90,8 @@ process-memory soft limits (each tool follow-up counts as another model call) de
 provider limits still apply. See https://openrouter.ai/docs/faq.
 The entire AI path runs in-process; no port 50000 or separate container.
 
+If all regular search engines return no relevant results, non-news searches offer labeled Wikipedia extracts and external links as a fallback. Direct URL loads remain independent of search.
+
 Search provider HTML changes, bot challenges, JS-rendered/login-protected
 sites or network failures may limit results. Retrieval restricts public
 HTTP(S) URLs, ports, DNS-resolved addresses, redirect count, response size

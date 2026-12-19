@@ -184,3 +184,13 @@ class AITests(unittest.IsolatedAsyncioTestCase):
         article=Source("AGI research and breakthroughs", "https://example.org/tech", "Artificial general intelligence project")
         self.assertEqual(deduplicate([coin,article],"AGI news",True),[article])
         self.assertEqual(deduplicate([coin],"AGI token price",True),[coin])
+
+    async def test_non_news_web_fallback_to_wikipedia(self):
+        async def empty(query): return []
+        async def wiki(query):
+            return [Source("Osborne 1 (Wikipedia)","https://en.wikipedia.org/wiki/Osborne_1","Osborne 1 computer history")]
+        with patch.object(ai,"retrieve",empty),patch.object(ai,"wiki_evidence",wiki):
+            result=await self.service.search("Osborne 1 computer history")
+            self.assertIn("Wikipedia fallback",result[0].text)
+            self.assertEqual(await self.service.search("AGI news"),[])
+            self.assertEqual(await self.service.search("https://example.org"),[])

@@ -12,7 +12,7 @@ import json
 import re
 import os
 import aiohttp
-from retrieval import retrieve, retrieve_evidence
+from retrieval import retrieve, retrieve_evidence, wiki_evidence, deduplicate
 
 CONFIG_PATH = os.environ.get("SERVER_CONFIG_PATH", "server.cfg")
 MAX_CONCURRENT = 3
@@ -215,7 +215,15 @@ class Multivac:
             raise ProviderError("MULTIVAC busy. Try again later.")
         async with self.slots:
             try:
-                return await asyncio.wait_for(retrieve(query), 18)
+                sources = await asyncio.wait_for(retrieve(query), 18)
+                if not sources and not re.search(r"https?://|\b(news|latest|recent|today|updates|current)\b", query, re.I):
+                    # A blocked web search should not fabricate results. Offer
+                    # clearly labeled encyclopedic evidence and external links
+                    # only for non-news keyword searches.
+                    sources = deduplicate(await asyncio.wait_for(wiki_evidence(query), 8), query)
+                    for source in sources:
+                        source.text = "Web search unavailable; Wikipedia fallback.\n" + source.text
+                return sources
             except (asyncio.TimeoutError, aiohttp.ClientError):
                 return []
 
