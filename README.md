@@ -84,8 +84,7 @@ throughout a long article and includes source URLs in answers. Model/provider
 failure falls back to evidence excerpts. :web never calls the model.
 
 Default model: `openrouter/free`. This is a moving pool of free models,
-not a guarantee of availability or answer quality. Administrators may pin
-another supported model. No paid model fallback is configured. Local
+not a guarantee of availability or answer quality. For final synthesis after tool calls, the default answer model is `google/gemma-4-31b-it:free` (configurable via `answer_model`); an invalid answer is retried once via the configured model route. Administrators may pin another supported model. No paid model fallback is configured. Local
 process-memory soft limits (each tool follow-up counts as another model call) default to 50 calls per rolling 24h and 20/minute;
 provider limits still apply. See https://openrouter.ai/docs/faq.
 The entire AI path runs in-process; no port 50000 or separate container.

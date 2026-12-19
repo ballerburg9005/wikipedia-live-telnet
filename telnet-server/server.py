@@ -831,7 +831,10 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
 
 async def browse_source(conf, writer, reader, source, width, page_size, depth=0):
     while True:
-        lines = wrap_block_of_text([source.title, source.url, "", *source.text.splitlines()], width)
+        # Opaque feed redirects can be hundreds of bytes. Put the useful
+        # content first, particularly on a narrow serial terminal.
+        parts = [source.title, "", *source.text.splitlines(), "", "Source URL:", source.url] if source.snippet_only else [source.title, source.url, "", *source.text.splitlines()]
+        lines = wrap_block_of_text(parts, width)
         result = await paginate(lines, writer, reader, page_size, enter_label="links" if source.links else "back")
         if result is True:
             return True

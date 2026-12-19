@@ -194,3 +194,19 @@ class AITests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Wikipedia fallback",result[0].text)
             self.assertEqual(await self.service.search("AGI news"),[])
             self.assertEqual(await self.service.search("https://example.org"),[])
+
+    async def test_bad_tool_syntax_retried_and_never_printed(self):
+        async def retrieve(query,history=()):
+            return [Source("Example","https://example.com/","Evidence")]
+        async def stream(config,messages,**kwargs):
+            if kwargs.get("tools"):
+                yield {"tool_calls":[{"id":"call_1","type":"function","function":{"name":"search_web","arguments":json.dumps({"query":"followup"})}}]}
+            elif config["MODEL_NAME"] == self.service.config["ANSWER_MODEL"]:
+                yield "<TOOLCALL>[search_web(query='wrong')]</TOOLCALL>"
+            else:
+                yield "Grounded answer [1]"
+        with patch.object(ai,"retrieve_evidence",retrieve),patch.object(ai,"stream_model",stream):
+            await self.service.answer({"new_question":"test"},self.emit)
+        self.assertEqual(len(ai.MODEL_CALLS),3)
+        self.assertIn(("delta","Grounded answer [1]"),self.events)
+        self.assertFalse(any("<TOOLCALL>" in text for _,text in self.events))

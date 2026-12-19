@@ -277,6 +277,8 @@ def deduplicate(sources, query, news=False):
         if news and not (query_terms(query) & {"market","size","forecast","stock","investment","business"}):
             if re.search(r"\b(market size|cagr|press release|market forecast)\b", s.title, re.I):
                 score -= 2
+        if news and s.snippet_only and urlsplit(s.url).hostname == "news.google.com":
+            score -= 1
         if news and re.search(r"\b(YouTube|video)\b", s.publisher, re.I):
             score -= 1
         return score
@@ -320,13 +322,14 @@ async def retrieve(query):
         else:
             if news:
                 topic = re.sub(r"\b(news|latest|recent|today|updates|current)\b", "", expanded, flags=re.I).strip() or expanded
-                if "agi" in query_terms(query) and not (query_terms(query) & {"crypto","token","coin","price","cryptocurrency"}):
-                    topic = '"' + topic + '"' if topic == "artificial general intelligence" else topic
-                    topic += " -crypto -memecoin -token"
                 searches = [
                     search("https://www.bing.com/news/search", parse_feed, {"q":topic,"format":"rss","setlang":"en-US","cc":"US"}),
                     search("https://news.google.com/rss/search", parse_feed, {"q":topic+" when:7d","hl":"en-US","gl":"US","ceid":"US:en"}),
                 ]
+                if "agi" in query_terms(query):
+                    acronym = re.sub(r"\b(news|latest|recent|today|updates|current)\b", "", query[:300], flags=re.I).strip()
+                    if acronym and acronym.casefold() != topic.casefold():
+                        searches.append(search("https://news.google.com/rss/search", parse_feed, {"q":acronym+" when:7d","hl":"en-US","gl":"US","ceid":"US:en"}))
             else:
                 searches = [
                     search("https://html.duckduckgo.com/html/", parse_results, {"q":expanded,"kl":"us-en"}),
@@ -363,7 +366,8 @@ async def retrieve(query):
         results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
         for s in results:
             if s.snippet_only:
-                s.text = "Search excerpt (full article unavailable):\n" + s.text
+                prefix = "Headline only (publisher page unavailable):" if urlsplit(s.url).hostname == "news.google.com" else "Search excerpt (full article unavailable):"
+                s.text = prefix + "\n" + s.text
             if s.publisher:
                 s.text = "Publisher: " + s.publisher + "\n" + s.text
             if s.published:

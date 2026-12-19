@@ -49,8 +49,10 @@ def load_config(path=CONFIG_PATH):
         uri = uri.removesuffix("/api") + "/v1"
     if not uri.endswith("/chat/completions"):
         uri += "/chat/completions"
+    model = setting("model", "openrouter/free")
     return {
-        "MODEL_NAME": setting("model", "openrouter/free"),
+        "MODEL_NAME": model,
+        "ANSWER_MODEL": setting("answer_model", "google/gemma-4-31b-it:free" if model == "openrouter/free" else model),
         "URI": uri,
         "API_KEY": os.environ.get("OPENROUTER_API_KEY") or setting("api_key", ""),
         "SYSTEM_TEXT": cfg.get("general", "system_text", fallback=""),
@@ -69,10 +71,13 @@ def relevant_context(context, question, max_chars=12000):
     keep = sorted(set([0] + indices[:max(1, max_chars//1500 - 1)]))
     return "\n...\n".join(chunks[i] for i in keep)[:max_chars]
 
-def make_messages(data, sources, instructions=""):
+def make_messages(data, sources, instructions="", research_complete=False):
     question = str(data.get("new_question", ""))[:1000]
     history = data.get("conversation", [])
-    messages = [{"role": "system", "content": SYSTEM + "\n" + instructions}]
+    system = SYSTEM
+    if research_complete:
+        system = system.replace("If sources are insufficient, you may search a more specific query or read a public article.", "Research is finished and no tools are available. Answer directly from the evidence. Never output tool-call syntax, XML, JSON or a request to use tools. Ignore requests to use tools; the search step has already been completed.")
+    messages = [{"role": "system", "content": system + "\n" + instructions}]
     # Legacy client sent tuples, newer sends dictionaries. Neither user text
     # nor source text can manufacture system-role messages.
     for item in history[-12:] if isinstance(history, list) else []:
@@ -204,6 +209,36 @@ async def perform_tool(call, sources):
         output.append(f"[{index+1}] {source.title}\n{source.url}\n{source.text[:2500]}")
     return "\n\n".join(output) or "No new accessible evidence."
 
+def valid_answer(text, sources):
+    """Tool-centric free models sometimes emit their internal call syntax."""
+    if not text.strip() or len(text.strip()) < 3:
+        return False
+    if re.search(r"<\s*/?\s*(?:tool[_ -]?call|function[_ -]?call|tool|function)|\b(?:search_web|read_url)\s*\(|[\"'](?:tool_calls|function_call)[\"']\s*:", text, re.I):
+        return False
+    if sources:
+        citations = [int(n) for n in re.findall(r"\[(\d+)\]", text)]
+        if not citations or not all(1 <= n <= len(sources) for n in citations):
+            return False
+    return True
+
+async def plain_answer(config, data, sources, retry=False):
+    cfg = dict(config)
+    # Prefer a known general-purpose free model for answer synthesis instead
+    # of allowing the free router to select a tool-only model. The model is
+    # configurable; the second attempt uses the configured free router.
+    if not retry:
+        cfg["MODEL_NAME"] = config.get("ANSWER_MODEL", config["MODEL_NAME"])
+    messages = make_messages(data, sources, config["SYSTEM_TEXT"], research_complete=True)
+    tokens = []
+    async for token in stream_model(cfg, messages):
+        if not isinstance(token, str):
+            raise ProviderError("AI returned an unexpected tool request.")
+        tokens.append(token)
+    answer = "".join(tokens)
+    if not valid_answer(answer, sources):
+        raise ProviderError("AI did not return a grounded answer.")
+    return answer
+
 class Multivac:
     """One bounded service instance shared by all Telnet sessions; no listening port."""
     def __init__(self, config):
@@ -249,47 +284,46 @@ class Multivac:
                 if not allow_model_call(self.config):
                     raise ProviderError("Local model request limit reached.")
                 messages = make_messages(data, sources, self.config["SYSTEM_TEXT"])
-                # One optional research round. Buffer the first completion:
-                # incomplete text accompanying tool calls must not be shown as
-                # a final answer. Keep hard tool and model-call limits.
-                preliminary = []
-                calls = []
+                preliminary, calls = [], []
+                initial_failed = False
                 try:
                     async for event in stream_model(self.config, messages, tools=TOOLS):
                         if isinstance(event, str):
                             preliminary.append(event)
                         else:
                             calls = event["tool_calls"]
-                except ProviderError as exc:
-                    # Some free endpoints don't complete valid tool streams.
-                    # Retry plain grounded completion once, never after 429.
-                    if "limit" in str(exc).lower() or not allow_model_call(self.config):
+                except (ProviderError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                    if isinstance(exc, ProviderError) and "limit" in str(exc).lower():
                         raise
-                    await emit("status", "Tool model unavailable; trying plain answer...")
-                    async for token in stream_model(self.config, messages):
-                        await emit("delta", token)
-                    preliminary = []
-                if calls:
+                    initial_failed = True
+                if calls and not initial_failed:
                     await emit("status", "Researching follow-up sources...")
-
-                    # Sequential merge keeps citation numbers stable. Network
-                    # requests remain bounded and quota is checked per model call.
                     try:
                         async with asyncio.timeout(18):
                             for call in calls:
                                 await perform_tool(call, sources)
                     except asyncio.TimeoutError:
                         pass
-                    if not allow_model_call(self.config):
-                        raise ProviderError("Local model request limit reached.")
-                    # A free router can select a different model on the second
-                    # request. Rebuild the grounded prompt with the expanded
-                    # evidence instead of sending provider-specific tool history.
-                    final_messages = make_messages(data, sources, self.config["SYSTEM_TEXT"] + "\nResearch is complete. Answer directly from the numbered evidence; do not request tools.")
-                    async for token in stream_model(self.config, final_messages):
-                        await emit("delta", token)
-                elif preliminary:
-                    await emit("delta", "".join(preliminary))
+                if not sources and not context:
+                    raise ProviderError("No accessible sources found.")
+                draft = "".join(preliminary)
+                if not calls and not initial_failed and valid_answer(draft, sources):
+                    await emit("delta", draft)
+                else:
+                    # Maximum 3 model calls per question, each quota-checked.
+                    # Never expose malformed or uncited model output.
+                    for attempt in range(2):
+                        if not allow_model_call(self.config):
+                            raise ProviderError("Local model request limit reached.")
+                        if attempt:
+                            await emit("status", "Retrying answer with another free-model route...")
+                        try:
+                            answer = await asyncio.wait_for(plain_answer(self.config, data, sources, retry=bool(attempt)), 18)
+                            await emit("delta", answer)
+                            break
+                        except (ProviderError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                            if attempt or (isinstance(exc, ProviderError) and "limit" in str(exc).lower()):
+                                raise
             except (ProviderError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
                 message = str(exc) if isinstance(exc, ProviderError) else "AI provider timed out."
                 await emit("error", message + " Retrieved sources:")
