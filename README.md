@@ -1,197 +1,134 @@
-# wikipedia-live-telnet
-paginated telnet browser for live Wikipedia with integrated AI assistant
+# Wikipedia Live Telnet / MULTIVAC
 
-The goal of this project is to make Wikipedia and general information from the Internet available via Wikipedia API plus an AI assistant who simply reads Wikipedia article or search results to answer queries. This is mainly interesting to people using vintage pre-DOS-era machines, like CP/M Osborne-1 or C64.
+A paginated, live Wikipedia browser and general-purpose, text-only Internet
+gateway for vintage computers, including pre-DOS CP/M machines and modern
+Telnet clients. The original hosted service is:
 
-Unfortunately I don't actually own any such vintage machines, so I tried my best to optimize to code to baud rate constraints, screen sizes and encoding formats of the time.
+    telnet telnet.wiki.gd
 
-Live Wikipedia is used, because the audience is expected to be very small, and free servers ship without enough space to save offline Wikipedia.
+**This development branch is experimental; it is not the deployed service.**
+It is based on the original `testing` branch. It keeps the existing
+article, table-of-contents, link, guestbook and AI navigation while separating
+transport/encoding, Wikipedia I/O, web retrieval and model inference.
 
-### State of development
+## Try the development build
 
-* Wikipedia browser: tested and working but alpha-ish in terms of actual vintage devices
-* AI assistant: Not tested a lot but seems to work well. Using it to query scraped information from websites is a mixed bag though because there is so much garbage text on websites and no embedding model to filter.
+Requires Python 3.12 or Docker Compose. No GPU is needed with OpenRouter.
+Copy or edit the included configurations before exposing anything publicly.
 
-## hosted service
+    export MULTIVAC_AUTH_TOKEN="$(openssl rand -hex 32)"
+    export OPENROUTER_API_KEY="YOUR_KEY"
+    docker compose up --build
+    telnet localhost 8023
 
-```
-telnet telnet.wiki.gd
-```
+The AI service is only reachable within the Compose network. To test on an
+isolated LAN using port 23, set `TELNET_PORT=23`. To run Wikipedia alone,
+set `ai_activated = false` in `telnet-server/server.cfg` and run only the
+Telnet container. The server requires no OpenRouter key for Wikipedia or
+`:web` but the web sidecar requires its shared authentication token.
 
-The service is guaranteed to work indefinitely, due to being hosted on Oracle Cloud Forever Free tier and AI assistant via free Openrouter.ai.
+For standalone processes, install the two requirements files and run
+`server.py` and `ollama_ai_server.py` from their respective directories.
+Set `SERVER_CONFIG_PATH` to override each configuration path. Both services
+must agree on the shared token, WebSocket address and TLS configuration.
+Do not publish the AI WebSocket or disable certificate verification across
+an untrusted network. The old automatic Ollama installer has intentionally
+been removed from the sidecar; point `ollama_uri` at a separately managed
+OpenAI-compatible Ollama endpoint if desired.
 
-## todo
+## Terminal setup
 
-* navigation keys don't work instantly to interrupt while the client still receives text (maybe impossible)
+Select your actual terminal size (e.g. 40x16, 52x24, 80x24). Known Telnet
+terminal types may auto-suggest a profile, but the choice is always overridable.
 
-* not on Github yet: guestbook, various other improvements, system_text in server.cfg is unused by accident
+| Profile | Behaviour |
+| --- | --- |
+| dumb | No ANSI/DEC escape commands; newline-only page clearing and redraws, even when changing the selected link. Safest starting point for unknown clients and CP/M. |
+| vt52 | DEC VT52 cursor and erase commands; never ANSI CSI. |
+| ansi | VT100-compatible cursor and erase commands, with in-place link/TOC selection on wide screens. |
 
-* needs observation: there was a bug that sometimes caused 60% CPU utilization idle, probably related to python/package versions
+Select ASCII, Latin-1, CP437, or UTF-8 independently. ASCII is the safe default.
+The gateway works with byte-oriented Telnet I/O and normalizes CR-LF, CR-NUL,
+and lone CR/LF to a single Enter. Unknown terminal type defaults to dumb.
+The service accepts both application-mode VT100 and VT52 arrow sequences.
+A single Escape does not block waiting for a full sequence.
 
-## general guide running
+**Navigation:** h/l previous/next page, j/k select links or TOC rows,
+Enter follows selection, number + Enter jumps, t opens TOC, s searches the
+article, d/f navigate matches, q returns a level, w returns to the Wiki prompt.
+a opens MULTIVAC with article context. :guestbook opens the guestbook.
+:quit disconnects. During AI generation q cancels, c clears, w exits.
+On very narrow terminals the command footer wraps and body rows are reserved.
+Modern wide terminals retain cursor-based selection updates; legacy clients
+use full-page redraws rather than unsupported escapes.
 
-Both scripts use the same cfg file. Make sure to customize it, at minimum as outlined in "run via docker".
+## Web and MULTIVAC
 
-If you want to run without docker, then install the dependences mentioned in the Dockerfiles, pull your ollama model and simply run server.py and ollama_ai_server.py.
+- `:web Osborne computer history` retrieves paginated search result excerpts.
+- `:web https://example.org/` retrieves the page's readable text.
+- `:ai` switches to AI question mode. Type a question.
+- Press a during a Wikipedia article for a contextual AI conversation.
 
-If you don't run the ollama-server then the AI agent will simply not be working.
+The sidecar retrieves web evidence before calling a model, rather than trusting
+it to emit magic XML search tags. It sends structured status, text, error and
+completion messages to the Telnet frontend. The UI never replays model-provided
+terminal escape sequences. :web uses **no AI model calls**.
+If the AI provider fails, retrieved sources/excerpts remain available. Source
+URLs are appended to answers so claims are inspectable.
 
-Make sure to change firewall to allow port 23 and ollama-server port (default:50000) if run on different machine.
+Default model: `openrouter/free`. You may set a particular supported free
+model in `[ollama] model`. No paid fallback is enabled by default. Free model
+availability, rate limits, latency and correctness are not guaranteed. Local,
+process-memory soft limits default to 50 calls per rolling 24h and 20/minute
+(configurable); provider limits still apply. Free OpenRouter accounts currently
+have small daily caps; see https://openrouter.ai/docs/faq. Only administrators,
+not Telnet users, can configure the provider/model.
 
-## run via docker
+The search engine is currently DuckDuckGo HTML, so site layout changes or
+anti-bot responses may prevent results. JS-only and login-protected sites
+are not supported. Retrieval uses bounded response sizes, timeouts, limited
+redirects, public HTTP(S) URLs only, and DNS address validation inside the
+connection resolver. No public-user access to shell commands, filesystem tools,
+private IP addresses, or provider secrets is intended. Keep network-level
+egress controls and rate limiting as additional defenses in production.
 
-### If you run telnet server and ollama-server on same machine:
-```
-docker run --name=ollama-server -h ollama-server --restart unless-stopped --gpus all -d -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg ballerburg9005/wikipedia-live-ollama-server:latest
-docker run --name=telnet-server -h telnet-server --link ollama-server --restart unless-stopped -d -p 23:23 -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg ballerburg9005/wikipedia-live-telnet-server:latest
-```
+For the initial rewrite, a deterministic retrieve-then-answer pipeline was
+chosen instead of running a coding-agent CLI per public Telnet session. It uses
+one model call per question at most. A future plug-in can use Pi's agent-core
+with only read-only search and fetch tools; do not expose OpenCode's coding tools
+or execute commands from untrusted pages.
 
-### If you run telnet-server ollama-server on different machine:
-**Change at minimum auth_token and ai_websocket_uri .**
-```
-Machine A> docker run --name=telnet-server --restart unless-stopped -d -p 23:23 -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg ballerburg9005/wikipedia-live-telnet-server:latest
-Machine B> docker run --name=ollama-server --restart unless-stopped -d -p 50000:50000 --gpus all -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg ballerburg9005/wikipedia-live-ollama-server:latest
-```
+## Tests
 
-### If you run ollama outside of docker container:
-**Change ollama_uri and make sure the model is already downloaded on ollama server.**
+    python -m pip install -r telnet-server/requirements.txt -r ollama-server/requirements.txt
+    python -m unittest discover -s tests -v
 
-## build docker
+The tests use real local TCP sockets and Telnet negotiation in dumb, VT52,
+and ANSI profiles, with offline Wikipedia fixtures. They also cover control
+sequences, byte encoding, CRLF/CR-NUL, arrow keys, page/TOC navigation, links,
+provider failure, source-only web mode and URL restrictions. No live key is
+required for tests.
 
-[Fairly old guilde how to do this for multi-architecture.](https://ballerburg.us.to/howto-multi-architecture-builds-in-docker/)
+Real Windows 1.01/86Box, Osborne, C64 and modern terminal client testing is
+still required. Try 40x16 and 52x24, a slow modem (300/1200 baud), article link
+selection, history, TOC, internal find, AI interruption, and ASCII/CP437 glyphs.
+The smoke tests are not a claim of complete terminal-emulator fidelity.
+Do not deploy this branch over the existing service until these are verified.
 
-### With push to Dockerhub:
-```
-docker buildx build --platform linux/arm64,linux/amd64,linux/armhf --push -t ballerburg9005/wikipedia-live-telnet-server ./telnet-server
-docker buildx build --platform linux/arm64,linux/amd64 --push -t ballerburg9005/wikipedia-live-ollama-server ./ollama-server
-```
+## Architecture
 
-### Without push to Dockerhub:
-```
-docker buildx build --platform linux/amd64 -t mylocalpkg/wikipedia-live-telnet-server ./telnet-server
-docker buildx build --platform linux/amd64 -t mylocalpkg/wikipedia-live-ollama-server ./ollama-server
-```
-#### With exporting and importing:
-##### Build Machine: 
-```
-docker save mylocalpkg/wikipedia-live-telnet-server | gzip > wikipedia-live-telnet-server.gz
-docker save mylocalpkg/wikipedia-live-ollama-server | gzip > wikipedia-live-ollama-server.gz
-```
-##### Server Machine:
-```
-Host  Machine: zcat wikipedia-live-telnet-server.gz | docker load
-Host  Machine: zcat wikipedia-live-ollama-server.gz | docker load
-```
-
-
-## demo output
-
-#### Terminal customizations and UI:
-```
-
-=======================================
-Telnet Live Wikipedia with AI assistant
-telnet.wiki.gd
-=======================================
-
-AI model: mistralai/mistral-7b-instruct:free
-Software wikipedia-live-telnet:
-https://github.com/ballerburg9005/wikipedia-live-telnet
-
-========Configure your terminal========
-Terminal size (cols x rows) [80x24]: 80x24
-Terminal type [dumb]: dumb
-Character set [ASCII]: ASCII
-
-Commands: :ai, :wiki, :guestbook, :help, :quit.
-Article wrapping: 78, page_size: 24
-
-Wiki> SOS
-```
-
-#### Paginated table of contents selection:
-```
-0. -> [Start]
-1.    History
-2.    Later developments
-3.    "Mayday" voice code
-4.    World War II suffix codes
-5.    Audio tone signals and automatic alarms
-6.    Historical SOS calls
-7.    See also
-8.    References
-9.    Further reading
-10.    External links
-
--- Page 1/1 -- (h/l=prev/next, j/k=chapter, t=exit-TOC, q(w)=exit): 
-```
-
-#### Link outline [] with <> for selection plus █search matches█:
-```
-SOS is a [█Morse code█] [distress signal] ( ▄ ▄ ▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄ ▄ ▄ ), used
-internationally, originally established for maritime use. In formal notation
-SOS is written with an overscore line (SOS), to indicate that the [█Morse code█]
-equivalents for the individual letters of "SOS" are transmitted as an unbroken
-sequence of three dots / three dashes / three dots, with no spaces between the
-letters. In [International █Morse Code█] three dots form the letter "S" and
-three dashes make the letter "O", so "S O S" became a common way to remember
-the order of the dots and dashes. IWB, VZE, 3B, and V7 form equivalent
-sequences, but traditionally SOS is the easiest to remember.
-
-SOS, when it was first agreed upon by the International Radio Telegraphic
-Convention in 1906, was merely a distinctive [█Morse code█] sequence and was
-initially not an abbreviation. Later a [backronym] was created for it in
-popular usage, and SOS became associated with mnemonic phrases such as "Save
-Our Souls" and "Save Our Ship". Moreover, due to its high-profile use in
-emergencies, the phrase "SOS" has entered general usage to informally indicate
-a crisis or the need for action.
-
-SOS originated in German government maritime radio regulations adopted
-effective 1 April 1905. It became a worldwide standard when it was included in
-the service regulations of the first International Radiotelegraph Convention
-signed on 3 November 1906, which became effective on 1 July 1908. In modern
-terminology, SOS is a Morse "procedural signal" or "prosign", used as a start-
-
--- Page 1/11 -- (h/l=prev/next, t=TOC, j/k=links, q(w)=exit, s/d/f=search, a=AI): 
-```
-
-#### Paginated chatlog with AI agent on Wikpedia article (after token-by-token output):
-```
-You> what is Morse code?
-
-MULTIVAC> Morse code is a method of transmitting text information as a series
-of on-off tones, lights, or clicks that can be directly understood by a
-skilled listener without special equipment. It was invented by Samuel Morse
-and Alfred Vail in the 1830s and has been used for communication over long
-distances, particularly in situations where other means of communication are
-not available or practical.    In Morse code, each letter and number is
-represented by a unique sequence of short (dot) and long (dash) elements. For
-example, the letter "S" is represented by three dots, while the letter "O" is
-represented by three dashes. The sequence "SOS" is a well-known distress
-signal used internationally to indicate an urgent need for help, particularly
-in maritime contexts.
-
-You> when did the SOS signal become international standard?
-
-MULTIVAC> The SOS signal became an international standard on 1 July 1908, when
-it was included in the service regulations of the first International
-Radiotelegraph Convention signed on 3 November 1906. The convention became
-effective on that date.
-
--- Page 1/1 -- (Enter/l/q=exit, h=prev):
-```
-## Development
-
-If you change server.py use this at the end of your first query. I worked with Grok-3, o1 and i3-mini-high:
-```
-Lastly I must tell you, please please do not fuck up the navigation and pagination logic in this program, like replacing q with Enter etc randomly or dumping output instead of paginating: this is great great SHIT. It was crafted with great care, so that it displays on old CP/M machines correctly, which have no scrollback buffer and no UTF-8 etc. and like baud 3200 so we are doing precise updates of single characters often. I say this because previous AI easily fucked this up and I had to scold them hard for it and start over from scratch. Also in telnet you need to replace \n with \r\n so the lines break properly, remember that, it is mostly done already in the code. Also don't cut corners when answering, always answer full code with full functionality intact.
-```
-
-Crude simulation of 1200 baud:
-```
-stdbuf -o0 telnet telnet.wiki.gd | pv -qL 120
-```
+- `telnet-server/terminal.py`: physical terminal profiles, byte encoding, wire
+  newline normalization, input key decoding.
+- `telnet-server/wiki_service.py`: async HTTPS MediaWiki API with timeouts
+  and bounded link continuation. No more synchronous Wikipedia library in
+  the server event loop.
+- `telnet-server/server.py`: the preserved navigation flows, now using those
+  components and a single consolidated AI overlay.
+- `ollama-server/retrieval.py`: bounded, public read-only web retrieval.
+- `ollama-server/ollama_ai_server.py`: structured conversation, streaming
+  OpenAI-compatible API, per-process quota, disconnect cancellation, source
+  fallback, and optional TLS for remote use.
 
 ## License
-GPLv3
 
+GPLv3. Original project: https://github.com/ballerburg9005/wikipedia-live-telnet

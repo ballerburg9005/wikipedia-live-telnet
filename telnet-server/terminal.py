@@ -1,0 +1,159 @@
+"""Terminal capabilities and wire encoding, independent of application navigation."""
+import asyncio
+import codecs
+import re
+import textwrap
+import unicodedata
+
+ENCODINGS = {"ascii": "ascii", "latin-1": "latin-1", "cp437": "cp437", "utf-8": "utf-8"}
+PROFILES = ("dumb", "vt52", "ansi")
+
+def detect_profile(term):
+    term = (term or "").lower()
+    if term.startswith("vt52"):
+        return "vt52"
+    if re.match(r"^(vt(100|102|220|320|420|520)|xterm|linux|screen|tmux|ansi|rxvt|cygwin|putty)", term):
+        return "ansi"
+    return "dumb"
+
+def printable(text, encoding="utf-8"):
+    # Data is never allowed to inject terminal commands. Trusted control bytes
+    # are emitted only via Terminal.control().
+    text = "".join(c for c in text if c in "\r\n\t" or not unicodedata.category(c).startswith("C"))
+    if encoding != "utf-8":
+        text = text.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "—": "-", "–": "-", "…": "...", "█": "*"}))
+        # Keep representable characters (including CP437); strip accents
+        # for unsupported Latin letters, and replace other characters.
+        out = []
+        for c in text:
+            try:
+                c.encode(encoding)
+                out.append(c)
+            except UnicodeEncodeError:
+                out.append(unicodedata.normalize("NFKD", c).encode(encoding, "ignore").decode(encoding) or "?")
+        text = "".join(out)
+    return text
+
+class Terminal:
+    def __init__(self, writer, profile="dumb", encoding="ascii", cols=80, rows=24):
+        self.writer = writer
+        self.profile = profile
+        self.encoding = encoding
+        self.cols = cols
+        self.rows = rows
+
+    @property
+    def can_position(self):
+        return self.profile != "dumb"
+
+    @property
+    def width(self):
+        return self.cols - 2
+
+    @property
+    def body_rows(self):
+        # Reserve a blank + wrapped command footer on 40-column devices.
+        return max(1, self.rows - (4 if self.width < 40 else 3 if self.width < 64 else 2))
+
+    def is_closing(self):
+        return self.writer.is_closing()
+
+    def get_extra_info(self, name, default=None):
+        return self.writer.get_extra_info(name, default)
+
+    def control(self, sequence):
+        self.writer.write(sequence.encode("ascii"))
+
+    def write(self, text):
+        text = printable(text, self.encoding)
+        text = re.sub(r"(?<!\r)\n", "\r\n", text)
+        self.writer.write(text.encode(self.encoding, "replace"))
+
+    async def drain(self):
+        await self.writer.drain()
+
+    def close(self):
+        self.writer.close()
+
+    def clear(self):
+        if self.profile == "ansi":
+            self.control("\x1b[2J\x1b[H")
+        elif self.profile == "vt52":
+            self.control("\x1bH\x1bJ")
+        else:
+            # No cursor addressing, erase sequence, or form feed assumed.
+            self.control("\r\n" * self.rows)
+
+    def erase_line(self):
+        if self.profile == "ansi":
+            self.control("\r\x1b[K")
+        elif self.profile == "vt52":
+            self.control("\r\x1bK")
+        else:
+            self.control("\r\n")
+
+    def up(self, count=1):
+        if self.profile == "ansi":
+            self.control(f"\x1b[{count}A")
+        elif self.profile == "vt52":
+            self.control("\x1bA" * count)
+
+    def down(self, count=1):
+        if self.profile == "ansi":
+            self.control(f"\x1b[{count}B")
+        elif self.profile == "vt52":
+            self.control("\x1bB" * count)
+
+    def footer(self, text):
+        self.write("\r\n" + "\r\n".join(textwrap.wrap(text, self.width, drop_whitespace=True)) + " ")
+
+class Keyboard:
+    """Decode negotiated bytes explicitly; collapse CRLF and CR-NUL to one Enter."""
+    def __init__(self, reader, encoding="ascii"):
+        self.reader = reader
+        self.set_encoding(encoding)
+        self.after_cr = False
+        self.pending = ""
+
+    def set_encoding(self, encoding):
+        self.decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
+
+    async def read(self, count=1):
+        # All navigation reads are single-character events, even on UTF-8.
+        if count != 1:
+            raise ValueError("Keyboard supports read(1) only")
+        while True:
+            if self.pending:
+                ch, self.pending = self.pending[0], self.pending[1:]
+            else:
+                raw = await self.reader.read(1)
+                if not raw:
+                    return ""
+                decoded = self.decoder.decode(raw)
+                if not decoded:
+                    continue
+                ch, self.pending = decoded[0], decoded[1:]
+            if self.after_cr:
+                self.after_cr = False
+                if ch in ("\n", "\0"):
+                    continue
+            if ch == "\r":
+                self.after_cr = True
+                return "\n"
+            if ch == "\0":
+                continue
+            return ch
+
+async def read_key(reader):
+    key = await reader.read(1)
+    if key != "\x1b":
+        return key
+    # VT52 sends ESC A/B/C/D; VT100 sends ESC [ A/B/C/D (or ESC O).
+    # A lone/incomplete ESC must not hang a vintage client.
+    try:
+        suffix = await asyncio.wait_for(reader.read(1), 0.5)
+        if suffix in ("[", "O"):
+            suffix = await asyncio.wait_for(reader.read(1), 0.5)
+    except asyncio.TimeoutError:
+        return "\x1b"
+    return {"A": "k", "B": "j", "C": "l", "D": "h"}.get(suffix, "\x1b")

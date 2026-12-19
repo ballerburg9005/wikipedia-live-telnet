@@ -1,0 +1,23 @@
+services:
+  telnet-server:
+    build: ./telnet-server
+    ports:
+      - "${TELNET_PORT:-8023}:23"
+    environment:
+      MULTIVAC_AUTH_TOKEN: "${MULTIVAC_AUTH_TOKEN:?set MULTIVAC_AUTH_TOKEN}"
+      GUESTBOOK_DB: /data/guestbook.db
+    volumes:
+      - ./telnet-server/server.cfg:/app/server.cfg:ro
+      - guestbook:/data
+    restart: unless-stopped
+  ollama-server:
+    build: ./ollama-server
+    environment:
+      MULTIVAC_AUTH_TOKEN: "${MULTIVAC_AUTH_TOKEN:?set MULTIVAC_AUTH_TOKEN}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+    volumes:
+      - ./ollama-server/server.cfg:/app/server.cfg:ro
+    restart: unless-stopped
+    # Intentionally no published port. For remote deployment, configure TLS.
+volumes:
+  guestbook:

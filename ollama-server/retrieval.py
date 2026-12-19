@@ -1,0 +1,143 @@
+"""Read-only public web retrieval with strict limits and SSRF protection."""
+import asyncio
+import ipaddress
+import re
+import socket
+from dataclasses import dataclass
+from urllib.parse import parse_qs, urljoin, urlsplit
+import aiohttp
+from bs4 import BeautifulSoup
+
+UA = "wikipedia-live-telnet/2 (https://github.com/ballerburg9005/wikipedia-live-telnet)"
+MAX_BYTES = 512 * 1024
+MAX_RESULTS = 4
+
+@dataclass
+class Source:
+    title: str
+    url: str
+    text: str
+
+def public_ip(address):
+    try:
+        ip = ipaddress.ip_address(address)
+        # Mapped addresses must pass the underlying IPv4 policy.
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        return ip.is_global and not ip.is_multicast and not ip.is_reserved
+    except ValueError:
+        return False
+
+def validate_url(url):
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Only public HTTP(S) URLs are permitted")
+    if parsed.port not in (None, 80, 443):
+        raise ValueError("Only standard web ports are permitted")
+    host = parsed.hostname.rstrip(".")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        if "." not in host or host.lower().endswith((".local", ".localhost", ".internal")):
+            raise ValueError("Non-public hostname")
+    else:
+        if not public_ip(host):
+            raise ValueError("Non-public address")
+    return url
+
+class PublicResolver(aiohttp.abc.AbstractResolver):
+    async def resolve(self, host, port=0, family=socket.AF_UNSPEC):
+        # Return only checked addresses to the actual connector, not a separate
+        # DNS preflight (which would be subject to DNS rebinding).
+        records = await asyncio.get_running_loop().getaddrinfo(host, port, family=family, type=socket.SOCK_STREAM)
+        if not records or any(not public_ip(record[4][0]) for record in records):
+            raise OSError("Non-public DNS answer")
+        return [{"hostname": host, "host": addr[0], "port": port, "family": fam,
+                 "proto": proto, "flags": socket.AI_NUMERICHOST} for fam, _, proto, _, addr in records]
+
+    async def close(self):
+        pass
+
+def web_session():
+    connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, limit=8)
+    return aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=7),
+                                 headers={"User-Agent": UA}, trust_env=False, cookie_jar=aiohttp.DummyCookieJar())
+
+async def fetch(session, url, params=None):
+    for _ in range(4):
+        validate_url(url)
+        async with session.get(url, params=params, allow_redirects=False) as response:
+            params = None
+            if response.status in (301, 302, 303, 307, 308):
+                url = urljoin(str(response.url), response.headers.get("Location", ""))
+                continue
+            response.raise_for_status()
+            if response.content_type not in ("text/html", "text/plain", "application/xhtml+xml", "application/json"):
+                raise ValueError("Unsupported content type")
+            data = bytearray()
+            async for chunk in response.content.iter_chunked(8192):
+                data.extend(chunk)
+                if len(data) >= MAX_BYTES:
+                    break
+            return data[:MAX_BYTES].decode(response.charset or "utf-8", "replace"), str(response.url)
+    raise ValueError("Too many redirects")
+
+def extract_text(html, query=""):
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form", "noscript"]):
+        tag.decompose()
+    body = soup.find("article") or soup.find("main") or soup
+    paragraphs = [re.sub(r"\s+", " ", p.get_text(" ", strip=True)) for p in body.find_all(["p", "h1", "h2", "h3", "li"])]
+    paragraphs = [p for p in paragraphs if len(p) > 20]
+    terms = set(re.findall(r"\w{3,}", query.lower()))
+    if terms:
+        # Select relevant paragraphs, then restore original document order.
+        best = sorted(range(len(paragraphs)), key=lambda i: (-len(terms & set(re.findall(r"\w+", paragraphs[i].lower()))), i))[:12]
+        paragraphs = [paragraphs[i] for i in sorted(best)]
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    return title[:150], ("\n".join(paragraphs) or body.get_text(" ", strip=True))[:4000]
+
+def parse_results(html):
+    soup = BeautifulSoup(html, "html.parser")
+    results, seen = [], set()
+    for item in soup.select(".result"):
+        link = item.select_one("a.result__a")
+        if not link or not link.get("href"):
+            continue
+        url = urljoin("https://html.duckduckgo.com", link["href"])
+        parsed = urlsplit(url)
+        if parsed.hostname and parsed.hostname.endswith("duckduckgo.com"):
+            url = parse_qs(parsed.query).get("uddg", [""])[0]
+        try:
+            validate_url(url)
+        except ValueError:
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        snippet = item.select_one(".result__snippet")
+        results.append(Source(link.get_text(" ", strip=True)[:150], url,
+                              snippet.get_text(" ", strip=True)[:700] if snippet else ""))
+        if len(results) >= MAX_RESULTS:
+            break
+    return results
+
+async def retrieve(query):
+    async with web_session() as session:
+        urls = re.findall(r"https?://[^\s<>]+", query)
+        if urls:
+            results = [Source(url[:150], url.rstrip(".,)"), "") for url in urls[:MAX_RESULTS]]
+        else:
+            try:
+                html, _ = await fetch(session, "https://html.duckduckgo.com/html/", {"q": query[:300]})
+                results = parse_results(html)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                results = []
+        async def enrich(source):
+            try:
+                html, final = await fetch(session, source.url)
+                title, text = extract_text(html, query)
+                return Source(title or source.title, final, text or source.text)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                return source
+        return [s for s in await asyncio.gather(*(enrich(s) for s in results)) if s.text]
