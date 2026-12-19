@@ -7,7 +7,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "telnet-server"))
 import multivac as ai
-from retrieval import Source, parse_results, parse_bing, validate_url, public_ip, extract_text, extract_links, search_query, retrieve_evidence
+from retrieval import Source, parse_results, parse_bing, validate_url, public_ip, extract_text, extract_links, search_query, retrieve_evidence, parse_feed, deduplicate, generic_page
 
 class RetrievalTests(unittest.TestCase):
     def test_private_urls_rejected(self):
@@ -18,14 +18,14 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(validate_url("https://example.com"), "https://example.com")
     def test_search_parse(self):
         html = '<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F">Example</a><a class="result__snippet">Useful snippet</a></div>'
-        self.assertEqual(parse_results(html), [Source("Example", "https://example.com/", "Useful snippet")])
+        self.assertEqual(parse_results(html), [Source("Example", "https://example.com/", "Useful snippet", snippet_only=True)])
         title, text = extract_text("<title>Title</title><nav>junk junk junk</nav><p>Substantive text on a retro computer.</p>")
         self.assertEqual(title, "Title")
         self.assertIn("retro computer", text)
         self.assertNotIn("junk", text)
     def test_secondary_search_parser(self):
         html = '<li class="b_algo"><h2><a href="https://example.org/">Example</a></h2><p>Useful result</p></li>'
-        self.assertEqual(parse_bing(html), [Source("Example", "https://example.org/", "Useful result")])
+        self.assertEqual(parse_bing(html), [Source("Example", "https://example.org/", "Useful result", snippet_only=True)])
     def test_links_filtered(self):
         html = '<main><a href="/chapter2">Next chapter</a><a href="http://127.0.0.1">Private</a><a href="#anchor">Anchor</a><a href="javascript:alert(1)">JS</a></main>'
         self.assertEqual(extract_links(html,"https://example.org/"),[("Next chapter","https://example.org/chapter2")])
@@ -55,7 +55,7 @@ class AITests(unittest.IsolatedAsyncioTestCase):
         async def retrieve(query, history=()):
             self.assertEqual(query, "test")
             return [Source("Example", "https://example.com/", "Evidence")]
-        async def stream(config, messages):
+        async def stream(config, messages, **kwargs):
             self.assertIn("Evidence", messages[-1]["content"])
             yield "Answer [1]"
         with patch.object(ai,"retrieve_evidence",retrieve), patch.object(ai,"stream_model",stream):
@@ -65,7 +65,7 @@ class AITests(unittest.IsolatedAsyncioTestCase):
     async def test_provider_failure_returns_sources(self):
         async def retrieve(query, history=()):
             return [Source("Example", "https://example.com/", "Evidence")]
-        async def stream(config, messages):
+        async def stream(config, messages, **kwargs):
             raise ai.ProviderError("AI unavailable.")
             yield ""
         with patch.object(ai,"retrieve_evidence",retrieve), patch.object(ai,"stream_model",stream):
@@ -96,3 +96,83 @@ class AITests(unittest.IsolatedAsyncioTestCase):
         cfg["CALLS_PER_DAY"]=1
         self.assertTrue(ai.allow_model_call(cfg))
         self.assertFalse(ai.allow_model_call(cfg))
+
+    async def test_agent_tool_round_and_citation_indices(self):
+        async def retrieve(query, history=()):
+            if query == "followup":
+                return [Source("Second", "https://example.org/", "Additional evidence")]
+            return [Source("First", "https://example.com/", "Original evidence")]
+        async def stream(config,messages,**kwargs):
+            if kwargs.get("tool_choice") != "none":
+                yield "Unfinished draft"
+                yield {"tool_calls":[{"id":"call_1","type":"function","function":{"name":"search_web","arguments":json.dumps({"query":"followup"})}}]}
+            else:
+                self.assertEqual(messages[-1]["role"],"tool")
+                self.assertEqual(messages[-1]["tool_call_id"],"call_1")
+                self.assertIn("[2] Second",messages[-1]["content"])
+                yield "Answer [1] [2]"
+        with patch.object(ai,"retrieve_evidence",retrieve), patch.object(ai,"stream_model",stream):
+            await self.service.answer({"new_question":"test"},self.emit)
+        self.assertEqual(len(ai.MODEL_CALLS),2)
+        self.assertIn(("delta","Answer [1] [2]"),self.events)
+        self.assertFalse(any("Unfinished draft" in value for _,value in self.events))
+        self.assertIn("[2] Second",self.events[-1][1])
+
+    async def test_tool_private_url_rejected(self):
+        with patch.object(ai,"retrieve",side_effect=AssertionError("network must not be called")):
+            result=await ai.perform_tool({"function":{"name":"read_url","arguments":json.dumps({"url":"http://127.0.0.1/"})}},[])
+        self.assertIn("invalid",result)
+
+    async def test_search_rejects_generic_redirect_and_duplicate(self):
+        import retrieval
+        async def fake_fetch(session,url,params=None):
+            if "duckduckgo" in url:
+                return '<div class="result"><a class="result__a" href="https://google.com/">Google</a><a class="result__snippet">AGI news</a></div>',url
+            if "bing.com/search" in url:
+                if params and params.get("format")=="rss":
+                    return '<rss><channel></channel></rss>',url
+                return '<li class="b_algo"><h2><a href="https://example.org/agi">AGI research</a></h2><p>AGI research evidence</p></li>',url
+            if url == "https://example.org/agi":
+                return '<title>Google</title><p>Privacy terms blah blah blah</p>',"https://google.com/"
+            raise AssertionError(url)
+        with patch.object(retrieval,"fetch",fake_fetch):
+            s=await retrieval.retrieve("AGI")
+        self.assertEqual(len(s),1)
+        self.assertIn("AGI research",s[0].title)
+        self.assertIn("excerpt",s[0].text)
+        self.assertEqual(s[0].url,"https://example.org/agi")
+
+    def test_news_feed_and_relevance(self):
+        sample='<rss><channel><item><title>AGI research advances</title><link>https://www.bing.com/news/apiclick.aspx?url=https%3A%2F%2Fexample.com%2Fagi</link><description>Artificial general intelligence results</description><pubDate>Thu, 17 Dec 2026 14:00:00 GMT</pubDate></item></channel></rss>'
+        feed=parse_feed(sample)
+        self.assertEqual(feed[0].url,"https://example.com/agi")
+        self.assertTrue(feed[0].published)
+        s=deduplicate(feed+[feed[0],Source("Google","https://www.google.com/","AGI news"),Source("Weather","https://example.net/","weather")],"AGI news",True)
+        self.assertEqual(s,feed)
+
+    async def test_streamed_tool_fragments(self):
+        def frame(delta, finish=None):
+            return b"data: "+json.dumps({"choices":[{"delta":delta,"finish_reason":finish}]}).encode()+b"\n"
+        class Response:
+            status=200
+            async def __aenter__(self): return self
+            async def __aexit__(self,*args): pass
+            @property
+            def content(self):
+                async def messages():
+                    yield frame({"tool_calls":[{"index":0,"id":"abc","function":{"name":"search_web","arguments":"{\"query\":\""}}]})
+                    yield frame({"tool_calls":[{"index":0,"function":{"arguments":"AGI news\"}"}}]},"tool_calls")
+                    yield b"data: [DONE]\n"
+                return messages()
+        class Session:
+            def __init__(self,**kwargs): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self,*args): pass
+            def post(self,url,json,headers):
+                assert json["tools"] == ai.TOOLS
+                return Response()
+        with patch.object(ai.aiohttp,"ClientSession",Session):
+            result=[event async for event in ai.stream_model(self.service.config,[],tools=ai.TOOLS)]
+        call=result[0]["tool_calls"][0]
+        self.assertEqual(call["id"],"abc")
+        self.assertEqual(json.loads(call["function"]["arguments"]),{"query":"AGI news"})

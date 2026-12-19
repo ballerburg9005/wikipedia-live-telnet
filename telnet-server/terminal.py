@@ -7,7 +7,7 @@ import unicodedata
 from wcwidth import wcswidth
 
 ENCODINGS = {"ascii": "ascii", "latin-1": "latin-1", "cp437": "cp437", "utf-8": "utf-8"}
-PROFILES = ("dumb", "vt52", "ansi", "osborne")
+PROFILES = ("dumb", "vt52", "ansi", "osborne", "ansi-redraw", "vt52-redraw")
 
 def detect_profile(term):
     term = (term or "").lower()
@@ -15,7 +15,7 @@ def detect_profile(term):
         return "osborne"
     if term.startswith("vt52"):
         return "vt52"
-    if re.match(r"^(vt(100|102|220|320|420|520)|xterm|linux|screen|tmux|ansi|rxvt|cygwin|putty)", term):
+    if re.match(r"^(vt(100|102|220|320|420|520)|xterm|linux|screen|tmux|ansi|rxvt|urxvt|cygwin|putty)", term):
         return "ansi"
     return "dumb"
 
@@ -53,7 +53,7 @@ class Terminal:
 
     @property
     def can_position(self):
-        return self.profile != "dumb"
+        return self.profile == "ansi" or (self.profile == "vt52" and self.rows <= 95 and self.cols <= 95)
 
     @property
     def width(self):
@@ -62,7 +62,7 @@ class Terminal:
     @property
     def body_rows(self):
         # Reserve a blank + wrapped command footer on 40-column devices.
-        longest = "Page 99999/99999 h/l:page j/k:link t:TOC q/w:exit s/d/f:find a:AI 999999"
+        longest = "Page 99999/99999 h/l:page j/k:link t:TOC q/w:exit s/d/f:find r:redraw a:AI 999999"
         return max(1, self.rows - max(4 if self.width < 40 else 2, 1 + len(textwrap.wrap(longest, self.width))))
 
     def is_closing(self):
@@ -86,51 +86,41 @@ class Terminal:
         self.writer.close()
 
     def clear(self):
-        if self.profile == "ansi":
+        if self.profile in ("ansi", "ansi-redraw"):
             self.control("\x1b[2J\x1b[H")
-        elif self.profile == "vt52":
+        elif self.profile in ("vt52", "vt52-redraw"):
             self.control("\x1bH\x1bJ")
-        elif self.profile == "osborne":
-            self.control("\x1a")
         else:
             # No cursor addressing, erase sequence, or form feed assumed.
             self.control("\r\n" * self.rows)
 
     def erase_line(self):
-        if self.profile == "ansi":
+        if self.profile in ("ansi", "ansi-redraw"):
             self.control("\r\x1b[K")
-        elif self.profile == "vt52":
+        elif self.profile in ("vt52", "vt52-redraw"):
             self.control("\r\x1bK")
-        elif self.profile == "osborne":
-            self.control("\r\x1bT")
         else:
             self.control("\r\n")
 
     def up(self, count=1):
-        if self.profile == "ansi":
+        if self.profile in ("ansi", "ansi-redraw"):
             self.control(f"\x1b[{count}A")
-        elif self.profile == "vt52":
+        elif self.profile in ("vt52", "vt52-redraw"):
             self.control("\x1bA" * count)
-        elif self.profile == "osborne":
-            self.control("\x0b" * count)
 
     def down(self, count=1):
-        if self.profile == "ansi":
+        if self.profile in ("ansi", "ansi-redraw"):
             self.control(f"\x1b[{count}B")
-        elif self.profile == "vt52":
+        elif self.profile in ("vt52", "vt52-redraw"):
             self.control("\x1bB" * count)
-        elif self.profile == "osborne":
-            self.control("\x0a" * count)
 
     def right(self, count):
         if count <= 0:
             return
-        if self.profile == "ansi":
+        if self.profile in ("ansi", "ansi-redraw"):
             self.control(f"\x1b[{count}C")
-        elif self.profile == "vt52":
+        elif self.profile in ("vt52", "vt52-redraw"):
             self.control("\x1bC" * count)
-        elif self.profile == "osborne":
-            self.control("\x0c" * count)
 
     def footer(self, text):
         lines = textwrap.wrap(text, self.width, drop_whitespace=True) or [""]
@@ -138,9 +128,26 @@ class Terminal:
         self.footer_col = max(0, wcswidth(printable(lines[-1] + " ", self.encoding)))
         self.footer_lines = len(lines)
 
-    def restore_footer_cursor(self):
-        self.control("\r")
-        self.right(self.footer_col)
+    def goto(self, row, col):
+        """Zero-based screen coordinates, independent of the previous cursor."""
+        if not (0 <= row < self.rows and 0 <= col < self.cols):
+            raise ValueError("Cursor outside screen")
+        if self.profile == "ansi":
+            self.control(f"\x1b[{row+1};{col+1}H")
+        elif self.profile == "vt52":
+            self.control("\x1bY" + chr(row+32) + chr(col+32))
+
+    def restore_footer_cursor(self, body_count, digits=""):
+        self.goto(body_count + self.footer_lines, self.footer_col + len(digits))
+
+    def cell_width(self, text):
+        return wcswidth(printable(text, self.encoding))
+
+    def truncate(self, text):
+        text = printable(text, self.encoding)
+        while text and wcswidth(text) > self.width:
+            text = text[:-1]
+        return text
 
 
 class Keyboard:

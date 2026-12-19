@@ -44,7 +44,8 @@ Telnet terminal types can auto-suggest a profile, but you can always override it
 | dumb | No ANSI/DEC escape commands; newline-only page clearing. Safest starting point for unknown clients. |
 | vt52 | DEC VT52 cursor and erase controls, not ANSI CSI. |
 | ansi | VT100-compatible cursor and erase controls. |
-| osborne | Osborne 1 / TeleVideo-style console subset: clear/home Ctrl-Z, cursor movement Ctrl-K/J/L. Explicit opt-in because actual communications software may not pass every code through. |
+| osborne | Safe plain-text redraw on unknown/Osborne hardware; if the Telnet client explicitly reports ANSI or VT52, use that compatible drawing protocol instead. No ambiguous Ctrl-Z/K/L commands. |
+| ansi-redraw / vt52-redraw | Match the terminal erase protocol but disable targeted selection updates (diagnostic/fallback). |
 
 Append `-line` to any profile (e.g. `dumb-line`) if the client sends a
 whole line only after Enter. In this mode typing `l` and Enter advances one
@@ -54,7 +55,7 @@ Select ASCII, Latin-1, CP437 or UTF-8 independently. ASCII is the safe default.
 The gateway uses byte-oriented Telnet I/O, normalizes CR-LF, CR-NUL and lone
 CR/LF into one Enter, and handles VT52 and VT100 arrow sequences. Only known
 terminal profiles can emit cursor sequences. On known cursor-capable terminals
-bracket/arrow updates are minimal even on narrow displays. The page size
+bracket/arrow updates use absolute addresses and only transmit changed markers, even on narrow displays. Press r to redraw a page if a client gets out of sync. The page size
 reserves room for wrapped command footers.
 
 ## Commands
@@ -62,7 +63,7 @@ reserves room for wrapped command footers.
 - Type any topic at Wiki> to open the top Wikipedia result.
 - `:find <query>`: choose from Wikipedia search results.
 - `:web <query or public HTTP(S) URL>`: select web results, read pages, and
-  follow links without calling a language model. Enter opens links on a page,
+  follow links without calling a language model. News queries use RSS headlines; [feed] marks excerpts when full pages are unavailable. Enter opens links on a page,
   q returns to the prior page or result list, w returns to the main prompt.
 - `:ai`: enter MULTIVAC question mode; `:wiki` returns to Wiki.
 - `:term`: reconfigure the terminal without reconnecting.
@@ -78,15 +79,14 @@ paginated on every terminal. Very long link labels remain readable plain text.
 
 ## MULTIVAC
 
-The integrated read-only retrieval layer extracts topic keywords from questions, searches DuckDuckGo HTML with Bing as a fallback, retrieves independent Wikipedia evidence and ranks relevant passages, and then calls a model
-once using the OpenAI-compatible API. It supplies article evidence from
+The integrated read-only retrieval layer extracts topic keywords from questions, checks multiple search engines in parallel, uses Bing News and Google News RSS for recent topics, rejects irrelevant/generic redirects, deduplicates results and retrieves independent Wikipedia evidence for evergreen topics. The OpenAI-compatible model can optionally request one follow-up research round (up to two read-only search/read tools), then answer with stable source citations. It supplies article evidence from
 throughout a long article and includes source URLs in answers. Model/provider
 failure falls back to evidence excerpts. :web never calls the model.
 
 Default model: `openrouter/free`. This is a moving pool of free models,
 not a guarantee of availability or answer quality. Administrators may pin
 another supported model. No paid model fallback is configured. Local
-process-memory soft limits default to 50 calls per rolling 24h and 20/minute;
+process-memory soft limits (each tool follow-up counts as another model call) default to 50 calls per rolling 24h and 20/minute;
 provider limits still apply. See https://openrouter.ai/docs/faq.
 The entire AI path runs in-process; no port 50000 or separate container.
 
@@ -104,10 +104,9 @@ limits. No model output gains terminal control capabilities.
 
 The suite uses real local TCP Telnet connections, offline Wikipedia/search
 fixtures, in-process MULTIVAC and provider-failure tests, and pyte VT100
-screen emulation. A VT52 and Osborne control-code subset is translated
-into the same screen model to assert no-scrollback display contents. It tests
+screen emulation. VT52 cursor addressing is translated into the same screen model; Osborne safe mode is tested directly without any translation to assert no-scrollback display contents. It tests
 40x16, 52x24 and 80x24 displays, unsupported escapes, line-mode navigation,
-CRLF/CR-NUL, byte encodings, page/TOC/article/web link navigation, cancellation
+CRLF/CR-NUL, byte encodings, page/TOC/article/web link navigation, mismatched urxvt/Osborne profiles, manual redraw, search relevance, news feed parsing, tool-call limits, cancellation
 and the low-baud byte budget for in-place updates. This is not full Windows 1.01,
 86Box or Osborne hardware emulation. Real machines and their communications
 software still warrant testing.

@@ -201,4 +201,4 @@ class LayoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(outcome)
         self.assertEqual(wire.data.count(b"[Other] body"), 1)
         self.assertEqual(wire.data.count(b"\x1b[2J\x1b[H"), 1)
-        self.assertIn(b"<\x1b[5C>", wire.data)
+        self.assertIn(b"<\x1b[1;7H>", wire.data)

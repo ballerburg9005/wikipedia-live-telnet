@@ -110,7 +110,7 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
                 end = min(start + page_size, total_lines)
                 for line in lines[start:end]:
                     writer.write(line + "\r\n")
-                writer.footer(f"Page {page_index+1}/{total_pages} h/l:page Enter:{enter_label} q/w:exit {digit_buffer}")
+                writer.footer(f"Page {page_index+1}/{total_pages} h/l:page Enter:{enter_label} q/w:exit r:redraw {digit_buffer}")
                 await writer.drain()
             except (BrokenPipeError, ConnectionError):
                 return False
@@ -143,7 +143,10 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
             else:
                 return "query"
             continue
-        if key in ("l", "j"):
+        if key == "r":
+            digit_buffer = ""
+            need_reprint = True
+        elif key in ("l", "j"):
             if total_pages > 1:
                 page_index = (page_index + 1) % total_pages
                 digit_buffer = ""
@@ -260,7 +263,7 @@ async def configure_terminal(writer, reader, conf):
         cols, rows = default_cols, default_rows
         writer.write(f"Invalid size; using {cols}x{rows}.\r\n")
     default_profile = writer.profile if writer.profile != "dumb" else detect_profile(writer.get_extra_info("TERM", ""))
-    writer.write(f"Terminal type (dumb/vt52/ansi/osborne; -line for Enter) [{default_profile}]: ")
+    writer.write(f"Terminal type (dumb/vt52/ansi/osborne/ansi-redraw/vt52-redraw; -line for Enter) [{default_profile}]: ")
     await writer.drain()
     profile = (await read_line_custom(writer, reader)).strip().lower() or default_profile
     line_mode = profile.endswith("-line")
@@ -269,6 +272,15 @@ async def configure_terminal(writer, reader, conf):
     if profile not in PROFILES:
         writer.write("Unknown terminal type; using dumb.\r\n")
         profile = "dumb"
+    detected = detect_profile(writer.get_extra_info("TERM", ""))
+    if profile == "osborne":
+        # Unknown hardware: NEVER send ambiguous C0 cursor movement codes.
+        # A known ANSI/VT52 client can still use the compact address protocol.
+        if detected in ("ansi", "vt52"):
+            profile = detected
+            writer.write(f"Osborne selected; client reports {detected}, using compatible cursor addressing.\r\n")
+        else:
+            writer.write("Osborne safe mode: plain text redraw, no cursor controls.\r\n")
     writer.write("Character set (ASCII/Latin-1/CP437/UTF-8) [ASCII]: ")
     await writer.drain()
     enc = ENCODINGS.get((await read_line_custom(writer, reader)).strip().lower(), "ascii")
@@ -466,31 +478,33 @@ async def paginate_article(
             return
         page_links = get_page_links(page_idx)
         total_lines_on_page = min(page_size, total_lines - page_idx * page_size)
-        # Only repaint the two bracket characters, not the article line.
-        # Positions are measured in encoded display cells, not Python chars.
+        # Do not address a screen that may have wrapped unexpectedly.
+        visible = wrapped_lines[page_idx * page_size:page_idx * page_size + total_lines_on_page]
+        if any(not 0 <= writer.cell_width(line) <= writer.width for line in visible) or digit_buffer:
+            need_reprint = True
+            return
+        positions = []
         for index, left, right in ((old_idx, "[", "]"), (new_idx, "<", ">")):
             if index is None or not 0 <= index < len(page_links):
                 continue
             line_idx, start, end, _ = page_links[index]
             line = wrapped_lines[line_idx]
-            offset = wcswidth(printable(line[:start], writer.encoding))
-            span = wcswidth(printable(line[start+1:end-1], writer.encoding))
-            if offset < 0 or span < 0:
+            offset = writer.cell_width(line[:start])
+            span = writer.cell_width(line[start+1:end-1])
+            if offset < 0 or span < 0 or offset + span + 1 >= writer.width:
                 need_reprint = True
                 return
-            distance = total_lines_on_page + writer.footer_lines - (line_idx - page_idx * page_size)
-            try:
-                writer.up(distance)
-                writer.control("\r")
-                writer.right(offset)
+            positions.append((line_idx - page_idx * page_size, offset, span, left, right))
+        try:
+            for row, offset, span, left, right in positions:
+                writer.goto(row, offset)
                 writer.write(left)
-                writer.right(span)
+                writer.goto(row, offset + span + 1)
                 writer.write(right)
-                writer.down(distance)
-                writer.restore_footer_cursor()
-                await writer.drain()
-            except (BrokenPipeError, ConnectionError):
-                return
+            writer.restore_footer_cursor(total_lines_on_page)
+            await writer.drain()
+        except (BrokenPipeError, ConnectionError):
+            return
 
     selected_link = None
 
@@ -504,7 +518,7 @@ async def paginate_article(
                 page_lines = highlight_lines_with_links(page_lines, page_index, selected_link)
                 for line in page_lines:
                     writer.write(line + "\r\n")
-                writer.footer(f"Page {page_index+1}/{total_pages} h/l:page j/k:link t:TOC q/w:exit s/d/f:find"
+                writer.footer(f"Page {page_index+1}/{total_pages} h/l:page j/k:link t:TOC q/w:exit s/d/f:find r:redraw"
                               f"{' a:AI' if conf['AI_ACTIVATED'] else ''} {digit_buffer}")
                 await writer.drain()
             except (BrokenPipeError, ConnectionError):
@@ -592,6 +606,10 @@ async def paginate_article(
                 selected_link = None
                 need_reprint = True
             continue
+
+        elif key == "r":
+            digit_buffer = ""
+            need_reprint = True
 
         elif key == "l":
             if total_pages > 1:
@@ -750,7 +768,7 @@ async def stream_ai_with_spinner_and_interrupts(
         try:
             writer.write("MULTIVAC> ")
             await writer.drain()
-            await asyncio.wait_for(conf["MULTIVAC"].answer(payload, emit), 60)
+            await asyncio.wait_for(conf["MULTIVAC"].answer(payload, emit), 100)
         except (OSError, asyncio.TimeoutError, ValueError, ProviderError):
             parts.append("\n[MULTIVAC is unavailable. Please try again.]")
         finally:
@@ -770,7 +788,7 @@ async def stream_ai_with_spinner_and_interrupts(
 
     tasks = [asyncio.create_task(receive()), asyncio.create_task(interrupt())]
     try:
-        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED, timeout=65)
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED, timeout=105)
     finally:
         for task in tasks:
             if not task.done():
@@ -792,7 +810,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
         await writer.drain()
         return False
     if not sources:
-        writer.write("No accessible pages. Try a direct public URL.\r\n")
+        writer.write("No relevant accessible pages. Try a different query or direct public URL.\r\n")
         await writer.drain()
         return False
     direct_url = query.strip().startswith(("https://", "http://"))
@@ -800,7 +818,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
         if direct_url and len(sources) == 1:
             selected = 0
         else:
-            selected = await select_option([source.title for source in sources], writer, reader, page_size, "Web results")
+            selected = await select_option([("[feed] " if source.snippet_only else "") + source.title for source in sources], writer, reader, page_size, "Web results")
             if selected == "superquit":
                 return True
             if selected is None:
@@ -1170,8 +1188,8 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
             end = min(start + page_size, total)
             for i in range(start, end):
                 arrow = "-> " if i == sel_idx else "   "
-                writer.write(printable(f"{i}. {arrow}{display_options[i]}", writer.encoding)[:writer.width] + "\r\n")
-            writer.footer(f"Page {page_idx+1}/{total_pages} h/l:page j/k:select Enter:go q/w:exit"
+                writer.write(writer.truncate(f"{i}. {arrow}{display_options[i]}") + "\r\n")
+            writer.footer(f"Page {page_idx+1}/{total_pages} h/l:page j/k:select Enter:go q/w:exit r:redraw"
                           f"{' t:TOC' if is_toc else ''} {digits}")
             await writer.drain()
         except (BrokenPipeError, ConnectionError):
@@ -1179,17 +1197,13 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
         return True
 
     async def update_selection_inplace(old_sel, new_sel):
-        if not writer.can_position:
+        if not writer.can_position or digit_buffer:
             return await print_full_page(page_index, new_sel, digit_buffer)
         line_count = min(page_size, total - page_index * page_size)
         for index, arrow in ((old_sel, "  "), (new_sel, "->")):
-            distance = line_count + writer.footer_lines - (index - page_index * page_size)
-            writer.up(distance)
-            writer.control("\r")
-            writer.right(len(f"{index}. "))
+            writer.goto(index - page_index * page_size, len(f"{index}. "))
             writer.write(arrow)
-            writer.down(distance)
-            writer.restore_footer_cursor()
+        writer.restore_footer_cursor(line_count)
         await writer.drain()
         return True
 
@@ -1229,7 +1243,11 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
             return "superquit"
         if key == "t" and is_toc:
             return TOC_GO_TO_ARTICLE_START
-        if key == "k":
+        if key == "r":
+            digit_buffer = ""
+            if not await print_full_page(page_index, selected, digit_buffer):
+                return None
+        elif key == "k":
             old_sel = selected
             selected = (selected - 1) % total
             new_page = selected // page_size

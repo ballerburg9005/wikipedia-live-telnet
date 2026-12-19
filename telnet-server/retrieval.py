@@ -5,6 +5,9 @@ import base64
 import json
 import re
 import socket
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urljoin, urlsplit
 import aiohttp
@@ -12,7 +15,8 @@ from bs4 import BeautifulSoup
 
 UA = "wikipedia-live-telnet/2 (https://github.com/ballerburg9005/wikipedia-live-telnet)"
 MAX_BYTES = 512 * 1024
-MAX_RESULTS = 4
+MAX_RESULTS = 6
+MAX_CANDIDATES = 16
 
 @dataclass
 class Source:
@@ -20,6 +24,8 @@ class Source:
     url: str
     text: str
     links: list = field(default_factory=list)
+    published: str = ""
+    snippet_only: bool = False
 
 def public_ip(address):
     try:
@@ -64,7 +70,7 @@ class PublicResolver(aiohttp.abc.AbstractResolver):
 def web_session():
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, limit=8)
     return aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=7),
-                                 headers={"User-Agent": "Mozilla/5.0 (compatible; " + UA + ")", "Accept-Encoding": "identity"}, trust_env=False, cookie_jar=aiohttp.DummyCookieJar())
+                                 headers={"User-Agent": "Mozilla/5.0 (compatible; " + UA + ")", "Accept-Encoding": "identity", "Accept-Language": "en-US,en;q=0.8"}, trust_env=False, cookie_jar=aiohttp.DummyCookieJar())
 
 async def fetch(session, url, params=None):
     for _ in range(4):
@@ -75,7 +81,7 @@ async def fetch(session, url, params=None):
                 url = urljoin(str(response.url), response.headers.get("Location", ""))
                 continue
             response.raise_for_status()
-            if response.content_type not in ("text/html", "text/plain", "application/xhtml+xml", "application/json"):
+            if response.content_type not in ("text/html", "text/plain", "application/xhtml+xml", "application/json", "application/rss+xml", "application/xml", "text/xml"):
                 raise ValueError("Unsupported content type")
             data = bytearray()
             async for chunk in response.content.iter_chunked(8192):
@@ -120,8 +126,8 @@ def parse_results(html):
         seen.add(url)
         snippet = item.select_one(".result__snippet")
         results.append(Source(link.get_text(" ", strip=True)[:150], url,
-                              snippet.get_text(" ", strip=True)[:700] if snippet else ""))
-        if len(results) >= MAX_RESULTS:
+                              snippet.get_text(" ", strip=True)[:700] if snippet else "", snippet_only=True))
+        if len(results) >= MAX_CANDIDATES:
             break
     return results
 
@@ -175,36 +181,159 @@ def parse_bing(html):
         seen.add(url)
         snippet = item.select_one(".b_caption p") or item.find("p")
         results.append(Source(link.get_text(" ", strip=True)[:150], url,
-                              snippet.get_text(" ", strip=True)[:700] if snippet else ""))
-        if len(results) >= MAX_RESULTS:
+                              snippet.get_text(" ", strip=True)[:700] if snippet else "", snippet_only=True))
+        if len(results) >= MAX_CANDIDATES:
             break
     return results
 
+# Reject navigation / consent redirects and irrelevant results, rather than
+# mistaking a search provider's homepage or challenge for an article.
+def generic_page(url, title="", body=""):
+    p = urlsplit(url)
+    host = (p.hostname or "").lower()
+    path = p.path.rstrip("/")
+    if host.startswith(("consent.", "accounts.", "sorry.")):
+        return True
+    if (host in ("google.com", "www.google.com", "bing.com", "www.bing.com", "duckduckgo.com",
+                 "x.com", "twitter.com", "www.x.com") and path in ("", "/search", "/webhp")):
+        return True
+    if host.endswith(".google.com") and host != "news.google.com" and path in ("", "/search", "/webhp"):
+        return True
+    return bool(re.fullmatch(r"(google|bing|duckduckgo|access denied|just a moment[.!]*|captcha|sign in|403 forbidden|robot check)", title.strip(), re.I))
+
+def query_terms(query):
+    words = set(re.findall(r"[\w]+", query.casefold()))
+    words -= QUESTION_STOP | {"news", "latest", "recent", "today", "updates", "current"}
+    return words
+
+def expanded_query(query):
+    # The short acronym alone commonly surfaces unrelated companies and tokens.
+    return re.sub(r"\bAGI\b", "artificial general intelligence", query, flags=re.I) if re.search(r"\bAGI\b", query, re.I) else query
+
+def relevance(source, query):
+    terms = query_terms(query)
+    title = set(re.findall(r"\w+", source.title.casefold()))
+    body = set(re.findall(r"\w+", source.text.casefold()))
+    if "agi" in terms:
+        terms.remove("agi")
+        if "agi" in title or {"artificial", "general", "intelligence"} <= title:
+            title.add("agi")
+        if "agi" in body or {"artificial", "general", "intelligence"} <= body:
+            body.add("agi")
+        terms.add("agi")
+    if not terms:
+        return 1
+    matches = len(terms & (title | body))
+    if matches < max(1, (len(terms)+1)//2):
+        return 0
+    return 4*len(terms & title) + matches
+
+def parse_feed(raw):
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return []
+    results = []
+    for item in root.findall(".//item")[:MAX_CANDIDATES]:
+        label = item.findtext("title") or ""
+        url = item.findtext("link") or ""
+        parsed = urlsplit(url)
+        if parsed.hostname in ("bing.com", "www.bing.com") and parsed.path == "/news/apiclick.aspx":
+            url = parse_qs(parsed.query).get("url", [""])[0]
+        try:
+            validate_url(url)
+        except ValueError:
+            continue
+        snippet = BeautifulSoup(item.findtext("description") or "", "html.parser").get_text(" ", strip=True)
+        date = item.findtext("pubDate") or ""
+        results.append(Source(label[:150], url, snippet[:700], published=date[:80], snippet_only=True))
+    return results
+
+def deduplicate(sources, query, news=False):
+    def rank(s):
+        # Favor articles directly readable by vintage clients over opaque news
+        # redirect URLs, but still retain useful recent feed headlines.
+        score = relevance(s, query)
+        if news and s.published:
+            try:
+                age = (datetime.now(timezone.utc)-parsedate_to_datetime(s.published)).total_seconds()/86400
+                if 0 <= age <= 7:
+                    score += 2
+            except (TypeError, ValueError, OverflowError):
+                pass
+        if not s.snippet_only:
+            score += 1
+        return score
+    result, seen_urls, seen_titles = [], set(), set()
+    for s in sorted(sources, key=rank, reverse=True):
+        if not s.title or not relevance(s, query) or generic_page(s.url, s.title):
+            continue
+        p = urlsplit(s.url)
+        key = (p.hostname, p.path.rstrip("/"))
+        # Opaque query-only documents can have distinct IDs.
+        if not p.path.strip("/"):
+            key += (p.query,)
+        title = re.sub(r"\W+", " ", s.title.casefold()).strip()
+        if key in seen_urls or title in seen_titles:
+            continue
+        seen_urls.add(key)
+        seen_titles.add(title)
+        result.append(s)
+    return result
+
 async def retrieve(query):
+    direct = re.findall(r"https?://[^\s<>]+", query)
+    news = bool(re.search(r"\b(news|latest|recent|today|updates|current)\b", query, re.I)) and not direct
+    expanded = expanded_query(query[:300])
     async with web_session() as session:
-        urls = re.findall(r"https?://[^\s<>]+", query)
-        if urls:
-            results = [Source(url[:150], url.rstrip(".,)"), "") for url in urls[:MAX_RESULTS]]
+        async def search(endpoint, parser, params):
+            try:
+                html, _ = await fetch(session, endpoint, params)
+                return await asyncio.to_thread(parser, html)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                return []
+        if direct:
+            results = [Source(url[:150], url.rstrip(".,)"), "") for url in direct[:MAX_RESULTS]]
         else:
-            results = []
-            # Secondary engine only if the first is unavailable/blocked.
-            for endpoint, parse in (("https://html.duckduckgo.com/html/", parse_results), ("https://www.bing.com/search", parse_bing)):
-                try:
-                    html, _ = await fetch(session, endpoint, {"q": query[:300]})
-                    results = await asyncio.to_thread(parse, html)
-                except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                    continue
-                if results:
-                    break
+            if news:
+                topic = re.sub(r"\b(news|latest|recent|today|updates|current)\b", "", expanded, flags=re.I).strip() or expanded
+                searches = [
+                    search("https://www.bing.com/news/search", parse_feed, {"q":topic,"format":"rss","setlang":"en-US","cc":"US"}),
+                    search("https://news.google.com/rss/search", parse_feed, {"q":topic+" when:7d","hl":"en-US","gl":"US","ceid":"US:en"}),
+                ]
+            else:
+                searches = [
+                    search("https://html.duckduckgo.com/html/", parse_results, {"q":expanded,"kl":"us-en"}),
+                    search("https://www.bing.com/search", parse_bing, {"q":expanded,"setlang":"en-US","cc":"US"}),
+                    search("https://www.bing.com/search", parse_feed, {"q":expanded,"format":"rss","setlang":"en-US","cc":"US"}),
+                ]
+            groups = await asyncio.gather(*searches)
+            results = deduplicate([x for group in groups for x in group], query, news)[:MAX_RESULTS+2]
         async def enrich(source):
+            # Google News RSS redirect links often resolve to a consent or JS
+            # page, not the publisher. Preserve labeled headlines instead.
+            if not direct and urlsplit(source.url).hostname == "news.google.com":
+                return source
             try:
                 html, final = await fetch(session, source.url)
-                title, text = await asyncio.to_thread(extract_text, html, query)
-                links = await asyncio.to_thread(extract_links, html, final)
-                return Source(title or source.title, final, text or source.text, links)
+                title, body = await asyncio.to_thread(extract_text, html, query)
+                candidate = Source(title or source.title, final, body, published=source.published)
+                if not body or generic_page(final, title, body) or (not direct and not relevance(candidate, query)):
+                    return source if not direct else None
+                candidate.links = await asyncio.to_thread(extract_links, html, final)
+                return candidate
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                return source
-        return [s for s in await asyncio.gather(*(enrich(s) for s in results)) if s.text]
+                return source if not direct else None
+        enriched = await asyncio.gather(*(enrich(s) for s in results))
+        if direct:
+            return [s for s in enriched if s and s.text]
+        results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
+        for s in results:
+            if s.snippet_only:
+                s.text = "Search feed excerpt (full article unavailable):\n" + s.text
+            if s.published:
+                s.text = "Published: " + s.published + "\n" + s.text
+        return results
 
 # Search engine inputs should be topic keywords, not the whole instruction
 # sent to an assistant. In particular, "answer in one sentence" should never
@@ -257,10 +386,13 @@ async def retrieve_evidence(question, history=()):
     # Concurrent evidence paths: a blocked web search doesn't hide Wikipedia.
     async def bounded(coro):
         try:
-            return await asyncio.wait_for(coro, 12)
+            return await asyncio.wait_for(coro, 16)
         except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
             return []
-    wiki, web = await asyncio.gather(bounded(wiki_evidence(query)), bounded(retrieve(query)))
+    if re.search(r"\b(news|latest|recent|today|updates|current)\b", query, re.I):
+        wiki, web = [], await bounded(retrieve(query))
+    else:
+        wiki, web = await asyncio.gather(bounded(wiki_evidence(query)), bounded(retrieve(query)))
     terms = set(re.findall(r"\w+", query.casefold()))
     def rank(source):
         title_terms = set(re.findall(r"\w+", source.title.casefold()))
