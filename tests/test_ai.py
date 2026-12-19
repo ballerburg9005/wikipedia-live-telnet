@@ -103,12 +103,11 @@ class AITests(unittest.IsolatedAsyncioTestCase):
                 return [Source("Second", "https://example.org/", "Additional evidence")]
             return [Source("First", "https://example.com/", "Original evidence")]
         async def stream(config,messages,**kwargs):
-            if kwargs.get("tool_choice") != "none":
+            if kwargs.get("tools"):
                 yield "Unfinished draft"
                 yield {"tool_calls":[{"id":"call_1","type":"function","function":{"name":"search_web","arguments":json.dumps({"query":"followup"})}}]}
             else:
-                self.assertEqual(messages[-1]["role"],"tool")
-                self.assertEqual(messages[-1]["tool_call_id"],"call_1")
+                self.assertEqual(messages[-1]["role"],"user")
                 self.assertIn("[2] Second",messages[-1]["content"])
                 yield "Answer [1] [2]"
         with patch.object(ai,"retrieve_evidence",retrieve), patch.object(ai,"stream_model",stream):
@@ -144,6 +143,9 @@ class AITests(unittest.IsolatedAsyncioTestCase):
 
     def test_news_feed_and_relevance(self):
         sample='<rss><channel><item><title>AGI research advances</title><link>https://www.bing.com/news/apiclick.aspx?url=https%3A%2F%2Fexample.com%2Fagi</link><description>Artificial general intelligence results</description><pubDate>Thu, 17 Dec 2026 14:00:00 GMT</pubDate></item></channel></rss>'
+        from datetime import datetime, timezone
+        from email.utils import format_datetime
+        sample=sample.replace("Thu, 17 Dec 2026 14:00:00 GMT",format_datetime(datetime.now(timezone.utc)))
         feed=parse_feed(sample)
         self.assertEqual(feed[0].url,"https://example.com/agi")
         self.assertTrue(feed[0].published)
@@ -176,3 +178,9 @@ class AITests(unittest.IsolatedAsyncioTestCase):
         call=result[0]["tool_calls"][0]
         self.assertEqual(call["id"],"abc")
         self.assertEqual(json.loads(call["function"]["arguments"]),{"query":"AGI news"})
+
+    def test_agi_coin_not_ai_news(self):
+        coin=Source("Artificial General Intelligence (AGI) Price Today", "https://example.com/digital-assets/agi", "AGI token and memecoin")
+        article=Source("AGI research and breakthroughs", "https://example.org/tech", "Artificial general intelligence project")
+        self.assertEqual(deduplicate([coin,article],"AGI news",True),[article])
+        self.assertEqual(deduplicate([coin],"AGI token price",True),[coin])

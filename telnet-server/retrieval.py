@@ -26,6 +26,7 @@ class Source:
     links: list = field(default_factory=list)
     published: str = ""
     snippet_only: bool = False
+    publisher: str = ""
 
 def public_ip(address):
     try:
@@ -212,6 +213,12 @@ def expanded_query(query):
 
 def relevance(source, query):
     terms = query_terms(query)
+    # AGI is also a cryptocurrency ticker. Do not silently change the
+    # subject of an AI query to a coin-price or token-trading result.
+    if "agi" in terms and not (terms & {"crypto", "cryptocurrency", "coin", "token", "memecoin", "price", "trading"}):
+        finance = source.title + " " + source.url + " " + source.text[:700]
+        if re.search(r"\b(memecoin|crypto market data|cryptocurrency|token price|agi token|digital.assets|price today|live chart)\b", finance, re.I):
+            return 0
     title = set(re.findall(r"\w+", source.title.casefold()))
     body = set(re.findall(r"\w+", source.text.casefold()))
     if "agi" in terms:
@@ -229,6 +236,8 @@ def relevance(source, query):
     return 4*len(terms & title) + matches
 
 def parse_feed(raw):
+    if re.search(r"<!DOCTYPE|<!ENTITY", raw, re.I):
+        return []
     try:
         root = ET.fromstring(raw)
     except ET.ParseError:
@@ -244,9 +253,11 @@ def parse_feed(raw):
             validate_url(url)
         except ValueError:
             continue
-        snippet = BeautifulSoup(item.findtext("description") or "", "html.parser").get_text(" ", strip=True)
+        description = item.findtext("description") or ""
+        snippet = BeautifulSoup(description, "html.parser").get_text(" ", strip=True) if "<" in description else description
         date = item.findtext("pubDate") or ""
-        results.append(Source(label[:150], url, snippet[:700], published=date[:80], snippet_only=True))
+        publisher = next((child.text or "" for child in item if child.tag.rsplit("}",1)[-1].lower() == "source"), "")
+        results.append(Source(label[:150], url, snippet[:700], published=date[:80], snippet_only=True, publisher=publisher[:100]))
     return results
 
 def deduplicate(sources, query, news=False):
@@ -262,12 +273,24 @@ def deduplicate(sources, query, news=False):
             except (TypeError, ValueError, OverflowError):
                 pass
         if not s.snippet_only:
-            score += 1
+            score += 2
+        if news and not (query_terms(query) & {"market","size","forecast","stock","investment","business"}):
+            if re.search(r"\b(market size|cagr|press release|market forecast)\b", s.title, re.I):
+                score -= 2
+        if news and re.search(r"\b(YouTube|video)\b", s.publisher, re.I):
+            score -= 1
         return score
     result, seen_urls, seen_titles = [], set(), set()
     for s in sorted(sources, key=rank, reverse=True):
         if not s.title or not relevance(s, query) or generic_page(s.url, s.title):
             continue
+        if news and s.published and not re.search(r"\b(?:19|20)\d{2}\b", query):
+            try:
+                age = (datetime.now(timezone.utc)-parsedate_to_datetime(s.published)).total_seconds()/86400
+                if age > 30 or age < -2:
+                    continue
+            except (TypeError, ValueError, OverflowError):
+                pass
         p = urlsplit(s.url)
         key = (p.hostname, p.path.rstrip("/"))
         # Opaque query-only documents can have distinct IDs.
@@ -297,6 +320,9 @@ async def retrieve(query):
         else:
             if news:
                 topic = re.sub(r"\b(news|latest|recent|today|updates|current)\b", "", expanded, flags=re.I).strip() or expanded
+                if "agi" in query_terms(query) and not (query_terms(query) & {"crypto","token","coin","price","cryptocurrency"}):
+                    topic = '"' + topic + '"' if topic == "artificial general intelligence" else topic
+                    topic += " -crypto -memecoin -token"
                 searches = [
                     search("https://www.bing.com/news/search", parse_feed, {"q":topic,"format":"rss","setlang":"en-US","cc":"US"}),
                     search("https://news.google.com/rss/search", parse_feed, {"q":topic+" when:7d","hl":"en-US","gl":"US","ceid":"US:en"}),
@@ -317,9 +343,18 @@ async def retrieve(query):
             try:
                 html, final = await fetch(session, source.url)
                 title, body = await asyncio.to_thread(extract_text, html, query)
-                candidate = Source(title or source.title, final, body, published=source.published)
-                if not body or generic_page(final, title, body) or (not direct and not relevance(candidate, query)):
+                candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher)
+                if not body or generic_page(final, title, body):
                     return source if not direct else None
+                if not direct and not relevance(candidate, query):
+                    # Redirected to an unrelated article (rather than an
+                    # inaccessible article); discard instead of preserving.
+                    return None
+                # Some article hosts serve JS shells containing only a title.
+                # Keep the original search excerpt rather than claiming to have
+                # read the full article.
+                if not direct and (len(body) < 120 or body.casefold().strip() == title.casefold().strip()):
+                    return source
                 candidate.links = await asyncio.to_thread(extract_links, html, final)
                 return candidate
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
@@ -330,7 +365,9 @@ async def retrieve(query):
         results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
         for s in results:
             if s.snippet_only:
-                s.text = "Search feed excerpt (full article unavailable):\n" + s.text
+                s.text = "Search excerpt (full article unavailable):\n" + s.text
+            if s.publisher:
+                s.text = "Publisher: " + s.publisher + "\n" + s.text
             if s.published:
                 s.text = "Published: " + s.published + "\n" + s.text
         return results
@@ -338,7 +375,7 @@ async def retrieve(query):
 # Search engine inputs should be topic keywords, not the whole instruction
 # sent to an assistant. In particular, "answer in one sentence" should never
 # become a web search term.
-QUESTION_STOP = frozenset("what when where who which why how was were is are am did does do can could would should will the a an of to for in at on by with about tell give me please answer explain year i you it they their this that these those be been have has had and or".split())
+QUESTION_STOP = frozenset("what when where who which why how was were is are am did does do can could would should will the a an of to for in at on by with about tell give me please answer explain year i you it they their this that these those be been have has had and or use your tool make follow-up before answering cite sources citations".split())
 
 def search_query(question, history=()):
     question = question.strip()

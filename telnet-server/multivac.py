@@ -92,7 +92,7 @@ def make_messages(data, sources, instructions=""):
     if len(messages) > 1 and messages[-1] == {"role": "user", "content": question}:
         messages.pop()
     evidence = relevant_context(str(data.get("context", "")), question)
-    source_text = "\n".join(f"[{i}] {s.title}\n{s.url}\n{s.text}" for i, s in enumerate(sources, 1))
+    source_text = "\n".join(f"[{i}] {s.title}\n{s.url}\n{s.text[:2500]}" for i, s in enumerate(sources, 1))
     messages.append({"role": "user", "content": f"Question: {question}\n\nArticle context:\n{evidence}\n\nRetrieved web sources:\n{source_text}"})
     return messages
 
@@ -100,7 +100,7 @@ async def stream_model(cfg, messages, *, tools=None, tool_choice="auto"):
     headers = {"Content-Type": "application/json", "HTTP-Referer": "https://github.com/ballerburg9005/wikipedia-live-telnet", "X-Title": "MULTIVAC"}
     if cfg["API_KEY"]:
         headers["Authorization"] = "Bearer " + cfg["API_KEY"]
-    payload = {"model": cfg["MODEL_NAME"], "messages": messages, "stream": True, "max_tokens": 900, "temperature": 0.2}
+    payload = {"model": cfg["MODEL_NAME"], "messages": messages, "stream": True, "max_tokens": 1600, "temperature": 0.2}
     if tools:
         payload.update({"tools": tools, "tool_choice":tool_choice})
     timeout = aiohttp.ClientTimeout(total=28, sock_read=15)
@@ -246,26 +246,41 @@ class Multivac:
                 # a final answer. Keep hard tool and model-call limits.
                 preliminary = []
                 calls = []
-                async for event in stream_model(self.config, messages, tools=TOOLS):
-                    if isinstance(event, str):
-                        preliminary.append(event)
-                    else:
-                        calls = event["tool_calls"]
+                try:
+                    async for event in stream_model(self.config, messages, tools=TOOLS):
+                        if isinstance(event, str):
+                            preliminary.append(event)
+                        else:
+                            calls = event["tool_calls"]
+                except ProviderError as exc:
+                    # Some free endpoints don't complete valid tool streams.
+                    # Retry plain grounded completion once, never after 429.
+                    if "limit" in str(exc).lower() or not allow_model_call(self.config):
+                        raise
+                    await emit("status", "Tool model unavailable; trying plain answer...")
+                    async for token in stream_model(self.config, messages):
+                        await emit("delta", token)
+                    preliminary = []
                 if calls:
                     await emit("status", "Researching follow-up sources...")
-                    messages.append({"role":"assistant","content":"".join(preliminary) or None,"tool_calls":calls})
+
                     # Sequential merge keeps citation numbers stable. Network
                     # requests remain bounded and quota is checked per model call.
-                    async with asyncio.timeout(18):
-                        for call in calls:
-                            result = await perform_tool(call, sources)
-                            messages.append({"role":"tool","tool_call_id":call["id"],"content":result})
+                    try:
+                        async with asyncio.timeout(18):
+                            for call in calls:
+                                await perform_tool(call, sources)
+                    except asyncio.TimeoutError:
+                        pass
                     if not allow_model_call(self.config):
                         raise ProviderError("Local model request limit reached.")
-                    async for token in stream_model(self.config, messages, tools=TOOLS, tool_choice="none"):
-                        if isinstance(token, str):
-                            await emit("delta", token)
-                else:
+                    # A free router can select a different model on the second
+                    # request. Rebuild the grounded prompt with the expanded
+                    # evidence instead of sending provider-specific tool history.
+                    final_messages = make_messages(data, sources, self.config["SYSTEM_TEXT"] + "\nResearch is complete. Answer directly from the numbered evidence; do not request tools.")
+                    async for token in stream_model(self.config, final_messages):
+                        await emit("delta", token)
+                elif preliminary:
                     await emit("delta", "".join(preliminary))
             except (ProviderError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
                 message = str(exc) if isinstance(exc, ProviderError) else "AI provider timed out."
