@@ -3,6 +3,7 @@ import asyncio
 import base64
 import hashlib
 import io
+import os
 import re
 import sys
 from pathlib import Path
@@ -40,7 +41,7 @@ async def download(url,kind):
     raise ValueError('Too many redirects')
 
 async def run_worker(data,kind):
-    proc=await asyncio.create_subprocess_exec(sys.executable,WORKER,kind,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+    proc=await asyncio.create_subprocess_exec(sys.executable,WORKER,kind,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,env={"PATH":os.defpath+":/usr/local/bin","LANG":"C.UTF-8","HOME":"/tmp"})
     async def consume():
         async def feed():
             try:

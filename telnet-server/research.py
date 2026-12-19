@@ -264,6 +264,9 @@ class ResearchService:
                     return await asyncio.wait_for(science_search(mode,term), 28)
                 if mode == "fulltext":
                     return await asyncio.wait_for(open_fulltext(term), 18)
+                if query.startswith(":seanswers "):
+                    from stations import stack_answers
+                    return await asyncio.wait_for(stack_answers(query.partition(" ")[2]),12)
                 if mode == "pdf":
                     from media_station import read_pdf
                     return await asyncio.wait_for(read_pdf(term),35)
@@ -282,7 +285,7 @@ class ResearchService:
                     for source in sources:
                         source.text = "Web search unavailable; Wikipedia fallback.\n" + source.text
                 return sources
-            except (asyncio.TimeoutError, aiohttp.ClientError):
+            except (asyncio.TimeoutError, aiohttp.ClientError, ValueError, KeyError, TypeError):
                 return []
 
     async def open_source(self, source):

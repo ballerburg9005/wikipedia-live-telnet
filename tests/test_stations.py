@@ -8,7 +8,7 @@ from unittest.mock import patch, AsyncMock
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'telnet-server'),str(ROOT/'tools')]
 import server
-from stations import catalog,archive_search,chart_lines,symbol_for,market_query,market_data
+from stations import catalog,archive_search,chart_lines,symbol_for,market_query,market_data,stack_answers
 from media_station import frame_lines,run_worker,preview_lines,read_pdf,image_links
 from picture_receiver import decode_frame
 from knowledge import route_query,doi_lookup
@@ -41,7 +41,9 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         with patch('stations.fetch',new=AsyncMock(return_value=(xml,'https://library.kiwix.org'))):
             result=await catalog('science');self.assertEqual(result[0][1],'cs.stackexchange.com_en_all_2026-10');self.assertEqual(len(result),1)
         with patch('stations.fetch',side_effect=[('<title>Access confirmation</title>','https://browse.library.kiwix.org/search'),(json.dumps({'items':[{'title':'Turing machine','link':'https://cs.stackexchange.com/questions/123','body':'<p>Body</p>'}]}),'https://api.stackexchange.com')]):
-            res=await archive_search(result[0][1],'turing');self.assertIn('live, not the Kiwix snapshot',res[0].text);self.assertIn('Body',res[0].text)
+            res=await archive_search(result[0][1],'turing');self.assertIn('live, not the Kiwix snapshot',res[0].text);self.assertIn('Body',res[0].text);self.assertEqual(res[0].links[0][1],':seanswers cs 123')
+        with patch('stations.fetch',new=AsyncMock(return_value=(json.dumps({'items':[{'answer_id':321,'is_accepted':True,'score':4,'body':'<p>Actual answer</p>','owner':{'display_name':'Researcher'}}]}),'https://api.stackexchange.com'))):
+            answers=await stack_answers('cs 123');self.assertIn('Accepted',answers[0].title);self.assertIn('Actual answer',answers[0].text)
     async def test_access_check_easy_retries(self):
         wire=Wire();term=Terminal(wire)
         with patch('server.secrets.choice',side_effect=list('ABCDWXYZ')):

@@ -911,7 +911,14 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0)
             writer.write("Page unavailable.\r\n")
             await writer.drain()
             continue
-        if await browse_source(conf,writer,reader,children[0],width,page_size,depth+1):
+        if len(children)>1:
+            active=0
+            while True:
+                active=await select_option([x.title for x in children],writer,reader,page_size,"Linked records",initial_index=active)
+                if active=="superquit": return True
+                if not isinstance(active,int): break
+                if await browse_source(conf,writer,reader,children[active],width,page_size,depth+1): return True
+        elif await browse_source(conf,writer,reader,children[0],width,page_size,depth+1):
             return True
 
 HOME_LINES=[
@@ -966,13 +973,13 @@ async def show_ai_conversation_overlay(
         reply+=(" [Canceled]" if canceled else "")
         conversation.extend([(datetime.now().timestamp(),"You",question),(datetime.now().timestamp(),"AI",reply)])
         conversation=conversation[-24:]
-        lines=wrap_block_of_text(["You: "+question,"","AI: "+reply],line_width)
+        lines=wrap_block_of_text(["You: "+question,"",*("AI: "+reply).splitlines()],line_width)
         state={}
         while True:
             result=await paginate(lines,writer,reader,page_size,enter_label="ask",state=state,extra_keys={"b":"transcript"},extra_hint="b:chat")
             if result=="transcript":
                 transcript=[]
-                for _,speaker,txt in conversation: transcript.extend([speaker+": "+txt,""])
+                for _,speaker,txt in conversation: transcript.extend([*(speaker+": "+txt).splitlines(),""])
                 reviewed=await paginate(wrap_block_of_text(transcript,line_width),writer,reader,page_size,enter_label="back")
                 if reviewed is True: return True
                 continue

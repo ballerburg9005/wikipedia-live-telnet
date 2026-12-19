@@ -8,6 +8,11 @@ resource.setrlimit(resource.RLIMIT_AS,(320*1024*1024,320*1024*1024))
 resource.setrlimit(resource.RLIMIT_CPU,(8,9))
 resource.setrlimit(resource.RLIMIT_FSIZE,(1024*1024,1024*1024))
 resource.setrlimit(resource.RLIMIT_NOFILE,(32,32))
+resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+# Avoid decoding untrusted files as the container root. When already
+# non-root, leave the configured UID alone.
+if os.geteuid()==0:
+    os.setgroups([]);os.setgid(65534);os.setuid(65534)
 
 if sys.argv[1]=='pdf':
     # poppler extracts text only (no JavaScript, no URL loading). 40 pages max.

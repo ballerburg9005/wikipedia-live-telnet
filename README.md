@@ -183,7 +183,8 @@ Market displays use actual observations from Yahoo Finance's public chart
 endpoint, not model output. The service is unofficial and may be unavailable,
 delayed or rate-limited; market values are informational. `d` displays the
 latest available trading session in UTC and `v` (or `7`) returns to a seven-day
-calendar window. Holidays and weekends may have no observations; metals are
+calendar window ending at the latest observation. Dotted lines connect actual
+observations (asterisks). Holidays and weekends may have no observations; metals are
 futures, not spot quotations. `:web gold price` and known ticker price searches
 route directly to this station. Markets never place trades.
 
@@ -193,6 +194,8 @@ search inside selected collections. Kiwix may present an access-confirmation
 screen. For supported Stack Exchange and Wikimedia collections we instead
 query the original project's API when the hosted archive is unavailable;
 these results are explicitly identified as **live**, not archived snapshots.
+Stack Exchange questions include an answer-list link, with accepted and voted
+answers fetched through the public API.
 Other collections may be catalog-only until a permitted reader is available.
 
 `:doi` looks for openly accessible versions via Europe PMC and OpenAlex, with

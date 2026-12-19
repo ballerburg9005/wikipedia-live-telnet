@@ -5,7 +5,7 @@ import math
 import re
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from urllib.parse import quote, urljoin, urlsplit
 from bs4 import BeautifulSoup
 import aiohttp
@@ -22,7 +22,9 @@ async def catalog(query):
     if re.search(r'<!DOCTYPE|<!ENTITY',raw,re.I):
         return []
     books=[]
-    for e in ET.fromstring(raw).findall('a:entry',NS):
+    try: root=ET.fromstring(raw)
+    except ET.ParseError: return []
+    for e in root.findall('a:entry',NS):
         title=e.findtext('a:title','',NS)
         tags=e.findtext('a:tags','',NS)
         if '_ftindex:no' in tags or '_videos:yes' in tags:
@@ -74,7 +76,7 @@ async def original_archive(book,query):
             body=BeautifulSoup(e.get('body',''),'html.parser').get_text('\n',strip=True)
             owner=e.get('owner',{}).get('display_name','Unknown')
             text='Original Stack Exchange question (live, not the Kiwix snapshot).\nAuthor: '+unescape(owner)+'\nScore: '+str(e.get('score','?'))+' | Answers: '+str(e.get('answer_count','?'))+'\n\n'+body[:15000]
-            out.append(Source(unescape(e.get('title','Question')),url,text,links=[('Open original question and answers',url)],kind='archive',opened=True))
+            out.append(Source(unescape(e.get('title','Question')),url,text,links=[('Read answers (original public API)',':seanswers '+site+' '+str(e.get('question_id') or next((x for x in urlsplit(url).path.split('/') if x.isdigit()),''))),('Open original question',url)],kind='archive',opened=True))
     elif book.startswith(('wikibooks_en_','wikiversity_en_','wikisource_en_','wikipedia_en_','wiktionary_en_')):
         project=book.split('_',1)[0];base='https://en.'+project+'.org'
         async with web_session() as session:
@@ -85,6 +87,28 @@ async def original_archive(book,query):
             url=base+'/wiki/'+quote(title.replace(' ','_'),safe='/')
             out.append(Source(title,url,'Original '+project+' (live, not the Kiwix snapshot).\n\n'+text,links=[('Open original page',url)],kind='archive',opened=True))
     return out[:12]
+
+async def stack_answers(term):
+    parts=term.split()
+    if len(parts)!=2 or not re.fullmatch(r'[a-z0-9.-]{1,60}',parts[0]) or not parts[1].isdigit():return []
+    site,qid=parts
+    async with web_session() as session:
+        raw,_=await fetch(session,'https://api.stackexchange.com/2.3/questions/'+qid+'/answers',{'site':site,'sort':'votes','order':'desc','pagesize':'6','filter':'withbody'})
+    out=[]
+    from html import unescape
+    for e in json.loads(raw).get('items',[]):
+        text=BeautifulSoup(e.get('body',''),'html.parser').get_text('\n',strip=True)
+        aid=str(e.get('answer_id',''))
+        if not aid.isdigit() or not text: continue
+        # Stack API site parameter is abbreviated for Stack Overflow etc;
+        # API response answer link may not be included. Use short canonical
+        # network link on recognized sites only.
+        hostname=site+'.stackexchange.com' if site not in ('stackoverflow','superuser','serverfault','askubuntu','mathoverflow') else {'askubuntu':'askubuntu.com','mathoverflow':'mathoverflow.net'}.get(site,site+'.com')
+        url='https://'+hostname+'/a/'+aid
+        author=unescape(e.get('owner',{}).get('display_name','Unknown'))
+        title=('Accepted | ' if e.get('is_accepted') else '')+'Score '+str(e.get('score','?'))+' | '+author
+        out.append(Source(title,url,'Original Stack Exchange answer (live). Author: '+author+'\n\n'+text[:18000],kind='archive',opened=True))
+    return out
 
 # A market display deliberately distinguishes futures (not physical spot),
 # coins, indices and equity symbols, and never generates proxy prices.
@@ -145,7 +169,8 @@ def chart_lines(meta,points,period,width,height):
     points=sorted(points)
     if period=='week':
         # Show the last seven calendar days of returned observations.
-        points=points[-7:]
+        cutoff=datetime.fromtimestamp(points[-1][0],timezone.utc).date()-timedelta(days=6)
+        points=[p for p in points if datetime.fromtimestamp(p[0],timezone.utc).date()>=cutoff]
     currency=str(meta.get('currency',''))[:8]
     symbol=str(meta.get('symbol',''))[:16]
     label=str(meta.get('shortName') or meta.get('longName') or symbol)
@@ -158,9 +183,17 @@ def chart_lines(meta,points,period,width,height):
     lw=min(max(len(fmt(lo)),len(fmt(hi)),5),width//2-1)
     plotw=max(3,width-lw-2)
     grid=[[' ']*plotw for _ in range(height)]
-    for i,(t,v) in enumerate(points):
-        x=round(i*(plotw-1)/max(1,len(points)-1)); y=round((hi-v)*(height-1)/span) if span else height//2
-        grid[y][x]='*'
+    coordinates=[]
+    for t,v in points:
+        x=round((t-points[0][0])*(plotw-1)/max(1,points[-1][0]-points[0][0])); y=round((hi-v)*(height-1)/span) if span else height//2
+        coordinates.append((x,y))
+    # Join actual observations with dotted guide segments; * marks data.
+    for (x0,y0),(x1,y1) in zip(coordinates,coordinates[1:]):
+        steps=max(abs(x1-x0),abs(y1-y0),1)
+        for k in range(1,steps):
+            x=round(x0+(x1-x0)*k/steps);y=round(y0+(y1-y0)*k/steps)
+            grid[y][x]='.'
+    for x,y in coordinates: grid[y][x]='*'
     lines=[f'{symbol} | {label}'[:width],('7 CALENDAR DAYS' if period=='week' else 'LATEST SESSION / UTC'),f'Last {fmt(last)} {currency}'[:width]]
     if first:
         lines.append(f'Period {100*(last/first-1):+.2f}% ({len(points)} pts)'[:width])
