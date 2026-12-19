@@ -219,6 +219,10 @@ def relevance(source, query):
         finance = source.title + " " + source.url + " " + source.text[:700]
         if re.search(r"\b(memecoin|crypto market data|cryptocurrency|token price|agi token|digital.assets|price today|live chart)\b", finance, re.I):
             return 0
+        # The acronym also names cargo companies, garment brands and tickers.
+        # Require an AI context when the phrase is not spelled out.
+        if not re.search(r"\b(artificial general intelligence|artificial intelligence|AI|OpenAI|DeepMind|Anthropic|GPT(?:-\d+)?|LLM|large language model|machine learning|neural network|superintelligence|reasoning model|intelligent systems|ARC-AGI|Nvidia|AGI research|AGI development|AGI breakthrough)\b", finance, re.I):
+            return 0
     title = set(re.findall(r"\w+", source.title.casefold()))
     body = set(re.findall(r"\w+", source.text.casefold()))
     if "agi" in terms:

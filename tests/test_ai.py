@@ -210,3 +210,12 @@ class AITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ai.MODEL_CALLS),3)
         self.assertIn(("delta","Grounded answer [1]"),self.events)
         self.assertFalse(any("<TOOLCALL>" in text for _,text in self.events))
+
+    def test_agi_acronym_requires_ai_context(self):
+        sources=[
+            Source("Airline cargo agent AGI to pay wage settlement","https://example.org/cargo","Airline company AGI"),
+            Source("AGI Denim launches new jeans","https://example.org/fashion","AGI denim and G-Star"),
+            Source("BCS.AGI Bond Yield and Price","https://example.org/bond","AGI bond"),
+            Source("OpenAI reports new AGI benchmark","https://example.org/tech","OpenAI AGI progress"),
+        ]
+        self.assertEqual(deduplicate(sources,"AGI news",True),sources[-1:])
