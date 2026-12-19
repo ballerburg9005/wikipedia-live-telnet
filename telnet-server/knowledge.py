@@ -177,12 +177,18 @@ async def ncbi_search(session,query,identifier=False):
     else:
         await paced("ncbi",.4)
         raw,_=await fetch(session,NCBI+"esearch.fcgi",{"db":"pubmed","term":query[:300],"retmode":"json","retmax":str(MAX_PAPERS),"tool":"wikipedia-live-telnet"})
-        ids=[str(x) for x in json.loads(raw).get("esearchresult",{}).get("idlist",[])[:MAX_PAPERS] if str(x).isdigit()]
+        result=json.loads(raw).get("esearchresult")
+        if not isinstance(result,dict) or "idlist" not in result:
+            raise ValueError("Invalid PubMed response")
+        ids=[str(x) for x in result["idlist"][:MAX_PAPERS] if str(x).isdigit()]
     if not ids:
         return []
     await paced("ncbi",.4)
     raw,_=await fetch(session,NCBI+"efetch.fcgi",{"db":"pubmed","id":",".join(ids),"retmode":"xml","tool":"wikipedia-live-telnet"})
-    return parse_pubmed(raw)
+    records=parse_pubmed(raw)
+    if ids and not records:
+        raise ValueError("PubMed records could not be parsed")
+    return records
 
 async def epmc_search(session, query, med=False, limit=MAX_PAPERS):
     if not query.strip():
@@ -364,7 +370,7 @@ async def article_page(session, item, original_title=None):
     try:
         raw,final=await fetch(session,item.url)
         title,body=await asyncio.to_thread(extract_text,raw,"",18000)
-        if generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<150:
+        if generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<220:
             return None
         if original_title and not title_match(original_title,title or item.title):
             return None
@@ -428,13 +434,13 @@ async def open_source(source):
             host=urlsplit(s.url).hostname or ""
             return bool(publisher_host) and (host.removeprefix("www.") == publisher_host.removeprefix("www."))
         candidates.sort(key=lambda s:(not original_publisher(s),-len(title_words(origin.title)&title_words(s.title))))
-        results=await asyncio.gather(*(article_page(session,s,origin.title) for s in candidates[:3]))
-        for item,page in zip(candidates[:3],results):
+        results=await asyncio.gather(*(article_page(session,s,origin.title) for s in candidates[:4]))
+        for item,page in zip(candidates[:4],results):
             if page is None and item.feed_body and len(item.feed_body)>200:
                 page=feed_text(item)
             if page:
                 if not original_publisher(item):
-                    page.text="Original publisher unavailable. Related coverage (not the original article; page text may be partial):\n\n"+page.text
+                    page.text="Original publisher unavailable. Related coverage (not the original article; it may be older or partial):\n\n"+page.text
                 page.links=[("Original headline / news link",origin.url)]+[(s.title,s.url) for s in candidates if s.url!=page.url][:6]+page.links
                 return page
         # No pretending the exact story was fetched; offer concrete links.

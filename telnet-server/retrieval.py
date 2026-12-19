@@ -100,9 +100,22 @@ def extract_text(html, query="", max_chars=4000):
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form", "noscript"]):
         tag.decompose()
-    body = soup.find("article") or soup.find("main") or soup
-    paragraphs = [re.sub(r"\s+", " ", p.get_text(" ", strip=True)) for p in body.find_all(["p", "h1", "h2", "h3", "li"])]
-    paragraphs = [p for p in paragraphs if len(p) > 20]
+    # Many publisher sites put text in a semantic article-body div while
+    # their article/main element contains only title, share buttons or promos.
+    marked=soup.select('[itemprop="articleBody"], .article-body, .article-content, .story-body, .entry-content, .post-content')
+    body=max(marked,key=lambda el:len(el.get_text(" ",strip=True)),default=None)
+    if body is None or len(body.get_text(" ",strip=True))<200:
+        body=soup.find("article") or soup.find("main") or soup
+    for tag in body.select('.social-share, .share-buttons, .advertisement, .related-articles, .newsletter-signup'):
+        tag.decompose()
+    paragraphs=[re.sub(r"\s+"," ",p.get_text(" ",strip=True)) for p in body.find_all(["p","h1","h2","h3","li"])]
+    paragraphs=[p for p in paragraphs if len(p)>20 and not re.match(r"^(Share Icon|Share on |Copy Link|Subscribe to|Set .+ as your preferred source)",p,re.I)]
+    # Some publishers use <br> or plain text nodes instead of paragraphs.
+    flat=re.sub(r"\s+"," ",body.get_text(" ",strip=True))
+    if marked and sum(map(len,paragraphs))<len(flat)//3 and len(flat)>300:
+        paragraphs=[re.sub(r"\s+"," ",part).strip() for part in body.get_text("\n",strip=True).splitlines() if len(part.strip())>20]
+        if sum(map(len,paragraphs))<len(flat)//3:
+            paragraphs=[flat]
     terms = set(re.findall(r"\w{3,}", query.lower()))
     if terms:
         # Select relevant paragraphs, then restore original document order.

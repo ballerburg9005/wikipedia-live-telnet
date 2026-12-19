@@ -127,3 +127,9 @@ class NativePubmedTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Indexed by PubMed",result[0].text)
         self.assertIn("METHODS: Study abstract",result[0].text)
         self.assertIn("PMC6396024/fullTextXML",result[0].links[0][1])
+
+    def test_article_body_div_selected_over_header(self):
+        from retrieval import extract_text
+        title,text=extract_text("<title>News title</title><main><h1>Headline</h1><p>Share Icon Copy Link Share on social platforms</p></main><div class='article-body'>"+("Real publisher article text about a scientific discovery. "*20)+"</div>","",18000)
+        self.assertIn("Real publisher article text",text)
+        self.assertNotIn("Share Icon",text)
