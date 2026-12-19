@@ -198,34 +198,49 @@ async def science_search(mode, query):
 async def open_fulltext(pmcid):
     if not re.fullmatch(r"PMC\d{1,12}",pmcid,re.I):
         return []
-    url=EPMC+pmcid.upper()+"/fullTextXML"
-    try:
-        async with web_session() as session:
-            raw,_=await fetch(session,url)
-        # The API serves the open-access JATS XML. HTML parser tolerates the
-        # bounded response if a very long paper exceeds the byte limit.
-        soup=BeautifulSoup(raw,"html.parser")
-        title=plain(soup.find("article-title").get_text(" ",strip=True) if soup.find("article-title") else pmcid,300)
-        body=soup.find("body")
-        if not body:
-            return []
-        rows=[]
-        for node in body.find_all(["title","p","caption"]):
-            if node.find_parent(["p","caption"]) is not None:
+    pmcid=pmcid.upper()
+    public_url="https://pmc.ncbi.nlm.nih.gov/articles/"+pmcid+"/"
+    endpoint="https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/"
+    # PMC's official OAI full-text service is independently accessible from
+    # the Europe PMC index, which can time out. No paywall workarounds.
+    attempts=[
+        (endpoint,{"verb":"GetRecord","identifier":"oai:pubmedcentral.nih.gov:"+pmcid[3:],"metadataPrefix":"pmc"}),
+        (EPMC+pmcid+"/fullTextXML",None),
+    ]
+    async with web_session() as session:
+        for url,params in attempts:
+            try:
+                raw,_=await fetch(session,url,params)
+                soup=BeautifulSoup(raw,"html.parser")
+                article=soup.find("article")
+                body=article.find("body") if article else soup.find("body")
+                if not body:
+                    continue
+                title=plain(soup.find("article-title").get_text(" ",strip=True) if soup.find("article-title") else pmcid,300)
+                rows=[]
+                for node in body.find_all(["title","p","caption"]):
+                    if node.find_parent(["p","caption"]) is not None:
+                        continue
+                    value=plain(node.get_text(" ",strip=True),6000)
+                    if value:
+                        rows.append(("== "+value+" ==") if node.name=="title" else value)
+                text="\n\n".join(rows)
+                if not text:
+                    continue
+                license_node=soup.find("license")
+                license_text=plain(license_node.get_text(" ",strip=True),500) if license_node else "See PMC record for license."
+                links=[]
+                for node in soup.find_all("article-id"):
+                    if node.get("pub-id-type")=="pmid" and node.get_text(strip=True).isdigit():
+                        links.append(("PubMed abstract", "https://pubmed.ncbi.nlm.nih.gov/"+node.get_text(strip=True)+"/"))
+                    elif node.get("pub-id-type")=="doi":
+                        value=node.get_text(strip=True)
+                        if value:
+                            links.append(("Publisher / DOI","https://doi.org/"+quote(value,safe="/.:()-_")))
+                return [Source(title,public_url,"Open-access PMC article text (bounded to 24,000 characters; references omitted).\nLicense: "+license_text+"\n\n"+text[:24000],links,kind="paper")]
+            except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
                 continue
-            value=plain(node.get_text(" ",strip=True),6000)
-            if value:
-                rows.append(("== " + value + " ==") if node.name=="title" else value)
-        text="\n\n".join(rows)
-        if not text:
-            return []
-        license_node=soup.find("license")
-        license_text=plain(license_node.get_text(" ",strip=True),500) if license_node else "See PMC record for license."
-        return [Source(title,"https://pmc.ncbi.nlm.nih.gov/articles/"+pmcid.upper()+"/",
-                       "Open-access PMC article text (bounded to 24,000 characters; references omitted).\nLicense: "+license_text+"\n\n"+text[:24000],
-                       [("PMC article record","https://pmc.ncbi.nlm.nih.gov/articles/"+pmcid.upper()+"/")],kind="paper")]
-    except (ValueError, aiohttp.ClientError, asyncio.TimeoutError):
-        return []
+    return []
 
 async def read_feed(url):
     try:
@@ -246,7 +261,7 @@ def title_match(target, other):
     a,b=title_words(target),title_words(other)
     intersection=a & b
     # Require enough shared distinctive words, not merely publisher/topic.
-    return bool(a and b) and len(intersection)>=min(3,len(a)) and len(intersection)/max(1,len(a))>=0.55 and len(intersection)/max(1,len(b))>=0.40
+    return bool(a and b) and len(intersection)>=min(3,len(a)) and len(intersection)/max(1,len(a))>=0.50 and len(intersection)/max(1,len(b))>=0.35
 
 def headline_query(title):
     title=re.split(r"\s+[–—-]\s+[^–—-]+$",title)[0]
@@ -297,16 +312,25 @@ async def open_source(source):
                 return [s for s in parse_feed(raw,base=final,limit=40) if title_match(origin.title,s.title)]
             except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
                 return []
-        async def alternate_news():
+        async def alternate_news(compact=False):
             try:
-                raw,_=await fetch(session,"https://www.bing.com/news/search",{"q":headline_query(origin.title),"format":"rss","setlang":"en-US","cc":"US"})
+                q=headline_query(origin.title)
+                params={"q":q,"format":"rss"}
+                if compact:
+                    words=q.split()
+                    # Keep the named subject and last distinct topic; a second
+                    # short query avoids over-constrained engine matching.
+                    params["q"]=" ".join(words[:4]+words[-1:]) if len(words)>5 else q
+                else:
+                    params.update({"setlang":"en-US","cc":"US"})
+                raw,_=await fetch(session,"https://www.bing.com/news/search",params)
                 return [s for s in parse_feed(raw,limit=16) if title_match(origin.title,s.title) and urlsplit(s.url).hostname!="news.google.com"]
             except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
                 return []
         # Independent public publisher feed and direct-link news index.
-        native, alternates=await asyncio.gather(publisher_feed(),alternate_news())
+        native, alternates, compact=await asyncio.gather(publisher_feed(),alternate_news(),alternate_news(True))
         publisher_host=urlsplit(origin.publisher_url).hostname or ""
-        candidates=native + alternates
+        candidates=native + alternates + compact
         seen=set()
         candidates=[s for s in candidates if not (s.url in seen or seen.add(s.url))]
         def original_publisher(s):
@@ -319,7 +343,7 @@ async def open_source(source):
                 page=feed_text(item)
             if page:
                 if not original_publisher(item):
-                    page.text="Original publisher unavailable. Related coverage of the same story (not the original article):\n\n"+page.text
+                    page.text="Original publisher unavailable. Related coverage (not the original article; page text may be partial):\n\n"+page.text
                 page.links=[("Original headline / news link",origin.url)]+[(s.title,s.url) for s in candidates if s.url!=page.url][:6]+page.links
                 return page
         # No pretending the exact story was fetched; offer concrete links.

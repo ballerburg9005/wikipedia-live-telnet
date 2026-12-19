@@ -263,7 +263,7 @@ class Multivac:
                 if mode in ("pubmed","science","arxiv","paper","arxiv-id"):
                     return await asyncio.wait_for(science_search(mode,term), 15)
                 if mode == "fulltext":
-                    return await asyncio.wait_for(open_fulltext(term), 12)
+                    return await asyncio.wait_for(open_fulltext(term), 18)
                 if mode == "feed":
                     return await asyncio.wait_for(read_feed(term), 12)
                 if mode == "news":

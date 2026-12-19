@@ -33,7 +33,8 @@ class KnowledgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("PMC6396024/fullTextXML",result[0].links[0][1])
 
     async def test_open_access_text(self):
-        async def fetch(session,url):
+        async def fetch(session,url,params=None):
+            self.assertEqual(params["metadataPrefix"],"pmc")
             return "<article><front><article-title>Paper title</article-title></front><body><sec><title>Methods</title><p>Methods text.</p></sec><sec><title>Results</title><p>Results text.</p></sec></body></article>",url
         with patch("knowledge.fetch",fetch):
             results=await open_fulltext("PMC6396024")
