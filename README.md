@@ -1,4 +1,4 @@
-# Wikipedia Live Telnet / MULTIVAC
+# Wikipedia Live Telnet / Research Network
 
 A live, paginated Wikipedia browser and plain-text Internet gateway for vintage
 computers and modern Telnet clients.
@@ -27,7 +27,7 @@ AI WebSocket URI, host and port settings are ignored.
 
 To publish a multi-architecture image once logged into Docker Hub:
 
-    docker buildx build --platform linux/arm64,linux/amd64,linux/armhf --push \
+    docker buildx build --platform linux/arm64,linux/amd64,linux/arm/v7 --push \
       -t ballerburg9005/wikipedia-live-telnet-server ./telnet-server
 
 The Dockerfile builds dependencies as wheels for the target architecture,
@@ -65,7 +65,7 @@ reserves room for wrapped command footers.
 - `:web <query or public HTTP(S) URL>`: select web results, read pages, and
   follow links without calling a language model. News queries use RSS headlines; [feed] marks excerpts when full pages are unavailable. Enter opens links on a page,
   q returns to the prior page or result list, w returns to the main prompt.
-- `:ai`: enter MULTIVAC question mode; `:wiki` returns to Wiki.
+- `:ai`: enter a research conversation; `:ai question` starts directly.
 - `:term`: reconfigure the terminal without reconnecting.
 - `:guestbook`: use the guestbook, stored persistently under /data by Docker.
 - `:help`, `:quit`.
@@ -73,11 +73,11 @@ reserves room for wrapped command footers.
 Article navigation: h/l previous/next page, j/k select links or TOC
 rows, Enter follows a selected link, number + Enter jumps to a page or menu
 item, t opens TOC, s searches within article, d/f navigate matches, q returns
-a level, w returns to Wiki, a asks MULTIVAC about the article.
+a level, w returns to Wiki, a asks the research assistant about the article; i opens a representative picture.
 During AI generation q cancels, c clears, w exits. The full response is
 paginated on every terminal. Very long link labels remain readable plain text.
 
-## MULTIVAC
+## Research assistant
 
 The integrated read-only retrieval layer extracts topic keywords from questions, checks multiple search engines in parallel, uses Bing News and Google News RSS for recent topics, rejects irrelevant/generic redirects, deduplicates results and retrieves independent Wikipedia evidence for evergreen topics. The OpenAI-compatible model can optionally request one follow-up research round (up to two read-only search/read tools), then answer with stable source citations. It supplies article evidence from
 throughout a long article and includes source URLs in answers. Model/provider
@@ -100,11 +100,12 @@ limits. No model output gains terminal control capabilities.
 
 ## Tests
 
+    # On Debian/Ubuntu: sudo apt-get install poppler-utils
     python -m pip install -r telnet-server/requirements.txt -r tests/requirements.txt
     python -m unittest discover -s tests -v
 
 The suite uses real local TCP Telnet connections, offline Wikipedia/search
-fixtures, in-process MULTIVAC and provider-failure tests, and pyte VT100
+fixtures, in-process research assistant and provider-failure tests, and pyte VT100
 screen emulation. VT52 cursor addressing is translated into the same screen model; Osborne safe mode is tested directly without any translation to assert no-scrollback display contents. It tests
 40x16, 52x24 and 80x24 displays, unsupported escapes, line-mode navigation,
 CRLF/CR-NUL, byte encodings, page/TOC/article/web link navigation, mismatched urxvt/Osborne profiles, manual redraw, search relevance, news feed parsing, tool-call limits, cancellation
@@ -121,7 +122,7 @@ https://www.esocop.org/docs/Osborne1TechnicalManual.pdf
 - `wiki_service.py`: bounded asynchronous HTTPS MediaWiki API.
 - `server.py`: Telnet shell, pagination and navigation.
 - `retrieval.py`: bounded public read-only web retrieval and page links.
-- `multivac.py`: integrated free-model client, structured events, evidence and
+- `research.py`: integrated free-model client, structured events, evidence and
   failure fallback.
 
 GPLv3. Original project: https://github.com/ballerburg9005/wikipedia-live-telnet
@@ -152,9 +153,104 @@ repeats it. History is not shared with other users or written to disk.
 - `:science quantum error correction` / `:papers ...`: search Europe PMC,
   arXiv and Crossref. `:arxiv quantum error correction` searches arXiv directly;
   preprints are labeled as such. `:learn` offers basic science topics.
-- MULTIVAC's bounded research tools also support actual literature searches.
+- The research assistant’s bounded tools also support actual literature searches.
 
 Literature metadata is not medical advice and a preprint is not necessarily
 peer-reviewed. The gateway does not bypass subscriptions, logins, access
 controls, or consent challenges. A headline/excerpt and related coverage are
 labeled as such when the original publisher cannot be read.
+
+## Research network stations
+
+A fictional public-access research node inspired by late-1970s / 1980s
+online information services. No actual government affiliation or claim of
+classified access. Everything is fetched from public sources.
+
+At `Wiki>`:
+
+    :brief                       Research dispatch board (AI, science, space)
+    :market gold                 Gold futures, last seven calendar days
+    :market BTC-USD              Bitcoin/USD
+    :market NVDA                 Stock quote chart
+    :quotes                      Choose a symbol from the market wire
+    :archive                     Browse text collections and search within one
+    :kiwix computer science      Search the live Kiwix OPDS catalog
+    :doi 10.1371/journal.pone.0087974
+    :pdf https://arxiv.org/pdf/1706.03762
+    :ai What is a Turing machine?
+
+Market displays use actual observations from Yahoo Finance's public chart
+endpoint, not model output. The service is unofficial and may be unavailable,
+delayed or rate-limited; market values are informational. `d` displays the
+latest available trading session in UTC and `v` (or `7`) returns to a seven-day
+calendar window. Holidays and weekends may have no observations; metals are
+futures, not spot quotations. `:web gold price` and known ticker price searches
+route directly to this station. Markets never place trades.
+
+Kiwix catalogs are shallow queries, with a date and description; the server
+never downloads enormous ZIM archives. When its hosted reader is accessible,
+search inside selected collections. Kiwix may present an access-confirmation
+screen. For supported Stack Exchange and Wikimedia collections we instead
+query the original project's API when the hosted archive is unavailable;
+these results are explicitly identified as **live**, not archived snapshots.
+Other collections may be catalog-only until a permitted reader is available.
+
+`:doi` looks for openly accessible versions via Europe PMC and OpenAlex, with
+Crossref metadata as a fallback (optional `OPENALEX_API_KEY` for larger quotas).
+It does not integrate unauthorized copies or bypass a publisher paywall.
+`:pdf` extracts text from a publicly downloadable PDF, including arXiv PDF
+links. Files are bounded to 8 MiB, 40 pages, 100,000 text characters, with a
+separate resource-limited Poppler process. Scanned PDFs have no OCR yet.
+Equations, tables and figures may be incomplete in the plain-text extraction.
+
+### Conversation controls
+
+`:ai question` starts a chat immediately, or `:ai` prompts for the first
+question. The latest answer opens at its beginning. `h/l` or Left/Right
+navigate pages, `Enter` asks a follow-up in the same conversation, `b` shows
+the chronological transcript, `q` returns to the previous view, `w` returns
+to the main console. During generation `c` cancels and `w` exits. Questions
+and transcript are session-local, not persistent. At a question prompt,
+`q` or `:back` returns, and `w` or `:wiki` exits. ANSI and VT52 profiles
+support local history and line editing. Press `a` in a Wikipedia article to
+start a contextual research conversation.
+
+### Pictures and a second monitor / SSTV
+
+Ordinary Telnet never sends binary images or SSTV tones. Press `i` in a
+Wikipedia article for a freely licensed representative picture; supported
+web pages show `i:pic` to select a discovered picture. `:image <public URL>`
+shows a small monochrome ASCII preview. Press `f` to explicitly send a
+printable, checksummed JPEG frame, or use `:frame <URL>` directly. The source
+image is bounded to 4 MiB and resized to at most 160x120. The reduced JPEG is
+capped at 12,000 bytes, usually much smaller; base64 adds about one third.
+The frame is ASCII only, but is **intentionally opt-in** because it can be slow
+on a serial connection. A capture log is required; screen scrollback may
+truncate it. End with Enter to return to the reader.
+
+On a companion PC or Raspberry Pi, save the terminal receive log and run
+this receiver from the repository root:
+
+    python tools/picture_receiver.py session.log picture.jpg
+    python -m pip install Pillow pysstv
+    python tools/picture_receiver.py session.log picture.jpg --robot36 picture.wav
+
+The receiver verifies frame length and SHA-256, then optionally produces a
+320x240 Robot36 SSTV WAV. Play that file near a phone SSTV decoder or feed it
+to a second computer's audio input. This is *local audio*, not audio sent
+through a Telnet socket. The user can also display the JPEG on a second monitor.
+No custom modem or phone-line hardware is required. For an ESP32 composite
+video terminal the same framed ASCII can be parsed on a separate UART/Telnet
+client and rendered separately; that hardware client is not included.
+The optional SSTV conversion requires `pysstv` on the companion only,
+not the gateway container. Do not send tones through a live modem data link:
+modems expect their own modulation. For real serial equipment use a serial
+Wi-Fi modem or Telnet-to-serial bridge with a separate audio path.
+
+### Access check
+
+The old historical-trivia challenge is replaced by a random four-character
+copy check (two attempts; uppercase or lowercase accepted). It stops casual
+random-input scanners but is deliberately not a strong security boundary.
+`captcha_disabled=true` is still available for private deployments. Public
+Telnet is not encrypted, so never enter secrets or confidential information.

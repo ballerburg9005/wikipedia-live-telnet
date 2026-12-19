@@ -3,15 +3,16 @@ WORKDIR /build
 # Build a wheel only when a target architecture (e.g. arm/v7) lacks one.
 COPY requirements.txt .
 RUN pip wheel --only-binary=:all: --no-cache-dir --wheel-dir /wheels -r requirements.txt || \
-    (apt-get update && apt-get install -y --no-install-recommends build-essential && \
+    (apt-get update && apt-get install -y --no-install-recommends build-essential libjpeg-dev zlib1g-dev && \
      pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt)
 
 FROM python:3.12-slim
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 COPY --from=wheels /wheels /wheels
 RUN pip install --no-cache-dir --no-index --find-links /wheels -r requirements.txt && rm -rf /wheels
-COPY server.py terminal.py wiki_service.py multivac.py retrieval.py knowledge.py console.py server.cfg ./
+COPY server.py terminal.py wiki_service.py research.py retrieval.py knowledge.py console.py stations.py media_station.py media_worker.py server.cfg ./
 ENV PYTHONUNBUFFERED=1 GUESTBOOK_DB=/data/guestbook.db
 RUN mkdir -p /data
 EXPOSE 23

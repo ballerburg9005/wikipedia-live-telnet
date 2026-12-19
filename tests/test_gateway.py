@@ -155,7 +155,7 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
 
 class AIClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_in_process_round_trip(self):
-        class FakeMultivac:
+        class FakeResearch:
             async def answer(self, data, emit):
                 self_data = data["new_question"]
                 await emit("status", "Searching")
@@ -164,7 +164,7 @@ class AIClientTests(unittest.IsolatedAsyncioTestCase):
         term = Terminal(wire, profile="dumb", cols=40, rows=16)
         raw = asyncio.StreamReader()
         text, canceled, superquit = await server.stream_ai_with_spinner_and_interrupts(
-            {"MULTIVAC": FakeMultivac()}, "query", "", 0, "id", [], term, Keyboard(raw), 38)
+            {"RESEARCH": FakeResearch()}, "query", "", 0, "id", [], term, Keyboard(raw), 38)
         self.assertFalse(canceled)
         self.assertFalse(superquit)
         self.assertEqual(text, "Source body query")
@@ -173,14 +173,14 @@ class AIClientTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_web_navigation(self):
         from retrieval import Source
-        class FakeMultivac:
+        class FakeResearch:
             async def search(self, query):
                 if query == "https://example.org/next":
                     return [Source("Next", query, "Next page content")]
                 return [Source("Example", "https://example.org", "Page content", [("Next link","https://example.org/next")])]
         wire = Wire()
         term = Terminal(wire, profile="dumb", cols=40, rows=16)
-        result = await server.browse_web({"MULTIVAC": FakeMultivac()}, term, keyboard(b"\r\n\r\n\r\nqqq"), "query", 38, 12)
+        result = await server.browse_web({"RESEARCH": FakeResearch()}, term, keyboard(b"\r\n\r\n\r\nqqq"), "query", 38, 12)
         self.assertFalse(result)
         self.assertIn(b"Next page content",wire.data)
 

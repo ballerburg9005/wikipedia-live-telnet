@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "telnet-server"))
-import multivac as ai
+import research as ai
 from retrieval import Source, parse_results, parse_bing, validate_url, public_ip, extract_text, extract_links, search_query, retrieve_evidence, parse_feed, deduplicate, generic_page
 
 class RetrievalTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class AITests(unittest.IsolatedAsyncioTestCase):
         ai.MODEL_CALLS.clear()
         config = ai.load_config("/nonexistent")
         config["API_KEY"] = "fake"
-        self.service = ai.Multivac(config)
+        self.service = ai.ResearchService(config)
         self.events = []
     async def emit(self, kind, text=""):
         self.events.append((kind,text))

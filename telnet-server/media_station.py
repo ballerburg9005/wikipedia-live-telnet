@@ -1,0 +1,120 @@
+"""Explicit public PDF and opt-in picture transfer; never mix binary with telnet."""
+import asyncio
+import base64
+import hashlib
+import io
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit, urljoin, unquote
+import aiohttp
+from bs4 import BeautifulSoup
+from retrieval import Source, validate_url, web_session
+
+_slots=asyncio.Semaphore(2)
+PDF_MAX=8*1024*1024
+IMAGE_MAX=4*1024*1024
+WORKER=str(Path(__file__).with_name('media_worker.py'))
+
+async def download(url,kind):
+    maximum=PDF_MAX if kind=='pdf' else IMAGE_MAX
+    async with web_session() as session:
+        for _ in range(4):
+            validate_url(url)
+            async with session.get(url,allow_redirects=False,timeout=aiohttp.ClientTimeout(total=15)) as r:
+                if r.status in (301,302,303,307,308):
+                    url=urljoin(str(r.url),r.headers.get('Location','')); continue
+                r.raise_for_status()
+                if r.content_length is not None and r.content_length>maximum:
+                    raise ValueError('File exceeds size limit')
+                c=r.content_type
+                if kind=='pdf' and c not in ('application/pdf','application/octet-stream') or kind=='image' and c not in ('image/jpeg','image/png','image/gif','image/webp','application/octet-stream'):
+                    raise ValueError('Unsupported public file type')
+                data=bytearray()
+                async for chunk in r.content.iter_chunked(32768):
+                    data.extend(chunk)
+                    if len(data)>maximum: raise ValueError('File exceeds size limit')
+                if kind=='pdf' and not data[:1024].lstrip().startswith(b'%PDF-'):
+                    raise ValueError('Not a PDF')
+                return bytes(data),str(r.url)
+    raise ValueError('Too many redirects')
+
+async def run_worker(data,kind):
+    proc=await asyncio.create_subprocess_exec(sys.executable,WORKER,kind,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+    async def consume():
+        async def feed():
+            try:
+                proc.stdin.write(data); await proc.stdin.drain()
+            except (BrokenPipeError,ConnectionResetError): pass
+            finally: proc.stdin.close()
+        task=asyncio.create_task(feed())
+        try:
+            output=await proc.stdout.read(256*1024+1)
+            if len(output)>256*1024: raise ValueError('Decoder output too large')
+            # StreamReader.read(n) may return partial data, not EOF.
+            while chunk:=await proc.stdout.read(16384):
+                output+=chunk
+                if len(output)>256*1024: raise ValueError('Decoder output too large')
+            await task
+            if await proc.wait()!=0: raise ValueError('Decoder could not read file')
+            return output
+        finally:
+            if not task.done(): task.cancel()
+    try:
+        return await asyncio.wait_for(consume(),15)
+    finally:
+        if proc.returncode is None:
+            proc.kill(); await proc.wait()
+
+async def read_pdf(url):
+    if _slots.locked(): return []
+    try:
+        async with _slots:
+            data,final=await download(url,'pdf')
+            raw=await run_worker(data,'pdf')
+        text=raw.decode('utf-8','replace')
+        pages=[]
+        for i,part in enumerate(text.split('\f'),1):
+            part=re.sub(r'\n{3,}','\n\n',part).strip()
+            if part: pages.append(f'--- PDF PAGE {i} ---\n'+part)
+        if not pages: return [Source('PDF: no extractable text',final,'Scanned or encrypted PDF. OCR is not available.',kind='paper')]
+        body='\n\n'.join(pages)
+        return [Source('Document / PDF',final,'Text extraction (first 40 pages; diagrams and layout may be missing).\n\n'+body[:100000]+('\n[Text limit reached]' if len(body)>100000 else ''),kind='paper')]
+    except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
+        return []
+
+async def picture(url):
+    if _slots.locked(): return None
+    try:
+        async with _slots:
+            data,_=await download(url,'image')
+            return await run_worker(data,'image')
+    except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError): return None
+
+def image_links(html,base):
+    soup=BeautifulSoup(html,'html.parser'); out=[]; seen=set()
+    root=soup.find('article') or soup.find('main') or soup
+    for img in root.find_all('img')[:90]:
+        src=img.get('data-src') or img.get('src')
+        if not src: continue
+        url=urljoin(base,src)
+        try: validate_url(url)
+        except (ValueError,TypeError): continue
+        if url in seen or any(x in url.lower() for x in ('logo','avatar','pixel','spacer','.svg')): continue
+        seen.add(url);out.append(((img.get('alt') or unquote(urlsplit(url).path.rsplit('/',1)[-1]) or 'Picture')[:90],url))
+        if len(out)>=8: break
+    return out
+
+def frame_lines(jpeg,width=64):
+    """Printable, checksummed frame; fixed-width base64 lines, no terminal escapes."""
+    data=base64.b64encode(jpeg).decode('ascii'); width=max(12,min(64,width))
+    return ['BEGIN RNET-JPEG '+str(len(jpeg))+' '+hashlib.sha256(jpeg).hexdigest()]+[data[i:i+width] for i in range(0,len(data),width)]+['END RNET-JPEG']
+
+def preview_lines(jpeg,width,height):
+    from PIL import Image
+    with Image.open(io.BytesIO(jpeg)) as im:
+        im=im.convert('L'); im.thumbnail((max(10,min(60,width)),max(3,min(14,height))))
+        # Character cells are taller than wide; halve the vertical dimension.
+        im=im.resize((im.width,max(1,im.height//2)))
+        chars=' .:-=+*#%@'
+        return [''.join(chars[im.getpixel((x,y))*9//255] for x in range(im.width)) for y in range(im.height)]

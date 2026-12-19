@@ -1,6 +1,7 @@
 """Direct public literature and publisher-feed services (no model/key needed)."""
 import asyncio
 import json
+import os
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -51,7 +52,7 @@ def valid_link(label, url):
 def route_query(query):
     """Recognize native databases and explicitly supported public record URLs."""
     q = query.strip()
-    m = re.match(r"^:(pubmed|papers|science|arxiv|paper|feed|news)(?:\s+(.*))?$", q, re.I)
+    m = re.match(r"^:(pubmed|papers|science|arxiv|paper|feed|news|pdf|doi)(?:\s+(.*))?$", q, re.I)
     if m:
         mode = m[1].lower()
         return ("science" if mode == "papers" else mode, (m[2] or "").strip())
@@ -61,6 +62,10 @@ def route_query(query):
             host = p.hostname or ""
         except ValueError:
             return None,q
+        if p.path.lower().endswith(".pdf") or (host == "arxiv.org" and p.path.startswith("/pdf/")):
+            return "pdf", q
+        if host == "doi.org" and p.path.startswith("/10."):
+            return "doi", p.path[1:]
         if host == "pubmed.ncbi.nlm.nih.gov":
             if re.fullmatch(r"/\d{1,10}/?", p.path):
                 return "paper", p.path.strip("/")
@@ -110,6 +115,7 @@ def epmc_source(item):
         links.append(("Read open-access full text (PMC)", EPMC + pmcid + "/fullTextXML"))
     if doi and len(doi) <= 300:
         links.append(("Publisher / DOI", "https://doi.org/" + quote(doi, safe="/.:()-_")))
+        links.append(("Look for openly available copies", ":doi " + doi))
     for entry in (item.get("fullTextUrlList") or {}).get("fullTextUrl", [])[:6]:
         target = entry.get("url", "")
         if target and not any(target == v for _, v in links):
@@ -217,7 +223,7 @@ def parse_arxiv(raw):
         date = entry.findtext("a:published", "", ns)[:10]
         abstract = plain(entry.findtext("a:summary","",ns), 10000)
         categories = ", ".join(x.attrib.get("term","") for x in entry.findall("a:category",ns)[:8])
-        result.append(Source(title,url,f"arXiv preprint (not necessarily peer reviewed)\nAuthors: {authors}\nPublished: {date}\nSubjects: {categories}\n\nAbstract:\n{abstract}",[("Read arXiv HTML if available",url.replace("/abs/","/html/",1))],published=date,kind="paper"))
+        result.append(Source(title,url,f"arXiv preprint (not necessarily peer reviewed)\nAuthors: {authors}\nPublished: {date}\nSubjects: {categories}\n\nAbstract:\n{abstract}",[("Read arXiv HTML if available",url.replace("/abs/","/html/",1)),("Read arXiv PDF as text",url.replace("/abs/","/pdf/",1))],published=date,kind="paper"))
     return result
 
 async def arxiv_search(session, query, identifier=False, limit=6):
@@ -246,7 +252,7 @@ async def crossref_search(session, query, limit=5):
         date="-".join(map(str,(x.get("published",{}).get("date-parts") or [[]])[0]))
         abst=plain(x.get("abstract"),10000)
         body=f"Crossref indexed publication ({x.get('type','unknown type')})\nAuthors: {authors}\nJournal: {journal}\nPublished: {date}\nDOI: {x.get('DOI','')}\n\nAbstract:\n{abst or 'No abstract in Crossref; follow the DOI for the publisher record.'}"
-        result.append(Source(title,url,body,[("Open publisher / DOI",url)],published=date,kind="paper"))
+        result.append(Source(title,url,body,[("Open publisher / DOI",url),("Look for openly available copies",":doi "+str(x.get("DOI","")))],published=date,kind="paper"))
     return result
 
 async def science_search(mode, query):
@@ -377,7 +383,9 @@ async def article_page(session, item, original_title=None):
         if re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
             return None
         links=await asyncio.to_thread(extract_links,raw,final)
-        return replace(item,title=title or item.title,url=final,text=body,links=links,snippet_only=False,opened=True)
+        from media_station import image_links
+        images=await asyncio.to_thread(image_links,raw,final)
+        return replace(item,title=title or item.title,url=final,text=body,links=links,images=images,snippet_only=False,opened=True)
     except (ValueError, aiohttp.ClientError, asyncio.TimeoutError):
         return None
 
@@ -449,3 +457,45 @@ async def open_source(source):
         if origin.publisher_url and valid_link("",origin.publisher_url):
             source.links.append(("Publisher homepage (not article)",origin.publisher_url))
         return source
+
+async def doi_lookup(doi):
+    """Open repository records, not paywall circumvention. DOI need not be biomedical."""
+    doi=doi.strip().removeprefix('https://doi.org/')
+    if not re.fullmatch(r'10\.\d{4,9}/[^\s"<>]{1,260}',doi): return []
+    async with web_session() as session:
+        try:
+            records=await epmc_search(session,'DOI:"'+doi+'"',limit=4)
+            # No recursion when following this record's DOI links.
+            for s in records:
+                s.links=[(l,u) for l,u in s.links if not u.startswith(':doi ') and urlsplit(u).hostname!='doi.org']
+            if records and any("fullTextXML" in u for s in records for _,u in s.links): return records
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError): records=[]
+        try:
+            params={'select':'id,doi,title,best_oa_location,open_access,locations'}
+            if os.environ.get('OPENALEX_API_KEY'): params['api_key']=os.environ['OPENALEX_API_KEY']
+            raw,_=await fetch(session,'https://api.openalex.org/works/https://doi.org/'+quote(doi,safe='/'),params)
+            item=json.loads(raw);links=[];seen=set()
+            for loc in [item.get('best_oa_location') or {},*(item.get('locations') or [])[:20]]:
+                if not loc.get('is_oa'): continue
+                for kind,k in [('PDF','pdf_url'),('repository page','landing_page_url')]:
+                    u=loc.get(k)
+                    if not u or u in seen or urlsplit(u).hostname=='doi.org':continue
+                    link=valid_link('Open access '+kind,u)
+                    if link:
+                        seen.add(u);links.append((link[0],':pdf '+u if kind=='PDF' else u))
+            if links:
+                return records+[Source(plain(item.get('title'),300) or doi,'https://doi.org/'+quote(doi,safe='/'),'OpenAlex indexed open-access locations. Select a link to read the publicly available copy. Versions may differ from the publisher record.',links[:10],kind='paper')]
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,KeyError,TypeError): pass
+        try:
+            raw,_=await fetch(session,CROSSREF+'/'+quote(doi,safe='/'))
+            item=json.loads(raw)['message'];title=plain((item.get('title') or [doi])[0],300)
+            links=[]
+            # Crossref links do not necessarily denote open access, so only
+            # show an explicit publisher link and allow the user to try it.
+            for l in item.get('link',[])[:8]:
+                if l.get('content-type')=='application/pdf':
+                    link=valid_link('Try publisher PDF (access may be restricted)',l.get('URL',''))
+                    if link: links.append((link[0],':pdf '+link[1]))
+            text='DOI: '+doi+'\nCrossref record. No open repository copy confirmed. Publisher may require access.\n\n'+plain(item.get('abstract'),12000)
+            return records+[Source(title,'https://doi.org/'+quote(doi,safe='/'),text,links,kind='paper')]
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,KeyError): return records

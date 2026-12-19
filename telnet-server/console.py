@@ -4,7 +4,7 @@ from wcwidth import wcswidth
 from terminal import printable
 
 COMMANDS = (":web",":news",":feed",":feeds",":pubmed",":science",":papers",":arxiv",":paper",":learn",
-            ":find",":wiki",":ai",":home",":history",":again",":term",":guestbook",":help",":quit")
+            ":market",":quotes",":archive",":kiwix",":brief",":image",":frame",":pdf",":doi",":find",":wiki",":ai",":home",":history",":again",":term",":guestbook",":help",":quit")
 
 class History:
     def __init__(self, limit=50):

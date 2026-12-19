@@ -31,6 +31,7 @@ class Source:
     kind: str = "web"
     feed_body: str = ""
     opened: bool = False
+    images: list = field(default_factory=list)
 
 def public_ip(address):
     try:
@@ -404,7 +405,7 @@ async def retrieve(query):
                 return source
             try:
                 html, final = await fetch(session, source.url)
-                title, body = await asyncio.to_thread(extract_text, html, query)
+                title, body = await asyncio.to_thread(extract_text, html, query, 18000 if direct else 4000)
                 candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True)
                 if not body or generic_page(final, title, body) or (not direct and urlsplit(final).hostname == "news.google.com"):
                     return source if not direct else None
@@ -418,6 +419,8 @@ async def retrieve(query):
                 if not direct and (len(body) < 120 or body.casefold().strip() == title.casefold().strip()):
                     return source
                 candidate.links = await asyncio.to_thread(extract_links, html, final)
+                from media_station import image_links
+                candidate.images = await asyncio.to_thread(image_links, html, final)
                 return candidate
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
                 return source if not direct else None

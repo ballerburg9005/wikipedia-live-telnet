@@ -48,6 +48,12 @@ class WikiService:
             result = await self._query(session, list="search", srsearch=query[:300], srlimit=10)
             return [item["title"] for item in result.get("query", {}).get("search", [])]
 
+    async def image(self, title):
+        async with self._session() as session:
+            data=await self._query(session,titles=title,redirects=1,prop="pageimages",pithumbsize=320,pilicense="free")
+            pages=data.get("query",{}).get("pages",[])
+            return pages[0].get("thumbnail",{}).get("source","") if pages else ""
+
     async def page(self, title):
         async with self._session() as session:
             initial = await self._query(session, titles=title, redirects=1, prop="extracts|links|pageprops", explaintext=1,
