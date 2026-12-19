@@ -6,6 +6,8 @@ from wiki_service import WikiService, DisambiguationError, WikiError
 from multivac import Multivac, ProviderError, load_config as load_ai_config
 from terminal import Terminal, Keyboard, read_key, detect_profile, printable, ENCODINGS, PROFILES
 from wcwidth import wcswidth
+from console import History, read_command_line
+from knowledge import FEEDS, route_query
 import textwrap
 import os
 import uuid
@@ -87,7 +89,7 @@ TOC_GO_TO_ARTICLE_START = -999
 SPINNER_CHARS = ["|", "/", "-", "\\"]
 SPIN_INTERVAL = 0.25
 
-async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_label="input"):
+async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_label="input", state=None):
     if not writer or writer.is_closing():
         return False
     total_lines = len(lines)
@@ -99,11 +101,13 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
             return False
         return False
     total_pages = (total_lines + page_size - 1) // page_size
-    page_index = 0
+    page_index = min(total_pages-1, max(0, state.get("page",0))) if state is not None else 0
     digit_buffer = ""
     need_reprint = True
     while True:
         if need_reprint:
+            if state is not None:
+                state["page"]=page_index
             try:
                 writer.clear()
                 start = page_index * page_size
@@ -800,68 +804,113 @@ async def stream_ai_with_spinner_and_interrupts(
     return final_text, canceled, superquit
 
 async def browse_web(conf, writer, reader, query, line_width, page_size):
-    """Model-free web browser with a result menu and back navigation."""
-    writer.write("Searching web...\r\n")
+    """Read-only results browser; fetch selected articles, keep result cursor."""
+    mode, term = route_query(query)
+    status = {"pubmed":"Searching PubMed via Europe PMC...", "science":"Searching science indexes...",
+              "arxiv":"Searching arXiv...", "feed":"Loading feed...", "paper":"Loading paper...",
+              "fulltext":"Loading open-access full text...", "news":"Searching news..."}.get(mode,"Searching web...")
+    writer.write(status+"\r\n")
     await writer.drain()
     try:
         sources = await conf["MULTIVAC"].search(query)
     except ProviderError as exc:
-        writer.write(str(exc) + "\r\n")
+        writer.write(str(exc)+"\r\n")
         await writer.drain()
         return False
     if not sources:
-        writer.write("No relevant accessible pages. Try a different query or direct public URL.\r\n")
+        if mode in ("pubmed","science","arxiv","paper","arxiv-id"):
+            writer.write("No matching records returned (or index unavailable). Try fewer terms.\r\n")
+        else:
+            writer.write("No relevant accessible pages. Try another query or direct public URL.\r\n")
         await writer.drain()
         return False
-    direct_url = query.strip().startswith(("https://", "http://"))
+    direct = (query.strip().startswith(("https://","http://")) or mode in ("paper","fulltext","arxiv-id")) and len(sources)==1
+    selected=0
+    opened={}
     while True:
-        if direct_url and len(sources) == 1:
-            selected = 0
-        else:
-            selected = await select_option([("[feed] " if source.snippet_only else "") + source.title for source in sources], writer, reader, page_size, "Web results")
-            if selected == "superquit":
+        if not direct:
+            labels=[("[paper] " if s.kind=="paper" else "[feed] " if s.kind=="feed" and s.snippet_only else "[excerpt] " if s.snippet_only else "")+s.title for s in sources]
+            selected=await select_option(labels,writer,reader,page_size,"Results",initial_index=selected)
+            if selected=="superquit":
                 return True
             if selected is None:
                 return False
-        source = sources[selected]
-        if await browse_source(conf, writer, reader, source, line_width, page_size):
+        if selected not in opened:
+            source=sources[selected]
+            if source.snippet_only and hasattr(conf["MULTIVAC"],"open_source"):
+                writer.write("\r\nOpening publisher page...\r\n")
+                await writer.drain()
+                source=await conf["MULTIVAC"].open_source(source)
+            opened[selected]=source
+        if await browse_source(conf,writer,reader,opened[selected],line_width,page_size):
             return True
-        if direct_url and len(sources) == 1:
+        if direct:
             return False
 
 async def browse_source(conf, writer, reader, source, width, page_size, depth=0):
+    state={}
+    selected=0
     while True:
-        # Opaque feed redirects can be hundreds of bytes. Put the useful
-        # content first, particularly on a narrow serial terminal.
-        parts = [source.title, "", *source.text.splitlines(), "", "Source URL:", source.url] if source.snippet_only else [source.title, source.url, "", *source.text.splitlines()]
-        lines = wrap_block_of_text(parts, width)
-        result = await paginate(lines, writer, reader, page_size, enter_label="links" if source.links else "back")
+        # Put readable text before long URLs on narrow serial machines.
+        parts=[source.title,"",*source.text.splitlines(),"","Source URL:",source.url] if source.kind in ("feed","paper") or source.snippet_only else [source.title,source.url,"",*source.text.splitlines()]
+        meta=[]
+        if source.publisher and "Publisher:" not in source.text:
+            meta.append("Publisher: "+source.publisher)
+        if source.published and "Published:" not in source.text:
+            meta.append("Published: "+source.published)
+        if meta:
+            parts[1:1]=meta
+        lines=wrap_block_of_text(parts,width)
+        result=await paginate(lines,writer,reader,page_size,enter_label="links" if source.links else "back",state=state)
         if result is True:
             return True
-        if result != "query" or not source.links:
+        if result!="query" or not source.links:
             return False
-        if depth >= 8:
+        if depth>=8:
             writer.write("Link history full. Use q to go back.\r\n")
             await writer.drain()
             continue
-        selected = await select_option([label for label, _ in source.links], writer, reader, page_size, "Web links")
-        if selected == "superquit":
+        choice=await select_option([label for label,_ in source.links],writer,reader,page_size,"Web links",initial_index=selected)
+        if choice=="superquit":
             return True
-        if selected is None:
+        if choice is None:
             continue
-        url = source.links[selected][1]
+        selected=choice
+        url=source.links[selected][1]
         writer.write("Loading page...\r\n")
         await writer.drain()
         try:
-            children = await conf["MULTIVAC"].search(url)
+            children=await conf["MULTIVAC"].search(url)
         except ProviderError:
-            children = []
+            children=[]
         if not children:
             writer.write("Page unavailable.\r\n")
             await writer.drain()
             continue
-        if await browse_source(conf, writer, reader, children[0], width, page_size, depth+1):
+        if await browse_source(conf,writer,reader,children[0],width,page_size,depth+1):
             return True
+
+HOME_LINES=[
+    "=== WIKIPEDIA LIVE TELNET ===",
+    "Wikipedia: type any topic; :find for results",
+    ":web query or URL   :news topic",
+    ":pubmed query       :science query",
+    ":arxiv query        :paper PMID/PMC/arXiv ID",
+    ":feeds list         :feed RSS/Atom URL",
+    ":learn topics       :ai research",
+    ":history / :again   :term / :help / :quit",
+]
+LEARN_TOPICS=["Physics","Chemistry","Biology","Astronomy","Mathematics","Earth science","Computer science","Scientific method","Statistics","History of science"]
+
+async def show_home(writer):
+    lines=HOME_LINES[:]
+    if writer.can_position and not writer.line_mode:
+        lines.append("Up/Down history, Tab complete; Left/Right edit")
+    else:
+        lines.append("Use :history or :again for earlier commands")
+    for line in wrap_block_of_text(lines,writer.width):
+        writer.write(line+"\r\n")
+    await writer.drain()
 
 async def show_ai_conversation_overlay(
     conf, writer, reader, article_text, article_page,
@@ -1171,7 +1220,7 @@ async def top_level_wiki_search(conf, writer, reader, query, line_width, page_si
 
 # --------------------- SELECT OPTION ---------------------
 
-async def select_option(options, writer, reader, page_size, prompt, previous_page=None, is_toc=False):
+async def select_option(options, writer, reader, page_size, prompt, previous_page=None, is_toc=False, initial_index=0):
     if not writer or writer.is_closing():
         return None
     selected = 0
@@ -1181,7 +1230,8 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
     if not total:
         return None
     total_pages = (total + page_size - 1) // page_size
-    page_index = 0
+    selected = min(total-1,max(0,initial_index))
+    page_index = selected // page_size
     need_reprint = True
 
     async def print_full_page(page_idx, sel_idx, digits):
@@ -1321,6 +1371,8 @@ async def run_shell(reader, writer):
             return
 
     shell_mode = "wiki"
+    history=History()
+    await show_home(writer)
 
     try:
         while True:
@@ -1332,29 +1384,29 @@ async def run_shell(reader, writer):
                 await writer.drain()
             except (BrokenPipeError, ConnectionError):
                 return
-            line = await read_line_custom(writer, reader)
+            line = await read_command_line(writer,reader,prompt,history,read_line_custom)
             if line is None:
                 return
             cmd = line.strip()
             if cmd == "":
-                try:
-                    if shell_mode == "wiki":
-                        writer.write("(Type a Wikipedia search. :web <query> for web. :term to reconfigure. :quit exits.)\r\n")
-                        if CONF["AI_ACTIVATED"]:
-                            writer.write("During article reading, press 'a' => AI overlay. :web <query or URL> browses without AI.\r\n")
-                        writer.write("Use 's', 'd', or 'f' for internal search, 't' for TOC, q=exit, w=superquit.\r\n")
-                    elif shell_mode == "ai":
-                        if CONF["AI_ACTIVATED"]:
-                            writer.write("(In AI mode, type text => conversation. :quit => exit)\r\n")
-                        else:
-                            writer.write("AI is disabled.\r\n")
-                    else:
-                        writer.write("(In Guestbook mode, view/add entries. Enter=new, q=exit, w=superquit)\r\n")
-                    await writer.drain()
-                except (BrokenPipeError, ConnectionError):
-                    print("broken pipe?")
-                    return
+                await show_home(writer)
                 continue
+            if cmd.lower() in (":history",":again"):
+                if not history.entries:
+                    writer.write("History is empty.\r\n")
+                    await writer.drain()
+                    continue
+                if cmd.lower()==":again":
+                    cmd=history.entries[-1]
+                else:
+                    entries=list(reversed(history.entries))
+                    selected=await select_option(entries,writer,reader,page_size,"Command history")
+                    if not isinstance(selected,int):
+                        continue
+                    cmd=entries[selected]
+                writer.write("Running: "+cmd+"\r\n")
+                await writer.drain()
+            history.add(cmd)
             if cmd.startswith(":"):
                 parts = cmd.split()
                 c = parts[0].lower()
@@ -1379,15 +1431,38 @@ async def run_shell(reader, writer):
                             await writer.drain()
                         except (BrokenPipeError, ConnectionError):
                             return
-                elif c == ":web":
+                elif c in (":web",":news",":pubmed",":science",":papers",":arxiv",":paper",":feed"):
                     query = cmd.partition(" ")[2].strip()
-                    if not query:
-                        writer.write("Web search or URL: ")
+                    mode, term = route_query(query) if c==":web" else (None,query)
+                    if not query or (mode in ("pubmed","arxiv") and not term):
+                        request={"pubmed":"PubMed literature query", "arxiv":"arXiv query"}.get(mode,
+                            {":web":"Web search or URL",":news":"News topic",":pubmed":"PubMed literature query",":science":"Science literature query",":papers":"Science literature query",":arxiv":"arXiv query",":paper":"PMID, PMCID or arXiv ID",":feed":"RSS/Atom URL"}[c])
+                        writer.write(request+": ")
                         await writer.drain()
-                        query = (await read_line_custom(writer, reader)).strip()
+                        entered=(await read_line_custom(writer, reader)).strip()
+                        query=(mode+" "+entered) if mode in ("pubmed","arxiv") else entered
                     if query:
-                        await browse_web(CONF, writer, reader, query, article_width, page_size)
-                    await writer.drain()
+                        full=query if c==":web" else c+" "+query
+                        history.add(":web "+query if c==":web" else full)
+                        await browse_web(CONF,writer,reader,full,article_width,page_size)
+                elif c==":feeds":
+                    chosen=0
+                    while True:
+                        chosen=await select_option([label for label,_ in FEEDS],writer,reader,page_size,"Science and news feeds",initial_index=chosen)
+                        if not isinstance(chosen,int):
+                            break
+                        if await browse_web(CONF,writer,reader,":feed "+FEEDS[chosen][1],article_width,page_size):
+                            break
+                elif c==":learn":
+                    query=cmd.partition(" ")[2].strip()
+                    if not query:
+                        chosen=await select_option(LEARN_TOPICS,writer,reader,page_size,"Learn")
+                        if isinstance(chosen,int):
+                            query=LEARN_TOPICS[chosen]
+                    if query:
+                        await top_level_wiki_search(CONF,writer,reader,query,article_width,page_size)
+                elif c==":home":
+                    await show_home(writer)
                 elif c == ":find":
                     query = cmd.partition(" ")[2].strip()
                     if query:
@@ -1409,22 +1484,9 @@ async def run_shell(reader, writer):
                         continue
                     shell_mode = "wiki"
                 elif c == ":help":
-                    try:
-                        if shell_mode == "wiki":
-                            writer.write("(Type a Wikipedia search. :web <query> for web. :term to reconfigure. :quit exits.)\r\n")
-                            if CONF["AI_ACTIVATED"]:
-                                writer.write("During article reading, press 'a' => AI overlay. :web <query or URL> browses without AI.\r\n")
-                            writer.write("Use 's', 'd', or 'f' for internal search, 't' for TOC, q=exit, w=superquit.\r\n")
-                        elif shell_mode == "ai":
-                            if CONF["AI_ACTIVATED"]:
-                                writer.write("(In AI mode, type text => conversation. :quit => exit)\r\n")
-                            else:
-                                writer.write("AI is disabled.\r\n")
-                        else:
-                            writer.write("(In Guestbook mode, view/add entries. Enter=new, q=exit, w=superquit)\r\n")
-                        await writer.drain()
-                    except (BrokenPipeError, ConnectionError):
-                        return
+                    await show_home(writer)
+                    writer.write("Reader: h/l page, j/k select, Enter links, q back, w exit, r redraw.\r\n")
+                    await writer.drain()
                 else:
                     try:
                         writer.write("[Unknown command]\r\n")

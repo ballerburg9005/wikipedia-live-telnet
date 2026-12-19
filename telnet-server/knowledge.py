@@ -1,0 +1,330 @@
+"""Direct public literature and publisher-feed services (no model/key needed)."""
+import asyncio
+import json
+import re
+import xml.etree.ElementTree as ET
+from urllib.parse import urlsplit, parse_qs, quote, urljoin
+from dataclasses import replace
+from bs4 import BeautifulSoup
+import aiohttp
+from retrieval import Source, fetch, web_session, validate_url, parse_feed, extract_text, extract_links, generic_page
+
+EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
+ARXIV = "https://export.arxiv.org/api/query"
+CROSSREF = "https://api.crossref.org/works"
+MAX_PAPERS = 12
+FEEDS = [
+    ("ScienceDaily - Science news", "https://www.sciencedaily.com/rss/top/science.xml"),
+    ("Quanta - Math, physics and biology", "https://www.quantamagazine.org/feed/"),
+    ("Nature - Research and news", "https://www.nature.com/nature.rss"),
+    ("BBC - Science and environment", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml"),
+    ("NASA - News releases", "https://www.nasa.gov/news-release/feed/"),
+    ("arXiv - Artificial intelligence", "https://rss.arxiv.org/rss/cs.AI"),
+]
+
+def plain(raw, limit=6000):
+    raw = str(raw or "")
+    if "<" in raw:
+        raw = BeautifulSoup(raw, "html.parser").get_text(" ", strip=True)
+    return re.sub(r"\s+", " ", raw).strip()[:limit]
+
+def valid_link(label, url):
+    try:
+        validate_url(url)
+        return (label, url)
+    except (ValueError, TypeError):
+        return None
+
+def route_query(query):
+    """Recognize native databases and explicitly supported public record URLs."""
+    q = query.strip()
+    m = re.match(r"^:(pubmed|papers|science|arxiv|paper|feed|news)(?:\s+(.*))?$", q, re.I)
+    if m:
+        mode = m[1].lower()
+        return ("science" if mode == "papers" else mode, (m[2] or "").strip())
+    if q.startswith(("https://", "http://")):
+        try:
+            p = urlsplit(q)
+            host = p.hostname or ""
+        except ValueError:
+            return None,q
+        if host == "pubmed.ncbi.nlm.nih.gov":
+            if re.fullmatch(r"/\d{1,10}/?", p.path):
+                return "paper", p.path.strip("/")
+            if p.path in ("", "/") and parse_qs(p.query).get("term"):
+                return "pubmed", parse_qs(p.query)["term"][0]
+        if host in ("pmc.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov", "www.ebi.ac.uk"):
+            m = re.search(r"/(PMC\d{1,12})(?:/fullTextXML|/|$)", p.path, re.I)
+            if m:
+                return "fulltext", m[1].upper()
+        if host == "arxiv.org" and p.path.startswith("/abs/"):
+            return "arxiv-id", p.path[5:]
+        return None, q
+    m = re.match(r"^(pubmed|arxiv)\b\s*(.*?)$|^(.*?)\s+\b(pubmed|arxiv)$", q, re.I)
+    if m:
+        return ((m[1] or m[4]).lower(), (m[2] if m[1] else m[3]).strip())
+    return None, q
+
+def epmc_source(item):
+    pmid, pmcid = str(item.get("pmid") or ""), str(item.get("pmcid") or "")
+    identifier, src = str(item.get("id") or ""), str(item.get("source") or "")
+    if pmid.isdigit():
+        url = "https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/"
+    elif re.fullmatch(r"PMC\d+", pmcid):
+        url = "https://europepmc.org/articles/" + pmcid
+    elif re.fullmatch(r"[A-Za-z0-9_.-]+", identifier) and re.fullmatch(r"[A-Za-z]+", src):
+        url = "https://europepmc.org/article/" + src + "/" + identifier
+    else:
+        return None
+    title = plain(item.get("title"), 300)
+    if not title:
+        return None
+    date = str(item.get("firstPublicationDate") or item.get("pubYear") or "")
+    authors = plain(item.get("authorString"), 600)
+    journal = plain((item.get("journalInfo") or {}).get("journal", {}).get("title") or item.get("journalTitle"), 200)
+    doi = str(item.get("doi") or "")
+    abstract = plain(item.get("abstractText"), 10000)
+    text = "\n".join(x for x in (
+        "Authors: " + authors if authors else "", "Journal: " + journal if journal else "",
+        "Published: " + date if date else "", "PMID: " + pmid if pmid else "",
+        "PMCID: " + pmcid if pmcid else "", "DOI: " + doi if doi else "",
+        "Publication type: " + ", ".join(item.get("pubTypeList", {}).get("pubType", [])) if item.get("pubTypeList") else "",
+        "Open access: " + ("yes" if item.get("isOpenAccess") == "Y" else "not confirmed"),
+        "", "Abstract (as indexed):", abstract or "No abstract in the index."
+    ) if x is not None)
+    links = []
+    if re.fullmatch(r"PMC\d+", pmcid) and item.get("isOpenAccess") == "Y":
+        links.append(("Read open-access full text (PMC)", EPMC + pmcid + "/fullTextXML"))
+    if doi and len(doi) <= 300:
+        links.append(("Publisher / DOI", "https://doi.org/" + quote(doi, safe="/.:()-_")))
+    for entry in (item.get("fullTextUrlList") or {}).get("fullTextUrl", [])[:6]:
+        target = entry.get("url", "")
+        if target and not any(target == v for _, v in links):
+            link = valid_link("Full text: " + plain(entry.get("site") or entry.get("documentStyle") or "publisher", 80), target)
+            if link:
+                links.append(link)
+    return Source(title, url, text, links, published=date, kind="paper")
+
+async def epmc_search(session, query, med=False, limit=MAX_PAPERS):
+    if not query.strip():
+        return []
+    # API handles phrase/boolean search. Restrict the database independently
+    # of user syntax; never substitute a general web search for PubMed.
+    raw, _ = await fetch(session, EPMC+"search", {
+        "query": ("SRC:MED AND (" + query[:300] + ")") if med else query[:300],
+        "format": "json", "resultType": "core", "pageSize": str(min(limit, MAX_PAPERS)),
+    })
+    data = json.loads(raw)
+    return [s for x in data.get("resultList", {}).get("result", [])[:limit] if (s := epmc_source(x))]
+
+def parse_arxiv(raw):
+    if re.search(r"<!DOCTYPE|<!ENTITY", raw, re.I):
+        return []
+    root = ET.fromstring(raw)
+    ns = {"a":"http://www.w3.org/2005/Atom"}
+    result = []
+    for entry in root.findall("a:entry", ns)[:MAX_PAPERS]:
+        title = plain(entry.findtext("a:title", "", ns), 300)
+        url = entry.findtext("a:id", "", ns).replace("http://arxiv.org/", "https://arxiv.org/")
+        if not title or not valid_link("", url) or urlsplit(url).hostname != "arxiv.org" or not urlsplit(url).path.startswith("/abs/"):
+            continue
+        authors = ", ".join(plain(a.findtext("a:name", "", ns), 100) for a in entry.findall("a:author",ns)[:20])
+        date = entry.findtext("a:published", "", ns)[:10]
+        abstract = plain(entry.findtext("a:summary","",ns), 10000)
+        categories = ", ".join(x.attrib.get("term","") for x in entry.findall("a:category",ns)[:8])
+        result.append(Source(title,url,f"arXiv preprint (not necessarily peer reviewed)\nAuthors: {authors}\nPublished: {date}\nSubjects: {categories}\n\nAbstract:\n{abstract}",[("Read arXiv HTML if available",url.replace("/abs/","/html/",1))],published=date,kind="paper"))
+    return result
+
+async def arxiv_search(session, query, identifier=False, limit=6):
+    params = {"max_results":str(limit), "start":"0"}
+    if identifier:
+        if not re.fullmatch(r"(?:[\w.-]+/)?\d{4,7}(?:\.\d+)?(?:v\d+)?", query):
+            return []
+        params["id_list"] = query
+    else:
+        # Literal words/phrase, not raw query syntax.
+        params["search_query"] = 'all:"' + query[:260].replace('"'," ").strip() + '"'
+    raw, _ = await fetch(session, ARXIV, params)
+    return parse_arxiv(raw)
+
+async def crossref_search(session, query, limit=5):
+    raw,_ = await fetch(session,CROSSREF,{"query.bibliographic":query[:300],"rows":str(limit),"select":"DOI,title,abstract,URL,author,published,container-title,type"})
+    result=[]
+    for x in json.loads(raw).get("message",{}).get("items",[])[:limit]:
+        title=plain((x.get("title") or [""])[0],300)
+        url=x.get("URL") or ""
+        if not title or not valid_link("",url):
+            continue
+        authors=", ".join(plain((a.get("given") or "")+" "+(a.get("family") or ""),100) for a in x.get("author",[])[:15])
+        journal=plain((x.get("container-title") or [""])[0],200)
+        date="-".join(map(str,(x.get("published",{}).get("date-parts") or [[]])[0]))
+        abst=plain(x.get("abstract"),10000)
+        body=f"Crossref indexed publication ({x.get('type','unknown type')})\nAuthors: {authors}\nJournal: {journal}\nPublished: {date}\nDOI: {x.get('DOI','')}\n\nAbstract:\n{abst or 'No abstract in Crossref; follow the DOI for the publisher record.'}"
+        result.append(Source(title,url,body,[("Open publisher / DOI",url)],published=date,kind="paper"))
+    return result
+
+async def science_search(mode, query):
+    async def bounded(coro):
+        try:
+            return await asyncio.wait_for(coro, 10)
+        except (ValueError, ET.ParseError, aiohttp.ClientError, asyncio.TimeoutError, TypeError, KeyError):
+            return []
+    async with web_session() as session:
+        if mode=="paper":
+            if re.fullmatch(r"\d{1,10}",query):
+                return await bounded(epmc_search(session,"EXT_ID:"+query,med=True,limit=1))
+            if re.fullmatch(r"PMC\d{1,12}",query,re.I):
+                return await bounded(epmc_search(session,"PMCID:"+query.upper(),limit=1))
+            return await bounded(arxiv_search(session,query,identifier=True,limit=1))
+        if mode=="arxiv-id":
+            return await bounded(arxiv_search(session,query,identifier=True,limit=1))
+        if mode=="pubmed":
+            return await bounded(epmc_search(session,query,med=True))
+        if mode=="arxiv":
+            return await bounded(arxiv_search(session,query))
+        # Multi-index science search, interleave to expose diverse sources.
+        groups=await asyncio.gather(bounded(epmc_search(session,query,limit=6)),bounded(arxiv_search(session,query,limit=5)),bounded(crossref_search(session,query,limit=5)))
+        result, seen = [], set()
+        for i in range(max(map(len,groups),default=0)):
+            for group in groups:
+                if i<len(group):
+                    s=group[i]
+                    key=re.sub(r"\W+"," ",s.title.casefold()).strip()
+                    if key not in seen:
+                        seen.add(key)
+                        result.append(s)
+        return result[:MAX_PAPERS]
+
+async def open_fulltext(pmcid):
+    if not re.fullmatch(r"PMC\d{1,12}",pmcid,re.I):
+        return []
+    url=EPMC+pmcid.upper()+"/fullTextXML"
+    try:
+        async with web_session() as session:
+            raw,_=await fetch(session,url)
+        # The API serves the open-access JATS XML. HTML parser tolerates the
+        # bounded response if a very long paper exceeds the byte limit.
+        soup=BeautifulSoup(raw,"html.parser")
+        title=plain(soup.find("article-title").get_text(" ",strip=True) if soup.find("article-title") else pmcid,300)
+        body=soup.find("body")
+        if not body:
+            return []
+        rows=[]
+        for node in body.find_all(["title","p","caption"]):
+            if node.find_parent(["p","caption"]) is not None:
+                continue
+            value=plain(node.get_text(" ",strip=True),6000)
+            if value:
+                rows.append(("== " + value + " ==") if node.name=="title" else value)
+        text="\n\n".join(rows)
+        if not text:
+            return []
+        license_node=soup.find("license")
+        license_text=plain(license_node.get_text(" ",strip=True),500) if license_node else "See PMC record for license."
+        return [Source(title,"https://pmc.ncbi.nlm.nih.gov/articles/"+pmcid.upper()+"/",
+                       "Open-access PMC article text (bounded to 24,000 characters; references omitted).\nLicense: "+license_text+"\n\n"+text[:24000],
+                       [("PMC article record","https://pmc.ncbi.nlm.nih.gov/articles/"+pmcid.upper()+"/")],kind="paper")]
+    except (ValueError, aiohttp.ClientError, asyncio.TimeoutError):
+        return []
+
+async def read_feed(url):
+    try:
+        validate_url(url)
+        async with web_session() as session:
+            data,final=await fetch(session,url)
+        return parse_feed(data,base=final,limit=40)
+    except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
+        return []
+
+TITLE_STOP = set("a an the and of to for in on at is has have with says said by from new about after before as its it that this how news reports report ceo".split())
+
+def title_words(title):
+    title=re.split(r"\s+[–—-]\s+[^–—-]+$",title)[0]
+    return set(re.findall(r"[\w]{2,}",title.casefold()))-TITLE_STOP
+
+def title_match(target, other):
+    a,b=title_words(target),title_words(other)
+    intersection=a & b
+    # Require enough shared distinctive words, not merely publisher/topic.
+    return bool(a and b) and len(intersection)>=min(3,len(a)) and len(intersection)/max(1,len(a))>=0.55 and len(intersection)/max(1,len(b))>=0.40
+
+def headline_query(title):
+    title=re.split(r"\s+[–—-]\s+[^–—-]+$",title)[0]
+    words=re.findall(r"[\w-]{2,}",title)
+    return " ".join(w for w in words if w.casefold() not in TITLE_STOP)[:180]
+
+async def article_page(session, item, original_title=None):
+    """Only public article HTML. Do not treat consent/login/JS shells as text."""
+    try:
+        raw,final=await fetch(session,item.url)
+        title,body=await asyncio.to_thread(extract_text,raw,"",18000)
+        if generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<150:
+            return None
+        if original_title and not title_match(original_title,title or item.title):
+            return None
+        if re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
+            return None
+        links=await asyncio.to_thread(extract_links,raw,final)
+        return replace(item,title=title or item.title,url=final,text=body,links=links,snippet_only=False,opened=True)
+    except (ValueError, aiohttp.ClientError, asyncio.TimeoutError):
+        return None
+
+def feed_text(item):
+    return replace(item,text="Publisher-provided feed text (may be an excerpt):\n\n"+item.feed_body,
+                   snippet_only=False,opened=True)
+
+async def open_source(source):
+    """Lazy publisher resolution with explicit alternate-coverage fallback."""
+    if source.opened or source.kind=="paper" or not source.snippet_only:
+        return source
+    origin=source
+    source=replace(source,opened=True)
+    async with web_session() as session:
+        # Direct feed/publisher links first. Do not attempt to bypass a
+        # Google consent wall; use publisher-native discovery instead.
+        if urlsplit(origin.url).hostname!="news.google.com":
+            result=await article_page(session,origin,origin.title)
+            if result:
+                return result
+            if origin.feed_body and len(origin.feed_body)>200:
+                return feed_text(origin)
+            return source
+        async def publisher_feed():
+            try:
+                validate_url(origin.publisher_url)
+                url=urljoin(origin.publisher_url,"/feed/")
+                raw,final=await fetch(session,url)
+                return [s for s in parse_feed(raw,base=final,limit=40) if title_match(origin.title,s.title)]
+            except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
+                return []
+        async def alternate_news():
+            try:
+                raw,_=await fetch(session,"https://www.bing.com/news/search",{"q":headline_query(origin.title),"format":"rss","setlang":"en-US","cc":"US"})
+                return [s for s in parse_feed(raw,limit=16) if title_match(origin.title,s.title) and urlsplit(s.url).hostname!="news.google.com"]
+            except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
+                return []
+        # Independent public publisher feed and direct-link news index.
+        native, alternates=await asyncio.gather(publisher_feed(),alternate_news())
+        publisher_host=urlsplit(origin.publisher_url).hostname or ""
+        candidates=native + alternates
+        seen=set()
+        candidates=[s for s in candidates if not (s.url in seen or seen.add(s.url))]
+        def original_publisher(s):
+            host=urlsplit(s.url).hostname or ""
+            return bool(publisher_host) and (host.removeprefix("www.") == publisher_host.removeprefix("www."))
+        candidates.sort(key=lambda s:(not original_publisher(s),-len(title_words(origin.title)&title_words(s.title))))
+        results=await asyncio.gather(*(article_page(session,s,origin.title) for s in candidates[:3]))
+        for item,page in zip(candidates[:3],results):
+            if page is None and item.feed_body and len(item.feed_body)>200:
+                page=feed_text(item)
+            if page:
+                if not original_publisher(item):
+                    page.text="Original publisher unavailable. Related coverage of the same story (not the original article):\n\n"+page.text
+                page.links=[("Original headline / news link",origin.url)]+[(s.title,s.url) for s in candidates if s.url!=page.url][:6]+page.links
+                return page
+        # No pretending the exact story was fetched; offer concrete links.
+        source.text="Publisher article could not be opened.\n\n"+source.text
+        source.links=[("Related coverage: "+s.title,s.url) for s in candidates[:8]]
+        if origin.publisher_url and valid_link("",origin.publisher_url):
+            source.links.append(("Publisher homepage (not article)",origin.publisher_url))
+        return source

@@ -30,6 +30,8 @@ TOOLS = [
      "parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"read_url","description":"Read a public HTTP(S) web article by URL.",
      "parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"search_papers","description":"Search actual scientific literature indexes for bibliographic records and abstracts.",
+     "parameters":{"type":"object","properties":{"query":{"type":"string"},"index":{"type":"string","enum":["pubmed","science","arxiv"]}},"required":["query","index"],"additionalProperties":False}}}
 ]
 
 class ProviderError(Exception):
@@ -185,6 +187,12 @@ async def perform_tool(call, sources):
             if not 1 <= len(query) <= 300:
                 raise ValueError()
             found = await asyncio.wait_for(retrieve_evidence(query), 16)
+        elif name == "search_papers" and set(args) == {"query","index"} and isinstance(args["query"],str) and args["index"] in ("pubmed","science","arxiv"):
+            from knowledge import science_search
+            query=args["query"].strip()
+            if not 1 <= len(query) <= 300:
+                raise ValueError()
+            found=await asyncio.wait_for(science_search(args["index"],query),15)
         elif name == "read_url" and set(args) == {"url"} and isinstance(args["url"], str):
             from retrieval import validate_url
             url = args["url"].strip()
@@ -213,7 +221,7 @@ def valid_answer(text, sources):
     """Tool-centric free models sometimes emit their internal call syntax."""
     if not text.strip() or len(text.strip()) < 3:
         return False
-    if re.search(r"<\s*/?\s*(?:tool[_ -]?call|function[_ -]?call|tool|function)|\b(?:search_web|read_url)\s*\(|[\"'](?:tool_calls|function_call)[\"']\s*:", text, re.I):
+    if re.search(r"<\s*/?\s*(?:tool[_ -]?call|function[_ -]?call|tool|function)|\b(?:search_web|read_url|search_papers)\s*\(|[\"'](?:tool_calls|function_call)[\"']\s*:", text, re.I):
         return False
     if sources:
         citations = [int(n) for n in re.findall(r"\[(\d+)\]", text)]
@@ -246,10 +254,20 @@ class Multivac:
         self.slots = asyncio.Semaphore(MAX_CONCURRENT)
 
     async def search(self, query):
+        from knowledge import route_query, science_search, open_fulltext, read_feed
+        mode, term = route_query(query)
         if self.slots.locked():
             raise ProviderError("MULTIVAC busy. Try again later.")
         async with self.slots:
             try:
+                if mode in ("pubmed","science","arxiv","paper","arxiv-id"):
+                    return await asyncio.wait_for(science_search(mode,term), 15)
+                if mode == "fulltext":
+                    return await asyncio.wait_for(open_fulltext(term), 12)
+                if mode == "feed":
+                    return await asyncio.wait_for(read_feed(term), 12)
+                if mode == "news":
+                    query = term + " news"
                 sources = await asyncio.wait_for(retrieve(query), 18)
                 if not sources and not re.search(r"https?://|\b(news|latest|recent|today|updates|current)\b", query, re.I):
                     # A blocked web search should not fabricate results. Offer
@@ -261,6 +279,16 @@ class Multivac:
                 return sources
             except (asyncio.TimeoutError, aiohttp.ClientError):
                 return []
+
+    async def open_source(self, source):
+        from knowledge import open_source
+        if self.slots.locked():
+            return source
+        async with self.slots:
+            try:
+                return await asyncio.wait_for(open_source(source), 25)
+            except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
+                return source
 
     async def answer(self, data, emit):
         if self.slots.locked():

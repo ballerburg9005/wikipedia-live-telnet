@@ -27,6 +27,10 @@ class Source:
     published: str = ""
     snippet_only: bool = False
     publisher: str = ""
+    publisher_url: str = ""
+    kind: str = "web"
+    feed_body: str = ""
+    opened: bool = False
 
 def public_ip(address):
     try:
@@ -82,7 +86,7 @@ async def fetch(session, url, params=None):
                 url = urljoin(str(response.url), response.headers.get("Location", ""))
                 continue
             response.raise_for_status()
-            if response.content_type not in ("text/html", "text/plain", "application/xhtml+xml", "application/json", "application/rss+xml", "application/xml", "text/xml"):
+            if response.content_type not in ("text/html", "text/plain", "application/xhtml+xml", "application/json", "application/rss+xml", "application/atom+xml", "application/xml", "text/xml"):
                 raise ValueError("Unsupported content type")
             data = bytearray()
             async for chunk in response.content.iter_chunked(8192):
@@ -92,7 +96,7 @@ async def fetch(session, url, params=None):
             return data[:MAX_BYTES].decode(response.charset or "utf-8", "replace"), str(response.url)
     raise ValueError("Too many redirects")
 
-def extract_text(html, query=""):
+def extract_text(html, query="", max_chars=4000):
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form", "noscript"]):
         tag.decompose()
@@ -105,7 +109,7 @@ def extract_text(html, query=""):
         best = sorted(range(len(paragraphs)), key=lambda i: (-len(terms & set(re.findall(r"\w+", paragraphs[i].lower()))), i))[:12]
         paragraphs = [paragraphs[i] for i in sorted(best)]
     title = soup.title.get_text(" ", strip=True) if soup.title else ""
-    return title[:150], ("\n".join(paragraphs) or body.get_text(" ", strip=True))[:4000]
+    return title[:300], ("\n".join(paragraphs) or body.get_text(" ", strip=True))[:max_chars]
 
 def parse_results(html):
     soup = BeautifulSoup(html, "html.parser")
@@ -235,33 +239,71 @@ def relevance(source, query):
     if not terms:
         return 1
     matches = len(terms & (title | body))
-    if matches < max(1, (len(terms)+1)//2):
+    if matches < (len(terms) if len(terms) <= 2 else max(2, (len(terms)+1)//2)):
         return 0
     return 4*len(terms & title) + matches
 
-def parse_feed(raw):
+def parse_feed(raw, base="", limit=MAX_CANDIDATES):
+    """RSS 2, RSS 1 and Atom; retain complete items in bounded/truncated feeds."""
     if re.search(r"<!DOCTYPE|<!ENTITY", raw, re.I):
         return []
+    def local(tag):
+        return tag.rsplit("}",1)[-1].lower()
+    def cleaned(text, length):
+        if "<" in text:
+            text = BeautifulSoup(text,"html.parser").get_text(" ",strip=True)
+        return re.sub(r"\s+"," ",text).strip()[:length]
+    results, seen = [], set()
+    parser=ET.XMLPullParser(events=("end",))
     try:
-        root = ET.fromstring(raw)
+        for offset in range(0,len(raw),4096):
+            parser.feed(raw[offset:offset+4096])
+            for _, item in parser.read_events():
+                if local(item.tag) not in ("item","entry"):
+                    continue
+                children={local(c.tag): c for c in item}
+                def child_text(name):
+                    child=children.get(name)
+                    return "".join(child.itertext()) if child is not None else ""
+                label=cleaned(child_text("title"),300)
+                link=next((c for c in item if local(c.tag)=="link" and c.get("rel","alternate")=="alternate"),None)
+                url=(link.get("href") or link.text or "") if link is not None else ""
+                url=urljoin(base,url)
+                try:
+                    parsed=urlsplit(url)
+                except ValueError:
+                    continue
+                if parsed.hostname in ("bing.com","www.bing.com") and parsed.path=="/news/apiclick.aspx":
+                    url=parse_qs(parsed.query).get("url",[""])[0]
+                try:
+                    validate_url(url)
+                except ValueError:
+                    continue
+                if not label or not url or url==base or url in seen:
+                    continue
+                seen.add(url)
+                snippet=cleaned(child_text("description") or child_text("summary"),1500)
+                body=cleaned(child_text("encoded") or child_text("content"),18000)
+                date=child_text("pubdate") or child_text("published") or child_text("updated")
+                source=children.get("source")
+                publisher=child_text("source") or (urlsplit(base).hostname or "" if base else "")
+                publisher_url=source.get("url","") if source is not None else ""
+                if publisher_url:
+                    try:
+                        validate_url(publisher_url)
+                    except ValueError:
+                        publisher_url=""
+                if not publisher_url and base:
+                    pp=urlsplit(base)
+                    publisher_url=f"{pp.scheme}://{pp.netloc}/"
+                results.append(Source(label,url,snippet or body[:700] or label,published=date[:80],
+                                      snippet_only=True,publisher=publisher[:100],publisher_url=publisher_url,kind="feed",feed_body=body))
+                if len(results)>=limit:
+                    return results
+                item.clear()
     except ET.ParseError:
-        return []
-    results = []
-    for item in root.findall(".//item")[:MAX_CANDIDATES]:
-        label = item.findtext("title") or ""
-        url = item.findtext("link") or ""
-        parsed = urlsplit(url)
-        if parsed.hostname in ("bing.com", "www.bing.com") and parsed.path == "/news/apiclick.aspx":
-            url = parse_qs(parsed.query).get("url", [""])[0]
-        try:
-            validate_url(url)
-        except ValueError:
-            continue
-        description = item.findtext("description") or ""
-        snippet = BeautifulSoup(description, "html.parser").get_text(" ", strip=True) if "<" in description else description
-        date = item.findtext("pubDate") or ""
-        publisher = next((child.text or "" for child in item if child.tag.rsplit("}",1)[-1].lower() == "source"), "")
-        results.append(Source(label[:150], url, snippet[:700], published=date[:80], snippet_only=True, publisher=publisher[:100]))
+        # Complete earlier items are still usable if the stream hit the byte cap.
+        pass
     return results
 
 def deduplicate(sources, query, news=False):
@@ -345,10 +387,12 @@ async def retrieve(query):
         async def enrich(source):
             # Google News RSS redirect links often resolve to a consent or JS
             # page, not the publisher. Preserve labeled headlines instead.
+            if not direct and urlsplit(source.url).hostname == "news.google.com":
+                return source
             try:
                 html, final = await fetch(session, source.url)
                 title, body = await asyncio.to_thread(extract_text, html, query)
-                candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher)
+                candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True)
                 if not body or generic_page(final, title, body) or (not direct and urlsplit(final).hostname == "news.google.com"):
                     return source if not direct else None
                 if not direct and not relevance(candidate, query):
@@ -370,7 +414,7 @@ async def retrieve(query):
         results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
         for s in results:
             if s.snippet_only:
-                prefix = "Headline only (publisher page unavailable):" if urlsplit(s.url).hostname == "news.google.com" else "Search excerpt (full article unavailable):"
+                prefix = "Headline preview (open to try publisher):" if urlsplit(s.url).hostname == "news.google.com" else "Search excerpt (full article unavailable):"
                 s.text = prefix + "\n" + s.text
             if s.publisher:
                 s.text = "Publisher: " + s.publisher + "\n" + s.text
@@ -436,6 +480,10 @@ async def wiki_evidence(query):
 
 async def retrieve_evidence(question, history=()):
     query = search_query(question, history)
+    from knowledge import route_query, science_search
+    mode, term = route_query(query)
+    if mode in ("pubmed","arxiv","science","paper","arxiv-id") and term:
+        return (await science_search(mode,term))[:4]
     if re.search(r"https?://", query):
         return await retrieve(query)
     # Concurrent evidence paths: a blocked web search doesn't hide Wikipedia.

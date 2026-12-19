@@ -125,3 +125,36 @@ https://www.esocop.org/docs/Osborne1TechnicalManual.pdf
   failure fallback.
 
 GPLv3. Original project: https://github.com/ballerburg9005/wikipedia-live-telnet
+
+### Internet, news and scientific literature
+
+The terminal now has a compact command landing screen (`:home`) and a
+session-local, 50-command history. On cursor-capable character-mode ANSI
+and VT52 terminals, Up/Down recall commands, Tab completes commands or a
+history prefix, Left/Right edit, Ctrl-A/E move to the beginning/end and
+Ctrl-U clears. Long commands scroll on a single physical line. On plain-text
+and line-mode clients, `:history` selects a previous command and `:again`
+repeats it. History is not shared with other users or written to disk.
+
+- `:news AGI` or `:web AGI news`: news results. Selecting a feed headline attempts
+  a readable publisher page, matching publisher-native RSS entry, or clearly
+  identified related reporting, rather than treating a Google consent page as
+  an article. Not all publisher sites provide readable text.
+- `:feeds`: curated science and news RSS/Atom feeds; `:feed <URL>` opens a public
+  feed and selects stories. Feed-provided article text is usable when a website
+  blocks retrieval. Returning to results or links preserves the selection.
+- `:pubmed artefin`, `:web artefin pubmed`, `:web pubmed artefin`: direct
+  PubMed-indexed Europe PMC records with authors, abstracts, PMID, DOI and
+  open-access full-text links where available.
+- `:paper 30853893`, `:paper PMC6396024`: open a known paper. Enter opens
+  the link menu; choose "Read open-access full text (PMC)" to retrieve the
+  open-access article text (bounded to 24,000 characters).
+- `:science quantum error correction` / `:papers ...`: search Europe PMC,
+  arXiv and Crossref. `:arxiv quantum error correction` searches arXiv directly;
+  preprints are labeled as such. `:learn` offers basic science topics.
+- MULTIVAC's bounded research tools also support actual literature searches.
+
+Literature metadata is not medical advice and a preprint is not necessarily
+peer-reviewed. The gateway does not bypass subscriptions, logins, access
+controls, or consent challenges. A headline/excerpt and related coverage are
+labeled as such when the original publisher cannot be read.

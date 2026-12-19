@@ -11,7 +11,7 @@ WORKDIR /app
 COPY requirements.txt .
 COPY --from=wheels /wheels /wheels
 RUN pip install --no-cache-dir --no-index --find-links /wheels -r requirements.txt && rm -rf /wheels
-COPY server.py terminal.py wiki_service.py multivac.py retrieval.py server.cfg ./
+COPY server.py terminal.py wiki_service.py multivac.py retrieval.py knowledge.py console.py server.cfg ./
 ENV PYTHONUNBUFFERED=1 GUESTBOOK_DB=/data/guestbook.db
 RUN mkdir -p /data
 EXPOSE 23
