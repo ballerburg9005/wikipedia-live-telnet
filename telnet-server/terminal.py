@@ -7,10 +7,12 @@ import unicodedata
 from wcwidth import wcswidth
 
 ENCODINGS = {"ascii": "ascii", "latin-1": "latin-1", "cp437": "cp437", "utf-8": "utf-8"}
-PROFILES = ("dumb", "vt52", "ansi")
+PROFILES = ("dumb", "vt52", "ansi", "osborne")
 
 def detect_profile(term):
     term = (term or "").lower()
+    if term.startswith(("osborne", "tvi912", "tvi920")):
+        return "osborne"
     if term.startswith("vt52"):
         return "vt52"
     if re.match(r"^(vt(100|102|220|320|420|520)|xterm|linux|screen|tmux|ansi|rxvt|cygwin|putty)", term):
@@ -22,7 +24,10 @@ def printable(text, encoding="utf-8"):
     # are emitted only via Terminal.control().
     text = "".join(c for c in text if c in "\r\n\t" or not unicodedata.category(c).startswith("C"))
     if encoding != "utf-8":
-        text = text.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "—": "-", "–": "-", "…": "...", "█": "*"}))
+        replacements = {"’": "'", "‘": "'", "“": '"', "”": '"', "—": "-", "–": "-", "…": "..."}
+        if encoding != "cp437":
+            replacements["█"] = "*"
+        text = text.translate(str.maketrans(replacements))
         # Keep representable characters (including CP437); strip accents
         # for unsupported Latin letters, and replace other characters.
         out = []
@@ -43,6 +48,8 @@ class Terminal:
         self.cols = cols
         self.rows = rows
         self.footer_col = 0
+        self.footer_lines = 1
+        self.line_mode = False
 
     @property
     def can_position(self):
@@ -55,7 +62,8 @@ class Terminal:
     @property
     def body_rows(self):
         # Reserve a blank + wrapped command footer on 40-column devices.
-        return max(1, self.rows - (4 if self.width < 40 else 3 if self.width < 64 else 2))
+        longest = "Page 99999/99999 h/l:page j/k:link t:TOC q/w:exit s/d/f:find a:AI 999999"
+        return max(1, self.rows - max(4 if self.width < 40 else 2, 1 + len(textwrap.wrap(longest, self.width))))
 
     def is_closing(self):
         return self.writer.is_closing()
@@ -82,6 +90,8 @@ class Terminal:
             self.control("\x1b[2J\x1b[H")
         elif self.profile == "vt52":
             self.control("\x1bH\x1bJ")
+        elif self.profile == "osborne":
+            self.control("\x1a")
         else:
             # No cursor addressing, erase sequence, or form feed assumed.
             self.control("\r\n" * self.rows)
@@ -91,6 +101,8 @@ class Terminal:
             self.control("\r\x1b[K")
         elif self.profile == "vt52":
             self.control("\r\x1bK")
+        elif self.profile == "osborne":
+            self.control("\r\x1bT")
         else:
             self.control("\r\n")
 
@@ -99,12 +111,16 @@ class Terminal:
             self.control(f"\x1b[{count}A")
         elif self.profile == "vt52":
             self.control("\x1bA" * count)
+        elif self.profile == "osborne":
+            self.control("\x0b" * count)
 
     def down(self, count=1):
         if self.profile == "ansi":
             self.control(f"\x1b[{count}B")
         elif self.profile == "vt52":
             self.control("\x1bB" * count)
+        elif self.profile == "osborne":
+            self.control("\x0a" * count)
 
     def right(self, count):
         if count <= 0:
@@ -113,11 +129,14 @@ class Terminal:
             self.control(f"\x1b[{count}C")
         elif self.profile == "vt52":
             self.control("\x1bC" * count)
+        elif self.profile == "osborne":
+            self.control("\x0c" * count)
 
     def footer(self, text):
         lines = textwrap.wrap(text, self.width, drop_whitespace=True) or [""]
         self.write("\r\n" + "\r\n".join(lines) + " ")
         self.footer_col = max(0, wcswidth(printable(lines[-1] + " ", self.encoding)))
+        self.footer_lines = len(lines)
 
     def restore_footer_cursor(self):
         self.control("\r")
@@ -131,6 +150,8 @@ class Keyboard:
         self.set_encoding(encoding)
         self.after_cr = False
         self.pending = ""
+        self.line_mode = False
+        self.nav_pending = ""
 
     def set_encoding(self, encoding):
         self.decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
@@ -161,9 +182,40 @@ class Keyboard:
                 continue
             return ch
 
+    async def read_navigation(self):
+        if not self.line_mode:
+            return await self.read(1)
+        if self.nav_pending:
+            value, self.nav_pending = self.nav_pending[0], self.nav_pending[1:]
+            return value
+        # Line-mode clients send all commands followed by Enter. Consume that
+        # Enter for letters; retain it only for numeric selection/empty Enter.
+        buf = []
+        while True:
+            ch = await self.read(1)
+            if not ch:
+                return ""
+            if ch == "\n":
+                break
+            if ch in ("\x08", "\x7f"):
+                if buf:
+                    buf.pop()
+            elif len(buf) < 16:
+                buf.append(ch)
+        value = "".join(buf).strip()
+        if not value:
+            return "\n"
+        if value.isascii() and value.isdecimal():
+            self.nav_pending = value[1:] + "\n"
+            return value[0]
+        if value.startswith("\x1b"):
+            return {"\x1bA": "k", "\x1bB": "j", "\x1bC": "l", "\x1bD": "h",
+                    "\x1b[A": "k", "\x1b[B": "j", "\x1b[C": "l", "\x1b[D": "h"}.get(value, "\x1b")
+        return value[0].lower() if len(value) == 1 else "\x1b"
+
 async def read_key(reader):
-    key = await reader.read(1)
-    if key != "\x1b":
+    key = await reader.read_navigation()
+    if reader.line_mode or key != "\x1b":
         return key
     # VT52 sends ESC A/B/C/D; VT100 sends ESC [ A/B/C/D (or ESC O).
     # A lone/incomplete ESC must not hang a vintage client.

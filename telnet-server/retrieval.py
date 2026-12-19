@@ -1,9 +1,11 @@
 """Read-only public web retrieval with strict limits and SSRF protection."""
 import asyncio
 import ipaddress
+import base64
+import json
 import re
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urljoin, urlsplit
 import aiohttp
 from bs4 import BeautifulSoup
@@ -17,6 +19,7 @@ class Source:
     title: str
     url: str
     text: str
+    links: list = field(default_factory=list)
 
 def public_ip(address):
     try:
@@ -61,7 +64,7 @@ class PublicResolver(aiohttp.abc.AbstractResolver):
 def web_session():
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, limit=8)
     return aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=7),
-                                 headers={"User-Agent": UA}, trust_env=False, cookie_jar=aiohttp.DummyCookieJar())
+                                 headers={"User-Agent": "Mozilla/5.0 (compatible; " + UA + ")", "Accept-Encoding": "identity"}, trust_env=False, cookie_jar=aiohttp.DummyCookieJar())
 
 async def fetch(session, url, params=None):
     for _ in range(4):
@@ -122,22 +125,83 @@ def parse_results(html):
             break
     return results
 
+def extract_links(html, base):
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form", "noscript"]):
+        tag.decompose()
+    root = soup.find("article") or soup.find("main") or soup
+    seen, links = {base}, []
+    for anchor in root.find_all("a", href=True):
+        href = anchor["href"]
+        if not href or href.startswith("#"):
+            continue
+        url = urljoin(base, href).split("#", 1)[0]
+        label = anchor.get_text(" ", strip=True)
+        if len(label) < 3 or url in seen:
+            continue
+        try:
+            validate_url(url)
+        except ValueError:
+            continue
+        seen.add(url)
+        links.append((label[:120], url))
+        if len(links) >= 18:
+            break
+    return links
+
+def parse_bing(html):
+    soup = BeautifulSoup(html, "html.parser")
+    results, seen = [], set()
+    for item in soup.select("li.b_algo"):
+        link = item.select_one("h2 a[href]")
+        if not link:
+            continue
+        url = link["href"]
+        parsed = urlsplit(url)
+        if parsed.hostname and parsed.hostname.endswith("bing.com") and parsed.path.startswith("/ck/"):
+            encoded = parse_qs(parsed.query).get("u", [""])[0]
+            if encoded.startswith("a1"):
+                try:
+                    encoded = encoded[2:]
+                    url = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
+                except (ValueError, UnicodeError):
+                    continue
+        try:
+            validate_url(url)
+        except ValueError:
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        snippet = item.select_one(".b_caption p") or item.find("p")
+        results.append(Source(link.get_text(" ", strip=True)[:150], url,
+                              snippet.get_text(" ", strip=True)[:700] if snippet else ""))
+        if len(results) >= MAX_RESULTS:
+            break
+    return results
+
 async def retrieve(query):
     async with web_session() as session:
         urls = re.findall(r"https?://[^\s<>]+", query)
         if urls:
             results = [Source(url[:150], url.rstrip(".,)"), "") for url in urls[:MAX_RESULTS]]
         else:
-            try:
-                html, _ = await fetch(session, "https://html.duckduckgo.com/html/", {"q": query[:300]})
-                results = parse_results(html)
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                results = []
+            results = []
+            # Secondary engine only if the first is unavailable/blocked.
+            for endpoint, parse in (("https://html.duckduckgo.com/html/", parse_results), ("https://www.bing.com/search", parse_bing)):
+                try:
+                    html, _ = await fetch(session, endpoint, {"q": query[:300]})
+                    results = await asyncio.to_thread(parse, html)
+                except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                    continue
+                if results:
+                    break
         async def enrich(source):
             try:
                 html, final = await fetch(session, source.url)
-                title, text = extract_text(html, query)
-                return Source(title or source.title, final, text or source.text)
+                title, text = await asyncio.to_thread(extract_text, html, query)
+                links = await asyncio.to_thread(extract_links, html, final)
+                return Source(title or source.title, final, text or source.text, links)
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
                 return source
         return [s for s in await asyncio.gather(*(enrich(s) for s in results)) if s.text]

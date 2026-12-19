@@ -3,15 +3,12 @@ import re
 import sys
 import telnetlib3
 from wiki_service import WikiService, DisambiguationError, WikiError
+from multivac import Multivac, ProviderError, load_config as load_ai_config
 from terminal import Terminal, Keyboard, read_key, detect_profile, printable, ENCODINGS, PROFILES
 from wcwidth import wcswidth
 import textwrap
 import os
-import json
 import uuid
-import ssl
-import websockets
-from urllib.parse import urlparse
 import configparser
 import sqlite3
 from datetime import datetime
@@ -27,26 +24,21 @@ def load_config(path=CONFIG_PATH):
     debug_mode = (debug_str == "true" or debug_str == "1")
     port = config.getint("general", "port", fallback=8023)
     default_language = config.get("general", "default_language", fallback="en")
-    ai_websocket_uri = config.get("general", "ai_websocket_uri", fallback="wss://127.0.0.1:50000/ai")
     raw_welcome = config.get("general", "welcome_message", fallback="=== Wikipedia Telnet Gateway ===").replace("\\r\\n", "\r\n").replace("\\n", "\r\n")
     ai_activated_str = config.get("general", "ai_activated", fallback="true").lower()
     ai_activated = (ai_activated_str == "true" or ai_activated_str == "1")
     captcha_disabled_str = config.get("general", "captcha_disabled", fallback="false").lower()
     captcha_disabled = (captcha_disabled_str == "true" or captcha_disabled_str == "1")
-    model = config.get("ollama", "model", fallback="openrouter/free")
-    auth_token = os.environ.get("MULTIVAC_AUTH_TOKEN") or config.get("ollama", "auth_token", fallback="")
-    ai_verify_tls = config.getboolean("general", "ai_verify_tls", fallback=True)
+    ai_config = load_ai_config(path)
     return {
         "DEBUG": debug_mode,
         "PORT": port,
         "LANG": default_language,
-        "AI_URI": ai_websocket_uri,
         "WELCOME_MSG": raw_welcome,
-        "MODEL": model,
+        "MODEL": ai_config["MODEL_NAME"],
         "AI_ACTIVATED": ai_activated,
         "CAPTCHA_DISABLED": captcha_disabled,
-        "AUTH_TOKEN": auth_token,
-        "AI_VERIFY_TLS": ai_verify_tls
+        "MULTIVAC": Multivac(ai_config)
     }
 
 def telnet_debug_print(conf, *args, **kwargs):
@@ -95,7 +87,7 @@ TOC_GO_TO_ARTICLE_START = -999
 SPINNER_CHARS = ["|", "/", "-", "\\"]
 SPIN_INTERVAL = 0.25
 
-async def paginate(lines, writer, reader, page_size, is_guestbook=False):
+async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_label="input"):
     if not writer or writer.is_closing():
         return False
     total_lines = len(lines)
@@ -118,7 +110,7 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False):
                 end = min(start + page_size, total_lines)
                 for line in lines[start:end]:
                     writer.write(line + "\r\n")
-                writer.footer(f"Page {page_index+1}/{total_pages} h/l:page Enter:input q/w:exit {digit_buffer}")
+                writer.footer(f"Page {page_index+1}/{total_pages} h/l:page Enter:{enter_label} q/w:exit {digit_buffer}")
                 await writer.drain()
             except (BrokenPipeError, ConnectionError):
                 return False
@@ -267,10 +259,13 @@ async def configure_terminal(writer, reader, conf):
     except ValueError:
         cols, rows = default_cols, default_rows
         writer.write(f"Invalid size; using {cols}x{rows}.\r\n")
-    default_profile = detect_profile(writer.get_extra_info("TERM", ""))
-    writer.write(f"Terminal type (dumb/vt52/ansi) [{default_profile}]: ")
+    default_profile = writer.profile if writer.profile != "dumb" else detect_profile(writer.get_extra_info("TERM", ""))
+    writer.write(f"Terminal type (dumb/vt52/ansi/osborne; -line for Enter) [{default_profile}]: ")
     await writer.drain()
     profile = (await read_line_custom(writer, reader)).strip().lower() or default_profile
+    line_mode = profile.endswith("-line")
+    if line_mode:
+        profile = profile[:-5]
     if profile not in PROFILES:
         writer.write("Unknown terminal type; using dumb.\r\n")
         profile = "dumb"
@@ -279,7 +274,9 @@ async def configure_terminal(writer, reader, conf):
     enc = ENCODINGS.get((await read_line_custom(writer, reader)).strip().lower(), "ascii")
     writer.cols, writer.rows, writer.profile, writer.encoding = cols, rows, profile, enc
     reader.set_encoding(enc)
-    writer.write("\r\nCommands: :ai, :wiki, :web, :guestbook, :help, :quit.\r\n")
+    reader.line_mode = writer.line_mode = line_mode
+    reader.nav_pending = ""
+    writer.write("\r\nCommands: :ai :wiki :find :web :term :guestbook :help :quit\r\n")
     writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n\r\n")
     await writer.drain()
     return enc, writer.width, writer.body_rows
@@ -464,7 +461,7 @@ async def paginate_article(
 
     async def update_link_selection(old_idx, new_idx, page_idx):
         nonlocal need_reprint
-        if not writer.can_position or writer.width < 78 or search_state.term or total_pages > 9999:
+        if not writer.can_position or search_state.term or total_pages > 9999:
             need_reprint = True
             return
         page_links = get_page_links(page_idx)
@@ -481,7 +478,7 @@ async def paginate_article(
             if offset < 0 or span < 0:
                 need_reprint = True
                 return
-            distance = total_lines_on_page + 1 - (line_idx - page_idx * page_size)
+            distance = total_lines_on_page + writer.footer_lines - (line_idx - page_idx * page_size)
             try:
                 writer.up(distance)
                 writer.control("\r")
@@ -699,96 +696,62 @@ async def paginate_article(
 
 async def stream_ai_with_spinner_and_interrupts(
     conf, question, article_context, article_page,
-    user_id, conversation_history, writer, reader, max_width=80, browse_only=False
+    user_id, conversation_history, writer, reader, max_width=80
 ):
-    """Structured status events never become chat text or terminal escapes."""
+    """In-process typed events. There is no second server or WebSocket port."""
     payload = {
-        "protocol_version": 2,
-        "mode": "browse" if browse_only else "answer",
-        "user_id": user_id,
         "conversation": [{"speaker": speaker, "text": text[:2000]}
                          for _, speaker, text in conversation_history[-12:]],
-        "context": article_context[:12000],
-        "page_index": article_page,
+        "context": article_context[:400000],
         "new_question": question[:1000],
-        "auth_token": conf["AUTH_TOKEN"],
     }
     parts = []
-    canceled = False
-    superquit = False
-    cleared = False
-    uri = conf["AI_URI"]
-    # Only send the TLS option to a wss endpoint. For private Docker networks
-    # ws is supported; for remote connections verify trust by default.
-    options = {"open_timeout": 10, "close_timeout": 2, "max_size": 65536}
-    if urlparse(uri).scheme == "wss":
-        context = ssl.create_default_context()
-        if not conf.get("AI_VERIFY_TLS", True):
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-        options["ssl"] = context
+    chars = 0
+    canceled = superquit = cleared = False
+    preview_rows = 1
+    preview_col = len("MULTIVAC> ")
+    preview_limit = max(1, writer.rows - 4)
+
+    async def emit(kind, text=""):
+        nonlocal preview_rows, preview_col, chars
+        if kind == "status":
+            writer.write("\r\n" + text[:max_width] + "\r\n")
+            await writer.drain()
+            preview_rows += 2
+            preview_col = 0
+            return
+        if kind == "error":
+            text = "\n[" + text + "]\n"
+        elif kind != "delta":
+            return
+        text = text[:max(0, 16000 - chars)]
+        chars += len(text)
+        parts.append(text)
+        # Stream a bounded modern preview. All profiles get a complete
+        # paginated answer without requiring a terminal scrollback buffer.
+        if writer.can_position and writer.width >= 78 and preview_rows < preview_limit:
+            preview = []
+            for ch in printable(text, writer.encoding).replace("\r\n", "\n").replace("\r", "\n"):
+                if preview_rows >= preview_limit:
+                    break
+                cells = max(0, wcswidth(ch))
+                if ch == "\n" or preview_col + cells > max_width:
+                    preview.append("\r\n")
+                    preview_rows += 1
+                    preview_col = 0
+                    if ch == "\n":
+                        continue
+                preview.append(ch)
+                preview_col += cells
+            writer.write("".join(preview))
+            await writer.drain()
 
     async def receive():
-        preview_rows = 1
-        preview_col = len('MULTIVAC> ')
-        preview_limit = max(1, writer.rows - 4)
         try:
-            writer.write("Web> " if browse_only else "MULTIVAC> ")
+            writer.write("MULTIVAC> ")
             await writer.drain()
-            async with websockets.connect(uri, **options) as ws:
-                await ws.send(json.dumps(payload))
-                while True:
-                    try:
-                        raw = await asyncio.wait_for(ws.recv(), 60)
-                    except websockets.exceptions.ConnectionClosedOK:
-                        break
-                    try:
-                        event = json.loads(raw)
-                    except (ValueError, TypeError):
-                        # Old sidecar compatibility: treat text as data, never
-                        # replay its old ESC-c reset hack.
-                        event = {"type": "delta", "text": str(raw).replace("\x1bc", "")}
-                    if not isinstance(event, dict):
-                        continue
-                    kind, text = event.get("type"), event.get("text", "")
-                    if not isinstance(text, str):
-                        continue
-                    if kind == "done":
-                        break
-                    if kind == "status":
-                        # Legacy terminals cannot erase a spinner position;
-                        # provide one short status line per state.
-                        writer.write("\r\n" + text[:max_width] + "\r\n")
-                        await writer.drain()
-                        preview_rows += 2
-                        preview_col = 0
-                        continue
-                    if kind not in ("delta", "error"):
-                        continue
-                    if kind == "error":
-                        text = "\n[" + text + "]\n"
-                    remaining = 16000 - sum(map(len, parts))
-                    if remaining <= 0:
-                        break
-                    parts.append(text[:remaining])
-                    # Stream a small preview on modern 80-column screens;
-                    # always present the complete answer in the existing pager.
-                    if writer.can_position and writer.width >= 78 and preview_rows < preview_limit:
-                        preview = []
-                        for ch in printable(text, writer.encoding).replace("\r\n", "\n").replace("\r", "\n"):
-                            if preview_rows >= preview_limit:
-                                break
-                            if ch == "\n" or preview_col >= max_width:
-                                preview.append("\r\n")
-                                preview_rows += 1
-                                preview_col = 0
-                                if ch == "\n":
-                                    continue
-                            preview.append(ch)
-                            preview_col += 1
-                        writer.write("".join(preview))
-                        await writer.drain()
-        except (OSError, asyncio.TimeoutError, websockets.exceptions.WebSocketException, ValueError):
+            await asyncio.wait_for(conf["MULTIVAC"].answer(payload, emit), 60)
+        except (OSError, asyncio.TimeoutError, ValueError, ProviderError):
             parts.append("\n[MULTIVAC is unavailable. Please try again.]")
         finally:
             if not writer.is_closing():
@@ -817,6 +780,67 @@ async def stream_ai_with_spinner_and_interrupts(
     if not final_text and not canceled:
         final_text = "[MULTIVAC timed out. Please try again.]"
     return final_text, canceled, superquit
+
+async def browse_web(conf, writer, reader, query, line_width, page_size):
+    """Model-free web browser with a result menu and back navigation."""
+    writer.write("Searching web...\r\n")
+    await writer.drain()
+    try:
+        sources = await conf["MULTIVAC"].search(query)
+    except ProviderError as exc:
+        writer.write(str(exc) + "\r\n")
+        await writer.drain()
+        return False
+    if not sources:
+        writer.write("No accessible pages. Try a direct public URL.\r\n")
+        await writer.drain()
+        return False
+    direct_url = query.strip().startswith(("https://", "http://"))
+    while True:
+        if direct_url and len(sources) == 1:
+            selected = 0
+        else:
+            selected = await select_option([source.title for source in sources], writer, reader, page_size, "Web results")
+            if selected == "superquit":
+                return True
+            if selected is None:
+                return False
+        source = sources[selected]
+        if await browse_source(conf, writer, reader, source, line_width, page_size):
+            return True
+        if direct_url and len(sources) == 1:
+            return False
+
+async def browse_source(conf, writer, reader, source, width, page_size, depth=0):
+    while True:
+        lines = wrap_block_of_text([source.title, source.url, "", *source.text.splitlines()], width)
+        result = await paginate(lines, writer, reader, page_size, enter_label="links" if source.links else "back")
+        if result is True:
+            return True
+        if result != "query" or not source.links:
+            return False
+        if depth >= 8:
+            writer.write("Link history full. Use q to go back.\r\n")
+            await writer.drain()
+            continue
+        selected = await select_option([label for label, _ in source.links], writer, reader, page_size, "Web links")
+        if selected == "superquit":
+            return True
+        if selected is None:
+            continue
+        url = source.links[selected][1]
+        writer.write("Loading page...\r\n")
+        await writer.drain()
+        try:
+            children = await conf["MULTIVAC"].search(url)
+        except ProviderError:
+            children = []
+        if not children:
+            writer.write("Page unavailable.\r\n")
+            await writer.drain()
+            continue
+        if await browse_source(conf, writer, reader, children[0], width, page_size, depth+1):
+            return True
 
 async def show_ai_conversation_overlay(
     conf, writer, reader, article_text, article_page,
@@ -1032,7 +1056,7 @@ async def show_guestbook(writer, reader, line_width, page_size):
 
 # --------------------- TOP LEVEL WIKI SEARCH ---------------------
 
-async def top_level_wiki_search(conf, writer, reader, query, line_width, page_size):
+async def top_level_wiki_search(conf, writer, reader, query, line_width, page_size, choose_result=False):
     if not writer or writer.is_closing():
         return False
     try:
@@ -1054,7 +1078,15 @@ async def top_level_wiki_search(conf, writer, reader, query, line_width, page_si
         except (BrokenPipeError, ConnectionError):
             return False
         return False
-    page_title = results[0]
+    if choose_result:
+        selected = await select_option(results, writer, reader, page_size, "Wikipedia results")
+        if selected == "superquit":
+            return True
+        if selected is None:
+            return False
+        page_title = results[selected]
+    else:
+        page_title = results[0]
     try:
         writer.write(f"\r\nRetrieving page: {page_title}\r\n")
         await writer.drain()
@@ -1147,11 +1179,11 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
         return True
 
     async def update_selection_inplace(old_sel, new_sel):
-        if not writer.can_position or writer.width < 78:
+        if not writer.can_position:
             return await print_full_page(page_index, new_sel, digit_buffer)
         line_count = min(page_size, total - page_index * page_size)
         for index, arrow in ((old_sel, "  "), (new_sel, "->")):
-            distance = line_count + 1 - (index - page_index * page_size)
+            distance = line_count + writer.footer_lines - (index - page_index * page_size)
             writer.up(distance)
             writer.control("\r")
             writer.right(len(f"{index}. "))
@@ -1188,7 +1220,7 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
         if key == "q":
             try:
                 writer.clear()
-                writer.write("Ambiguous selection cancelled. Please be more specific.\r\n")
+                writer.write("Selection cancelled.\r\n")
                 await writer.drain()
             except (BrokenPipeError, ConnectionError):
                 return None
@@ -1286,7 +1318,7 @@ async def run_shell(reader, writer):
             if cmd == "":
                 try:
                     if shell_mode == "wiki":
-                        writer.write("(In Wiki mode, type text => search. :quit => exit)\r\n")
+                        writer.write("(Type a Wikipedia search. :web <query> for web. :term to reconfigure. :quit exits.)\r\n")
                         if CONF["AI_ACTIVATED"]:
                             writer.write("During article reading, press 'a' => AI overlay. :web <query or URL> browses without AI.\r\n")
                         writer.write("Use 's', 'd', or 'f' for internal search, 't' for TOC, q=exit, w=superquit.\r\n")
@@ -1327,20 +1359,23 @@ async def run_shell(reader, writer):
                         except (BrokenPipeError, ConnectionError):
                             return
                 elif c == ":web":
-                    if not CONF["AI_ACTIVATED"]:
-                        writer.write("[Web service not available]\r\n")
-                    else:
-                        query = cmd.partition(" ")[2].strip()
-                        if not query:
-                            writer.write("Web search or URL: ")
-                            await writer.drain()
-                            query = (await read_line_custom(writer, reader)).strip()
-                        if query:
-                            result, canceled, superquit = await stream_ai_with_spinner_and_interrupts(
-                                CONF, query, "", 0, str(uuid.uuid4()), [], writer, reader, article_width, browse_only=True)
-                            if not superquit and result:
-                                await paginate(wrap_block_of_text(result.splitlines(), article_width), writer, reader, page_size)
+                    query = cmd.partition(" ")[2].strip()
+                    if not query:
+                        writer.write("Web search or URL: ")
+                        await writer.drain()
+                        query = (await read_line_custom(writer, reader)).strip()
+                    if query:
+                        await browse_web(CONF, writer, reader, query, article_width, page_size)
                     await writer.drain()
+                elif c == ":find":
+                    query = cmd.partition(" ")[2].strip()
+                    if query:
+                        await top_level_wiki_search(CONF, writer, reader, query, article_width, page_size, choose_result=True)
+                    else:
+                        writer.write("Usage: :find <Wikipedia query>\r\n")
+                        await writer.drain()
+                elif c == ":term":
+                    enc, article_width, page_size = await configure_terminal(writer, reader, CONF)
                 elif c == ":wiki":
                     shell_mode = "wiki"
                     try:
@@ -1355,7 +1390,7 @@ async def run_shell(reader, writer):
                 elif c == ":help":
                     try:
                         if shell_mode == "wiki":
-                            writer.write("(In Wiki mode, type text => search. :quit => exit)\r\n")
+                            writer.write("(Type a Wikipedia search. :web <query> for web. :term to reconfigure. :quit exits.)\r\n")
                             if CONF["AI_ACTIVATED"]:
                                 writer.write("During article reading, press 'a' => AI overlay. :web <query or URL> browses without AI.\r\n")
                             writer.write("Use 's', 'd', or 'f' for internal search, 't' for TOC, q=exit, w=superquit.\r\n")

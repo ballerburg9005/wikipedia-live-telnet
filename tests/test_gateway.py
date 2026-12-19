@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "telnet-server"), str(ROOT / "ollama-server")]
+sys.path[:0] = [str(ROOT / "telnet-server"), str(ROOT / "telnet-server")]
 import server
 from terminal import Terminal, Keyboard, detect_profile, read_key
 from wiki_service import Article, WikiError
@@ -118,7 +118,7 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
         self.mock.stop()
 
     async def test_raw_legacy_then_modern(self):
-        for profile in ("dumb", "vt52", "ansi"):
+        for profile in ("dumb", "vt52", "ansi", "osborne", "dumb-line"):
             reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
             async def until(text):
                 return await asyncio.wait_for(reader.readuntil(text), 4)
@@ -137,7 +137,7 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
             await send(b"test\r\n")
             listing = await until(b"Enter:go")
             self.assertIn(b"History", listing)
-            if profile == "dumb":
+            if profile.startswith("dumb"):
                 self.assertNotIn(b"\x1b", listing)
             if profile == "vt52":
                 self.assertIn(b"\x1bH\x1bJ", listing)
@@ -146,7 +146,7 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
             await send(b"\r\n")
             article = await until(b"s/d/f:find")
             self.assertIn(b"first line", article)
-            await send(b"q")
+            await send(b"q\r\n" if profile.endswith("-line") else b"q")
             await until(b"Wiki> ")
             await send(b":quit\r\n")
             await until(b"Goodbye!")
@@ -154,30 +154,35 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
             await writer.wait_closed()
 
 class AIClientTests(unittest.IsolatedAsyncioTestCase):
-    async def test_structured_websocket_round_trip(self):
-        import json
-        import websockets
-        async def mock_sidecar(ws):
-            data = json.loads(await ws.recv())
-            self.assertEqual(data["mode"], "browse")
-            for kind, text in [("status", "Searching"), ("delta", "Source body"), ("done", "")]:
-                await ws.send(json.dumps({"type":kind,"text":text}))
-        listener = await websockets.serve(mock_sidecar, "127.0.0.1", 0)
-        try:
-            wire = Wire()
-            term = Terminal(wire, profile="dumb", cols=40, rows=16)
-            raw = asyncio.StreamReader() # no typed cancellation or EOF during stream
-            text, canceled, superquit = await server.stream_ai_with_spinner_and_interrupts(
-                {"AUTH_TOKEN":"token","AI_URI":f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}/ai"},
-                "query", "", 0, "id", [], term, Keyboard(raw), 38, browse_only=True)
-            self.assertFalse(canceled)
-            self.assertFalse(superquit)
-            self.assertEqual(text, "Source body")
-            self.assertNotIn(b"\x1b", wire.data)
-            self.assertNotIn("Searching", text)
-        finally:
-            listener.close()
-            await listener.wait_closed()
+    async def test_in_process_round_trip(self):
+        class FakeMultivac:
+            async def answer(self, data, emit):
+                self_data = data["new_question"]
+                await emit("status", "Searching")
+                await emit("delta", "Source body " + self_data)
+        wire = Wire()
+        term = Terminal(wire, profile="dumb", cols=40, rows=16)
+        raw = asyncio.StreamReader()
+        text, canceled, superquit = await server.stream_ai_with_spinner_and_interrupts(
+            {"MULTIVAC": FakeMultivac()}, "query", "", 0, "id", [], term, Keyboard(raw), 38)
+        self.assertFalse(canceled)
+        self.assertFalse(superquit)
+        self.assertEqual(text, "Source body query")
+        self.assertNotIn(b"\x1b", wire.data)
+        self.assertNotIn("Searching", text)
+
+    async def test_web_navigation(self):
+        from retrieval import Source
+        class FakeMultivac:
+            async def search(self, query):
+                if query == "https://example.org/next":
+                    return [Source("Next", query, "Next page content")]
+                return [Source("Example", "https://example.org", "Page content", [("Next link","https://example.org/next")])]
+        wire = Wire()
+        term = Terminal(wire, profile="dumb", cols=40, rows=16)
+        result = await server.browse_web({"MULTIVAC": FakeMultivac()}, term, keyboard(b"\r\n\r\n\r\nqqq"), "query", 38, 12)
+        self.assertFalse(result)
+        self.assertIn(b"Next page content",wire.data)
 
 class LayoutTests(unittest.IsolatedAsyncioTestCase):
     def test_links_kept_atomic_with_word_boundaries(self):
