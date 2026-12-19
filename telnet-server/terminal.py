@@ -4,6 +4,7 @@ import codecs
 import re
 import textwrap
 import unicodedata
+from wcwidth import wcswidth
 
 ENCODINGS = {"ascii": "ascii", "latin-1": "latin-1", "cp437": "cp437", "utf-8": "utf-8"}
 PROFILES = ("dumb", "vt52", "ansi")
@@ -41,6 +42,7 @@ class Terminal:
         self.encoding = encoding
         self.cols = cols
         self.rows = rows
+        self.footer_col = 0
 
     @property
     def can_position(self):
@@ -104,8 +106,23 @@ class Terminal:
         elif self.profile == "vt52":
             self.control("\x1bB" * count)
 
+    def right(self, count):
+        if count <= 0:
+            return
+        if self.profile == "ansi":
+            self.control(f"\x1b[{count}C")
+        elif self.profile == "vt52":
+            self.control("\x1bC" * count)
+
     def footer(self, text):
-        self.write("\r\n" + "\r\n".join(textwrap.wrap(text, self.width, drop_whitespace=True)) + " ")
+        lines = textwrap.wrap(text, self.width, drop_whitespace=True) or [""]
+        self.write("\r\n" + "\r\n".join(lines) + " ")
+        self.footer_col = max(0, wcswidth(printable(lines[-1] + " ", self.encoding)))
+
+    def restore_footer_cursor(self):
+        self.control("\r")
+        self.right(self.footer_col)
+
 
 class Keyboard:
     """Decode negotiated bytes explicitly; collapse CRLF and CR-NUL to one Enter."""

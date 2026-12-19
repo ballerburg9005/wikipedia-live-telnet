@@ -4,6 +4,7 @@ import sys
 import telnetlib3
 from wiki_service import WikiService, DisambiguationError, WikiError
 from terminal import Terminal, Keyboard, read_key, detect_profile, printable, ENCODINGS, PROFILES
+from wcwidth import wcswidth
 import textwrap
 import os
 import json
@@ -183,54 +184,50 @@ def remove_wiki_markup(text):
         text
     )
 
-def linkify_preserving_case(content, links):
-    valid_links = sorted({l for l in links if len(l) > 1}, key=lambda l: (-len(l), l))
-    if not valid_links:
-        return content, {}
-    pattern = r'(?<!\w)(' + r'|'.join(re.escape(lnk) for lnk in valid_links) + r')(?!\w)'
-    placeholders = {}
-    idx = 0
-    def replacement(m):
-        nonlocal idx
-        matched = m.group(0)
-        placeholder = f"{{PLCH{idx}}}"
-        placeholders[placeholder] = f"[{matched}]"
-        idx += 1
-        return placeholder
-    new_content = re.sub(pattern, replacement, content, flags=re.IGNORECASE)
-    return new_content, placeholders
-
-def final_wrap_after_injection(lines, line_width):
-    final_text = "\n".join(lines)
-    wrapped2 = []
-    paras = final_text.split("\n\n")
-    for p in paras:
-        p = p.strip()
-        if p:
-            wrapped_seg = textwrap.fill(p, width=line_width).splitlines()
-            wrapped2.extend(wrapped_seg)
-            wrapped2.append("")
-    if wrapped2 and wrapped2[-1] == "":
-        wrapped2.pop()
-    return wrapped2
-
 def wrap_content(content, line_width, links):
-    content, placeholders = linkify_preserving_case(content, links)
-    content = re.sub(r'\[\d+\]', '', content)
-    paras = content.split("\n\n") if "\n\n" in content else content.split("\n")
+    """Wrap articles without breaking a selectable [link] across lines.
+
+    Long titles that cannot fit as a bracketed link remain readable plain
+    text. Matching is case insensitive, longest first, at word boundaries.
+    """
+    width = max(1, line_width)
+    valid = sorted({link for link in links if 1 < len(link) <= width - 2},
+                   key=lambda link: (-len(link), link))
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(link) for link in valid) + r")(?!\w)", re.I) if valid else None
+    content = re.sub(r"\[\d+\]", "", content)
     lines = []
-    for para in paras:
-        para = para.strip()
-        if para:
-            wrapped = textwrap.fill(para, width=line_width).splitlines()
-            lines.extend(wrapped)
+    for paragraph in content.splitlines():
+        paragraph = paragraph.strip()
+        if not paragraph:
+            continue
+        linked = pattern.sub(lambda match: "[" + match.group(0) + "]", paragraph) if pattern else paragraph
+        # Bracket groups may contain spaces; keep adjacent punctuation with
+        # the group rather than changing ordinary prose ("[title].").
+        atoms = re.findall(r"(?:\[[^\[\]\n]+\]|[^\s\[]|\[)+", linked)
+        line = ""
+        for atom in atoms:
+            if len(atom) > width:
+                if line:
+                    lines.append(line)
+                    line = ""
+                while len(atom) > width:
+                    lines.append(atom[:width])
+                    atom = atom[width:]
+            if not atom:
+                continue
+            if not line:
+                line = atom
+            elif len(line) + 1 + len(atom) <= width:
+                line += " " + atom
+            else:
+                lines.append(line)
+                line = atom
+        if line:
+            lines.append(line)
+        if lines and lines[-1] != "":
             lines.append("")
-    if lines and lines[-1] == "":
+    if lines and not lines[-1]:
         lines.pop()
-    for i in range(len(lines)):
-        for placeholder, bracket_text in placeholders.items():
-            lines[i] = lines[i].replace(placeholder, bracket_text)
-    lines = final_wrap_after_injection(lines, line_width)
     return lines
 
 def wrap_block_of_text(lines_list, width):
@@ -432,16 +429,14 @@ async def paginate_article(
     link_positions = []
 
     def find_links_in_lines():
-        nonlocal link_positions
-        link_positions.clear()
-        full_text = "\n".join(wrapped_lines)
-        for link in links:
-            rgx = re.compile(r'\[' + re.escape(link) + r'\]', re.IGNORECASE)
-            for m in rgx.finditer(full_text):
-                start_line = full_text[:m.start()].count("\n")
-                line_start = full_text.rfind("\n", 0, m.start()) + 1 if start_line > 0 else 0
-                link_positions.append((start_line, m.start() - line_start, m.end() - line_start, link))
-        link_positions.sort()
+        # Inspect each displayed line once instead of rescanning the full
+        # article for every link. Wrapped titles never create phantom links.
+        by_label = {link.casefold(): link for link in links}
+        for line_number, line in enumerate(wrapped_lines):
+            for match in re.finditer(r"\[([^\[\]]+)\]", line):
+                target = by_label.get(match.group(1).casefold())
+                if target:
+                    link_positions.append((line_number, match.start(), match.end(), target))
 
     find_links_in_lines()
 
@@ -474,30 +469,31 @@ async def paginate_article(
             return
         page_links = get_page_links(page_idx)
         total_lines_on_page = min(page_size, total_lines - page_idx * page_size)
-        try:
-            if old_idx is not None and 0 <= old_idx < len(page_links):
-                old_pos = page_links[old_idx]
-                old_line = wrapped_lines[old_pos[0]]
-                writer.up(total_lines_on_page + 1 - (old_pos[0] - page_idx * page_size))
-                writer.erase_line()
-                writer.write(old_line)
-                writer.down(total_lines_on_page + 1 - (old_pos[0] - page_idx * page_size))
+        # Only repaint the two bracket characters, not the article line.
+        # Positions are measured in encoded display cells, not Python chars.
+        for index, left, right in ((old_idx, "[", "]"), (new_idx, "<", ">")):
+            if index is None or not 0 <= index < len(page_links):
+                continue
+            line_idx, start, end, _ = page_links[index]
+            line = wrapped_lines[line_idx]
+            offset = wcswidth(printable(line[:start], writer.encoding))
+            span = wcswidth(printable(line[start+1:end-1], writer.encoding))
+            if offset < 0 or span < 0:
+                need_reprint = True
+                return
+            distance = total_lines_on_page + 1 - (line_idx - page_idx * page_size)
+            try:
+                writer.up(distance)
                 writer.control("\r")
-            if new_idx is not None and 0 <= new_idx < len(page_links):
-                new_pos = page_links[new_idx]
-                new_line = wrapped_lines[new_pos[0]]
-                writer.up(total_lines_on_page + 1 - (new_pos[0] - page_idx * page_size))
-                writer.erase_line()
-                line_before = new_line[:(new_pos[1])]
-                line_mid = new_line[new_pos[1]:(new_pos[2])]
-                line_after = new_line[new_pos[2]:]
-                line_mid = "<" + line_mid[1:-1] + ">"
-                writer.write(line_before + line_mid + line_after)
-                writer.down(total_lines_on_page + 1 - (new_pos[0] - page_idx * page_size))
-                writer.control("\r")
-            await writer.drain()
-        except (BrokenPipeError, ConnectionError):
-            return
+                writer.right(offset)
+                writer.write(left)
+                writer.right(span)
+                writer.write(right)
+                writer.down(distance)
+                writer.restore_footer_cursor()
+                await writer.drain()
+            except (BrokenPipeError, ConnectionError):
+                return
 
     selected_link = None
 
@@ -555,7 +551,7 @@ async def paginate_article(
                     continue
                 try:
                     writer.clear()
-                    writer.write("Loading\r")
+                    writer.write("Loading...\r\n" if not writer.can_position else "Loading\r")
                     await writer.drain()
                 except (BrokenPipeError, ConnectionError):
                     return False
@@ -649,7 +645,7 @@ async def paginate_article(
                 preceding_text = "\n".join(raw_lines[:chapter_raw])
                 preceding_text = remove_wiki_markup(preceding_text)
                 preceding_wrapped = wrap_content(preceding_text, line_width, links)
-                new_page_idx = len(preceding_wrapped) // page_size
+                new_page_idx = (len(preceding_wrapped) + bool(preceding_wrapped)) // page_size
                 if new_page_idx >= total_pages:
                     new_page_idx = total_pages - 1
                 page_index = new_page_idx
@@ -1104,7 +1100,7 @@ async def top_level_wiki_search(conf, writer, reader, query, line_width, page_si
                 preceding_text = "\n".join(raw_lines[:chapter_raw])
                 preceding_text = remove_wiki_markup(preceding_text)
                 preceding_wrapped = wrap_content(preceding_text, line_width, safe_links)
-                init_page = len(preceding_wrapped) // page_size
+                init_page = (len(preceding_wrapped) + bool(preceding_wrapped)) // page_size
         if await paginate_article(conf, wrapped, writer, reader, page_size, line_width, raw_lines, toc, init_page, page_title, page):
             return True
         try:
@@ -1154,13 +1150,14 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
         if not writer.can_position or writer.width < 78:
             return await print_full_page(page_index, new_sel, digit_buffer)
         line_count = min(page_size, total - page_index * page_size)
-        for index, arrow in ((old_sel, "   "), (new_sel, "-> ")):
+        for index, arrow in ((old_sel, "  "), (new_sel, "->")):
             distance = line_count + 1 - (index - page_index * page_size)
             writer.up(distance)
-            writer.erase_line()
-            writer.write(printable(f"{index}. {arrow}{display_options[index]}", writer.encoding)[:writer.width])
-            writer.down(distance)
             writer.control("\r")
+            writer.right(len(f"{index}. "))
+            writer.write(arrow)
+            writer.down(distance)
+            writer.restore_footer_cursor()
         await writer.drain()
         return True
 

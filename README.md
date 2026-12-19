@@ -60,7 +60,7 @@ a opens MULTIVAC with article context. :guestbook opens the guestbook.
 :quit disconnects. During AI generation q cancels, c clears, w exits.
 On very narrow terminals the command footer wraps and body rows are reserved.
 Modern wide terminals retain cursor-based selection updates; legacy clients
-use full-page redraws rather than unsupported escapes.
+use full-page redraws rather than unsupported escapes. On wider monitors only the two link brackets or menu arrow are updated, preserving low-bandwidth navigation. Link labels that cannot fit within a line remain readable as unlinked text in this first rewrite.
 
 ## Web and MULTIVAC
 
@@ -106,7 +106,7 @@ or execute commands from untrusted pages.
 The tests use real local TCP sockets and Telnet negotiation in dumb, VT52,
 and ANSI profiles, with offline Wikipedia fixtures. They also cover control
 sequences, byte encoding, CRLF/CR-NUL, arrow keys, page/TOC navigation, links,
-provider failure, source-only web mode and URL restrictions. No live key is
+provider failure, source-only web mode, a real local AI WebSocket round trip, atomic link wrapping, minimal ANSI bracket updates and URL restrictions. No live key is
 required for tests.
 
 Real Windows 1.01/86Box, Osborne, C64 and modern terminal client testing is

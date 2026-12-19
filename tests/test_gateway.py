@@ -178,3 +178,22 @@ class AIClientTests(unittest.IsolatedAsyncioTestCase):
         finally:
             listener.close()
             await listener.wait_closed()
+
+class LayoutTests(unittest.IsolatedAsyncioTestCase):
+    def test_links_kept_atomic_with_word_boundaries(self):
+        lines = server.wrap_content("This is a sentence about microcomputer and computer history.", 20, ["computer", "computer history"])
+        self.assertIn("[computer history].", lines)
+        self.assertTrue(all(len(line) <= 20 for line in lines))
+        self.assertIn("microcomputer", " ".join(lines))
+        self.assertNotIn("micro[computer]", " ".join(lines))
+
+    async def test_modern_updates_only_brackets(self):
+        wire = Wire()
+        term = Terminal(wire, profile="ansi", cols=80, rows=24)
+        article = Article("Start", "[Other] body", ["Other"])
+        outcome = await server.paginate_article({"LANG":"en","AI_ACTIVATED":False},
+            ["[Other] body"], term, keyboard(b"jjq"), 22, 78, ["[Other] body"], [], article=article)
+        self.assertFalse(outcome)
+        self.assertEqual(wire.data.count(b"[Other] body"), 1)
+        self.assertEqual(wire.data.count(b"\x1b[2J\x1b[H"), 1)
+        self.assertIn(b"<\x1b[5C>", wire.data)
