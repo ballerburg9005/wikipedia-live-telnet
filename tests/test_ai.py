@@ -3,7 +3,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "telnet-server"))
 import research as ai
@@ -133,8 +133,9 @@ class AITests(unittest.IsolatedAsyncioTestCase):
                 return '<li class="b_algo"><h2><a href="https://example.org/agi">AGI research</a></h2><p>AGI research evidence</p></li>',url
             if url == "https://example.org/agi":
                 return '<title>Google</title><p>Privacy terms blah blah blah</p>',"https://google.com/"
+            if "hn.algolia.com" in url: return '{"hits":[]}',url
             raise AssertionError(url)
-        with patch.object(retrieval,"fetch",fake_fetch):
+        with patch.object(retrieval,"fetch",fake_fetch), patch("source_index.curated",new=AsyncMock(return_value=[])):
             s=await retrieval.retrieve("AGI")
         self.assertEqual(len(s),1)
         self.assertIn("AGI research",s[0].title)

@@ -106,3 +106,27 @@ Do not play SSTV tones into an active ordinary modem's data channel;
 modems use their own modulation. The WAV generation and digital receive
 path have been tested, but acoustic decoding on actual vintage hardware
 still needs real-device validation.
+
+
+## Browser picture channels (NIC 1.0.26)
+
+Choose the picture channel before connecting. J-92 / JPEG is the default
+(J-92 is a station label, not a new codec). GIF uses actual indexed GIF,
+PCX uses an 8-bit palette and run-length encoding, and None removes the
+second monitor as well as enabling text-only transfer. Robot 36 sends an
+indexed raster in a checksummed RNET-R36 envelope; the browser generates
+a phase-continuous Robot36 SSTV signal in real time using Web Audio.
+It plays automatically when permitted; the Play Robot36 button can replay it.
+A phone or another computer running an SSTV decoder can listen to the
+speaker, while the article remains on the first display. The on-screen
+image is the received raster, not an acoustic decoder's result. The
+audio itself is not sent through Telnet, so a slow modem does not need
+to carry PCM. Actual speaker-to-decoder reception depends on the audio setup.
+
+In the illustration list, choose with j/k (or arrows) and press f (full) or
+t (tiny) directly. Enter still previews. For a manually configured terminal:
+`:pictures companion gif`, `:pictures companion pcx`,
+`:pictures companion robot36`, or `:pictures off`.
+The browser handles all four formats; the original local companion proxy
+currently expects JPEG. A capture log can be decoded to the corresponding
+file extension using picture_receiver.py.

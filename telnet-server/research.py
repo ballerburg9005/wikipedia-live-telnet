@@ -319,14 +319,18 @@ class ResearchService:
                     return await asyncio.wait_for(read_feed(term), 12)
                 if mode == "news":
                     query = term + " news"
-                sources = await asyncio.wait_for(retrieve(query), 18)
+                sources = await asyncio.wait_for(retrieve(query), 30)
                 if not sources and not re.search(r"https?://|\b(news|latest|recent|today|updates|current)\b", query, re.I):
                     # A blocked web search should not fabricate results. Offer
                     # clearly labeled encyclopedic evidence and external links
                     # only for non-news keyword searches.
-                    sources = deduplicate(await asyncio.wait_for(wiki_evidence(query), 8), query)
-                    for source in sources:
-                        source.text = "Web search unavailable; Wikipedia fallback.\n" + source.text
+                    fallback = await asyncio.wait_for(wiki_evidence(query), 15)
+                    sources = deduplicate(fallback, query)
+                    if not sources:
+                        sources = fallback[:2]
+                        for source in sources: source.text = "Approximate related reference (Wikipedia search).\n"+source.text
+                    else:
+                        for source in sources: source.text = "Web search unavailable; Wikipedia fallback.\n"+source.text
                 return sources
             except (asyncio.TimeoutError, aiohttp.ClientError, ValueError, KeyError, TypeError):
                 return []

@@ -88,6 +88,47 @@ async def original_archive(book,query):
             out.append(Source(title,url,'Original '+project+' (live, not the Kiwix snapshot).\n\n'+text,links=[('Open original page',url)],kind='archive',opened=True))
     return out[:12]
 
+LIBRARY_COLLECTIONS = [
+    ("Computer Science Q&A","cs.stackexchange.com_live"),
+    ("Physics Q&A","physics.stackexchange.com_live"),
+    ("Mathematics Q&A","math.stackexchange.com_live"),
+    ("Electronics Q&A","electronics.stackexchange.com_live"),
+    ("Project Gutenberg","gutenberg"),
+    ("Wikibooks","wikibooks_en_live"),
+    ("Wikiversity","wikiversity_en_live"),
+    ("Biomedical literature","pubmed"),
+    ("OpenStax textbooks","openstax"),
+    ("Wikisource","wikisource_en_live"),
+    ("Programming Q&A","stackoverflow.com_live"),
+]
+
+async def library_search(collection,query):
+    if collection=="pubmed":
+        from knowledge import science_search
+        return await science_search("pubmed",query)
+    if collection=="openstax":
+        from retrieval import retrieve
+        results=await retrieve(query+" OpenStax")
+        return [s for s in results if (urlsplit(s.url).hostname or "").endswith("openstax.org")]
+    if collection=="gutenberg":
+        async with web_session() as session:
+            raw,_=await fetch(session,"https://gutendex.com/books/",{"search":query[:180]})
+        out=[]
+        for book in json.loads(raw).get("results",[])[:12]:
+            ident=book.get("id")
+            if not isinstance(ident,int):continue
+            url="https://www.gutenberg.org/ebooks/"+str(ident)
+            authors=", ".join(a.get("name","") for a in book.get("authors",[]))
+            links=[]
+            for kind,link in book.get("formats",{}).items():
+                if kind.startswith(("text/plain","text/html")):
+                    try:validate_url(link)
+                    except (ValueError,TypeError):continue
+                    links.append(("Read "+kind,link))
+            out.append(Source(book.get("title","Book"),url,"Author: "+authors+"\n\n"+", ".join(book.get("subjects",[]))[:1600],links=links+[("Project Gutenberg book record",url)],kind="archive",opened=True))
+        return out
+    return await original_archive(collection,query)
+
 async def stack_answers(term):
     parts=term.split()
     if len(parts)!=2 or not re.fullmatch(r'[a-z0-9.-]{1,60}',parts[0]) or not parts[1].isdigit():return []

@@ -27,3 +27,20 @@ test("untrusted escape sequences do not render as markup", () => {
   s.write("<script>\x1b]0;fake-title\x07text");
   assert.equal(s.text().split("\n")[0].trim(), "<script>text");
 });
+
+const {robot36Samples,decodePCX}=require("../tools/web_demo/sstv.js");
+test("Robot36 has correct duration and VIS leader frequency",()=>{
+  const samples=robot36Samples(new Uint8ClampedArray(320*240*4),24000);
+  assert.equal(samples.length,885840);
+  let crossings=0;
+  for(let i=1;i<2400;i++)if(samples[i-1]<0&&samples[i]>=0)crossings++;
+  assert.ok(crossings>=189&&crossings<=191);
+  assert.ok(samples.every(Number.isFinite));
+});
+test("PCX RLE palette decoder",()=>{
+  const data=new Uint8Array(128+4+769);
+  data.set([10,5,1,8]);data[8]=1;data[65]=1;data[66]=2;
+  data.set([1,2],128);data[data.length-769]=12;
+  data.set([255,0,0],data.length-768+3);data.set([0,255,0],data.length-768+6);
+  assert.deepEqual(Array.from(decodePCX(data).pixels),[255,0,0,255,0,255,0,255]);
+});

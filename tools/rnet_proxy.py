@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from picture_receiver import BEGIN, END, MAX_FRAME, decode_frame_bytes, robot36_wav
+from picture_receiver import BEGIN, END, MAX_FRAME, decode_frame_packet, robot36_wav
 
 
 class FrameFilter:
@@ -18,48 +18,48 @@ class FrameFilter:
     Keep at most a marker suffix during regular traffic. An incomplete or
     oversized frame is released rather than swallowing the terminal forever.
     """
-    def __init__(self):
+    def __init__(self,typed=False):
         self.pending=b''
         self.in_frame=False
+        self.typed=typed
 
     def feed(self,data):
+        prefix=b'BEGIN RNET-'
         self.pending+=data
         out=[]; pictures=[]
         while self.pending:
             if not self.in_frame:
-                start=self.pending.find(BEGIN)
+                start=self.pending.find(prefix)
                 if start<0:
-                    # Preserve the longest partial prefix for the next chunk.
-                    keep=next((n for n in range(min(len(BEGIN)-1,len(self.pending)),0,-1) if self.pending.endswith(BEGIN[:n])),0)
+                    keep=next((n for n in range(min(len(prefix)-1,len(self.pending)),0,-1) if self.pending.endswith(prefix[:n])),0)
                     if keep:out.append(self.pending[:-keep]);self.pending=self.pending[-keep:]
                     else:out.append(self.pending);self.pending=b''
                     break
                 out.append(self.pending[:start]);self.pending=self.pending[start:];self.in_frame=True
-            # The raw TCP marker has a short single-line header. Reject
-            # ordinary text matching BEGIN promptly, without waiting for END.
             newline=self.pending.find(b'\n')
-            if newline>=0 and not re.fullmatch(rb'BEGIN RNET-JPEG [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]):
-                out.append(self.pending[:len(BEGIN)]);self.pending=self.pending[len(BEGIN):];self.in_frame=False;continue
-            if newline<0 and len(self.pending)>100 and END not in self.pending:
-                out.append(self.pending[:len(BEGIN)]);self.pending=self.pending[len(BEGIN):];self.in_frame=False;continue
-            end=self.pending.find(END,len(BEGIN))
-            # A second opening marker means the earlier transfer was broken.
-            restart=self.pending.find(BEGIN,len(BEGIN))
+            if newline<0 and len(self.pending)<=110:break
+            header=re.fullmatch(rb'BEGIN RNET-(JPEG|GIF|PCX|R36) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
+            if not header:
+                out.append(self.pending[:len(prefix)]);self.pending=self.pending[len(prefix):];self.in_frame=False;continue
+            end_marker=b'END RNET-'+header[1]
+            end=self.pending.find(end_marker,newline)
+            restart=self.pending.find(prefix,newline)
             if restart>=0 and (end<0 or restart<end):
                 out.append(self.pending[:restart]);self.pending=self.pending[restart:];continue
             if end<0:
                 if len(self.pending)>MAX_FRAME:
                     out.append(self.pending);self.pending=b'';self.in_frame=False
                 break
-            stop=end+len(END)
+            stop=end+len(end_marker)
             frame,self.pending=self.pending[:stop],self.pending[stop:]
             self.in_frame=False
-            try:jpeg=decode_frame_bytes(frame)
+            try:codec,picture=decode_frame_packet(frame)
             except ValueError:
-                # Preserve non-frames (including a webpage quoting protocol
-                # syntax) byte-for-byte, instead of hiding normal content.
                 out.append(frame);continue
-            pictures.append(jpeg)
+            if not self.typed and codec!='jpeg':
+                # The simple local legacy monitor accepts JPEG only.
+                out.append(frame);continue
+            pictures.append((codec,picture) if self.typed else picture)
             out.append(b'[Picture received on companion display]')
         return b''.join(out),pictures
 
@@ -94,8 +94,8 @@ class PictureStore:
 
 # Local-only companion monitor. The page never renders remote text, and the
 # HTTP server exposes only these fixed routes, not directories or filenames.
-MONITOR_HTML=b'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Research Network / Picture receiver</title>
-<style>body{background:#101813;color:#b1ffc5;font:16px monospace;margin:0;display:grid;place-items:center;min-height:100vh}main{width:min(92vw,760px);padding:24px}h1{font-size:18px;border-bottom:1px solid #507958;padding-bottom:12px}#screen{aspect-ratio:4/3;background:#080d0a;border:2px solid #507958;display:grid;place-items:center;margin:16px 0}img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;image-rendering:pixelated}button{background:#163c22;border:1px solid #80c895;color:#b1ffc5;padding:10px;font:inherit}button:disabled{opacity:.4}p{line-height:1.5}small{color:#9db1a3}audio{width:100%}</style><main><h1>RESEARCH NETWORK / PICTURE RECEIVER</h1><div id="screen"><span id="waiting">NO PICTURE RECEIVED</span><img id="picture" alt="Received image" hidden></div><p id="status" role="status">Waiting for a picture</p><button id="play" disabled>Play Robot36 audio</button> <audio id="audio" controls hidden></audio><p><small>At the Wiki prompt, type :pictures companion. Then open an image and press f (or t for tiny). The next verified frame appears here automatically.</small></p></main><script>let seq=-1,ready=false;const picture=document.getElementById('picture'),wait=document.getElementById('waiting'),statusEl=document.getElementById('status'),play=document.getElementById('play'),audio=document.getElementById('audio');async function refresh(){try{const s=await (await fetch('/status',{cache:'no-store'})).json();statusEl.textContent=s.status;if(s.seq!==seq){seq=s.seq;ready=false;audio.pause();audio.hidden=true;if(seq>0){picture.src='/picture.jpg?v='+seq;picture.hidden=false;wait.hidden=true}}if(s.audio&&!ready){audio.src='/robot36.wav?v='+seq;audio.hidden=false;ready=true}play.disabled=!ready}catch(e){statusEl.textContent='Companion connection lost'}}play.onclick=()=>audio.play().catch(()=>{});setInterval(refresh,700);refresh();</script></html>'''
+MONITOR_HTML=b'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>WIKI TELNET NIC / Picture receiver</title>
+<style>body{background:#101813;color:#b1ffc5;font:16px monospace;margin:0;display:grid;place-items:center;min-height:100vh}main{width:min(92vw,760px);padding:24px}h1{font-size:18px;border-bottom:1px solid #507958;padding-bottom:12px}#screen{aspect-ratio:4/3;background:#080d0a;border:2px solid #507958;display:grid;place-items:center;margin:16px 0}img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;image-rendering:pixelated}button{background:#163c22;border:1px solid #80c895;color:#b1ffc5;padding:10px;font:inherit}button:disabled{opacity:.4}p{line-height:1.5}small{color:#9db1a3}audio{width:100%}</style><main><h1>WIKI TELNET NIC / PICTURE RECEIVER</h1><div id="screen"><span id="waiting">NO PICTURE RECEIVED</span><img id="picture" alt="Received image" hidden></div><p id="status" role="status">Waiting for a picture</p><button id="play" disabled>Play Robot36 audio</button> <audio id="audio" controls hidden></audio><p><small>At the Wiki prompt, type :pictures companion. Then open an image and press f (or t for tiny). The next verified frame appears here automatically.</small></p></main><script>let seq=-1,ready=false;const picture=document.getElementById('picture'),wait=document.getElementById('waiting'),statusEl=document.getElementById('status'),play=document.getElementById('play'),audio=document.getElementById('audio');async function refresh(){try{const s=await (await fetch('/status',{cache:'no-store'})).json();statusEl.textContent=s.status;if(s.seq!==seq){seq=s.seq;ready=false;audio.pause();audio.hidden=true;if(seq>0){picture.src='/picture.jpg?v='+seq;picture.hidden=false;wait.hidden=true}}if(s.audio&&!ready){audio.src='/robot36.wav?v='+seq;audio.hidden=false;ready=true}play.disabled=!ready}catch(e){statusEl.textContent='Companion connection lost'}}play.onclick=()=>audio.play().catch(()=>{});setInterval(refresh,700);refresh();</script></html>'''
 
 
 def monitor_handler(store):
@@ -173,7 +173,7 @@ async def run_proxy(remote,remote_port,listen_port,monitor_port,want_audio):
                 for t in tasks:t.cancel()
                 await asyncio.gather(*tasks,return_exceptions=True)
         except (OSError,asyncio.TimeoutError):
-            writer.write(b'Could not connect to Research Network.\r\n')
+            writer.write(b'Could not connect to WIKI TELNET NIC.\r\n')
             try:await writer.drain()
             except OSError:pass
         finally:

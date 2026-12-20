@@ -12,13 +12,15 @@ MAX_JPEG = 12000
 MAX_FRAME = 24_000  # header, base64, CR/LF, plus narrow-screen wraps
 
 
-def decode_frame_bytes(frame):
+def decode_frame_packet(frame):
     """Strict bounded decoder, accepting line-wrapped ASCII but not escapes."""
     if len(frame)>MAX_FRAME:
         raise ValueError('Frame is too large')
-    if not frame.startswith(BEGIN) or not frame.rstrip().endswith(END):
-        raise ValueError('Missing frame markers')
-    payload=frame[len(BEGIN):].rstrip()[:-len(END)]
+    match=re.match(rb'BEGIN RNET-(JPEG|GIF|PCX|R36) ',frame)
+    if not match: raise ValueError('Missing frame markers')
+    tag=match[1]; end=b'END RNET-'+tag
+    if not frame.rstrip().endswith(end): raise ValueError('Missing frame end')
+    payload=frame[match.end():].rstrip()[:-len(end)]
     parts=payload.split(None,1)
     if len(parts)!=2 or not parts[0].isdigit() or len(parts[0])>5:
         raise ValueError('Invalid frame length')
@@ -30,30 +32,38 @@ def decode_frame_bytes(frame):
     if not re.fullmatch(rb'[a-f0-9]{64}',digest) or len(encoded)!=4*((size+2)//3):
         raise ValueError('Invalid frame header or payload length')
     data=base64.b64decode(encoded,validate=True)
-    if len(data)!=size or hashlib.sha256(data).hexdigest().encode()!=digest or not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9'):
-        raise ValueError('Frame checksum or JPEG format mismatch')
-    return data
+    if len(data)!=size or hashlib.sha256(data).hexdigest().encode()!=digest:
+        raise ValueError('Frame checksum mismatch')
+    if tag==b'JPEG':
+        valid=data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
+    elif tag in (b'GIF',b'R36'):
+        valid=len(data)>=14 and data[:6] in (b'GIF87a',b'GIF89a') and 0<int.from_bytes(data[6:8],'little')<=160 and 0<int.from_bytes(data[8:10],'little')<=120 and data.endswith(b';')
+    else:
+        valid=len(data)>=897 and data[0]==10 and data[2:4]==b'\x01\x08' and data[65]==1 and data[-769]==12 and 0<int.from_bytes(data[8:10],'little')-int.from_bytes(data[4:6],'little')+1<=160 and 0<int.from_bytes(data[10:12],'little')-int.from_bytes(data[6:8],'little')+1<=120
+    if not valid: raise ValueError('Frame format mismatch')
+    return {'JPEG':'jpeg','GIF':'gif','PCX':'pcx','R36':'robot36'}[tag.decode()],data
+
+def decode_frame_bytes(frame):
+    return decode_frame_packet(frame)[1]
 
 
 def decode_frame(log):
     # Search from the end of the log for a complete, intact frame. Ignore
     # unrelated text, but do not attempt to repair corrupted image bytes.
     raw=log.encode('utf-8') if isinstance(log,str) else log
-    previous=len(raw)
-    while (end:=raw.rfind(END,0,previous))>=0:
-        start=raw.rfind(BEGIN,max(0,end-MAX_FRAME),end)
+    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|GIF|PCX|R36)',raw))):
+        start=raw.rfind(b'BEGIN RNET-'+match[1]+b' ',max(0,match.start()-MAX_FRAME),match.start())
         if start>=0:
-            try:return decode_frame_bytes(raw[start:end+len(END)])
+            try:return decode_frame_bytes(raw[start:match.end()])
             except ValueError:pass
-        previous=end
-    raise ValueError('No intact RNET-JPEG frame in capture')
+    raise ValueError('No intact picture frame in capture')
 
 
 def robot36_wav(jpeg,output):
     from io import BytesIO
     from PIL import Image, ImageOps
     from pysstv.color import Robot36
-    with Image.open(BytesIO(jpeg),formats=['JPEG']) as im:
+    with Image.open(BytesIO(jpeg),formats=['JPEG','GIF','PCX']) as im:
         if im.width>160 or im.height>120:
             raise ValueError('Image exceeds RNET dimensions')
         frame=ImageOps.pad(im.convert('RGB'),(320,240),color='black')

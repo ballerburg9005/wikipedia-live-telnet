@@ -151,7 +151,7 @@ Use a valid certificate on the reverse proxy. Keep the backend loopback
 only. The browser demo exposes no generic forwarding endpoint: it always
 connects to the configured local Telnet port. It has exact origin checks,
 four simultaneous sessions globally, two per IP, input size/rate limits,
-and 3-minute input-idle / 20-minute total session limits. Its in-memory
+and 45-minute input-idle / four-hour total session limits (shorter during configuration). Its in-memory
 pictures are session-local. For additional public hardening apply
 reverse-proxy connection and request limits. HTTPS protects the browser
 hop but does not make a direct external Telnet session encrypted.

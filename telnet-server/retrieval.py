@@ -32,6 +32,7 @@ class Source:
     feed_body: str = ""
     opened: bool = False
     images: list = field(default_factory=list)
+    priority: int = 0
 
 def public_ip(address):
     try:
@@ -149,6 +150,25 @@ def parse_results(html):
         if len(results) >= MAX_CANDIDATES:
             break
     return results
+
+def parse_lite(html):
+    soup=BeautifulSoup(html,"html.parser")
+    result=[]
+    for a in soup.select("a.result-link[href]")[:MAX_CANDIDATES]:
+        url=urljoin("https://lite.duckduckgo.com",a["href"])
+        if (urlsplit(url).hostname or "").endswith("duckduckgo.com"):
+            url=parse_qs(urlsplit(url).query).get("uddg",[""])[0]
+        try:validate_url(url)
+        except ValueError:continue
+        row=a.find_parent("tr")
+        snippet=""
+        if row:
+            nextrow=row.find_next_sibling("tr")
+            if nextrow:
+                node=nextrow.select_one(".result-snippet")
+                if node:snippet=node.get_text(" ",strip=True)
+        result.append(Source(a.get_text(" ",strip=True)[:300],url,snippet[:700],snippet_only=True))
+    return result
 
 def extract_links(html, base):
     soup = BeautifulSoup(html, "html.parser")
@@ -325,6 +345,7 @@ def deduplicate(sources, query, news=False):
         # Favor articles directly readable by vintage clients over opaque news
         # redirect URLs, but still retain useful recent feed headlines.
         score = relevance(s, query)
+        if score: score += s.priority
         if news and s.published:
             try:
                 age = (datetime.now(timezone.utc)-parsedate_to_datetime(s.published)).total_seconds()/86400
@@ -356,7 +377,7 @@ def deduplicate(sources, query, news=False):
         p = urlsplit(s.url)
         key = (p.hostname, p.path.rstrip("/"))
         # Opaque query-only documents can have distinct IDs.
-        if not p.path.strip("/"):
+        if not p.path.strip("/") or p.hostname=="news.ycombinator.com":
             key += (p.query,)
         title = re.sub(r"\W+", " ", s.title.casefold()).strip()
         if key in seen_urls or title in seen_titles:
@@ -368,6 +389,8 @@ def deduplicate(sources, query, news=False):
 
 async def retrieve(query):
     direct = re.findall(r"https?://[^\s<>]+", query)
+    if not direct and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:/[^\s]*)?",query.strip()):
+        direct=["https://"+query.strip()]
     news = bool(re.search(r"\b(news|latest|recent|today|updates|current)\b", query, re.I)) and not direct
     expanded = expanded_query(query[:300])
     async with web_session() as session:
@@ -380,6 +403,7 @@ async def retrieve(query):
         if direct:
             results = [Source(url[:150], url.rstrip(".,)"), "") for url in direct[:MAX_RESULTS]]
         else:
+            from source_index import curated, parse_hn
             if news:
                 topic = re.sub(r"\b(news|latest|recent|today|updates|current)\b", "", expanded, flags=re.I).strip() or expanded
                 searches = [
@@ -393,10 +417,16 @@ async def retrieve(query):
             else:
                 searches = [
                     search("https://html.duckduckgo.com/html/", parse_results, {"q":expanded,"kl":"us-en"}),
+                    search("https://lite.duckduckgo.com/lite/", parse_lite, {"q":expanded,"kl":"us-en"}),
                     search("https://www.bing.com/search", parse_bing, {"q":expanded,"setlang":"en-US","cc":"US"}),
                     search("https://www.bing.com/search", parse_feed, {"q":expanded,"format":"rss","setlang":"en-US","cc":"US"}),
                 ]
+            topic = re.sub(r"\b(news|latest|recent|today|updates|current)\b", "", query, flags=re.I).strip() or query
+            searches.append(search("https://hn.algolia.com/api/v1/"+("search_by_date" if news else "search"),parse_hn,{"query":topic,"tags":"story","hitsPerPage":"12"}))
+            searches.append(curated(query,news))
             groups = await asyncio.gather(*searches)
+            if not news and not deduplicate([x for group in groups for x in group],query):
+                groups.append(await search("https://news.google.com/rss/search",parse_feed,{"q":expanded,"hl":"en-US","gl":"US","ceid":"US:en"}))
             results = deduplicate([x for group in groups for x in group], query, news)[:MAX_RESULTS+2]
         async def enrich(source):
             # Google News RSS redirect links often resolve to a consent or JS
@@ -406,19 +436,19 @@ async def retrieve(query):
             try:
                 html, final = await fetch(session, source.url)
                 title, body = await asyncio.to_thread(extract_text, html, query, 18000 if direct else 4000)
-                candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True)
+                candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
                 if not body or generic_page(final, title, body) or (not direct and urlsplit(final).hostname == "news.google.com"):
                     return source if not direct else None
                 if not direct and not relevance(candidate, query):
                     # Redirected to an unrelated article (rather than an
                     # inaccessible article); discard instead of preserving.
-                    return None
+                    return source if source.priority else None
                 # Some article hosts serve JS shells containing only a title.
                 # Keep the original search excerpt rather than claiming to have
                 # read the full article.
                 if not direct and (len(body) < 120 or body.casefold().strip() == title.casefold().strip()):
                     return source
-                candidate.links = await asyncio.to_thread(extract_links, html, final)
+                candidate.links = source.links + await asyncio.to_thread(extract_links, html, final)
                 from media_station import image_links
                 candidate.images = await asyncio.to_thread(image_links, html, final)
                 return candidate

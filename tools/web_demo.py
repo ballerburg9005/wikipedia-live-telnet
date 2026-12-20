@@ -18,8 +18,9 @@ from rnet_proxy import FrameFilter
 ASSETS = Path(__file__).with_name("web_demo")
 MAX_SESSIONS = 4
 MAX_PER_IP = 2
-SESSION_TIME = 20 * 60
-IDLE_TIME = 180
+SESSION_TIME = 4 * 60 * 60
+IDLE_TIME = 45 * 60
+PREAUTH_IDLE_TIME = 180
 MAX_INPUT = 1024
 SETUP = (
     (b"Terminal size", b"80x24\r\n"),
@@ -32,8 +33,9 @@ SETUP = (
 class Setup:
     """Respond only to the expected initial prompts, even across TCP chunks."""
 
-    def __init__(self, cols=80, rows=24):
-        self.steps = ((SETUP[0][0], f"{cols}x{rows}\r\n".encode()), *SETUP[1:])
+    def __init__(self, cols=80, rows=24, codec="jpeg"):
+        command = ":pictures off" if codec=="none" else ":pictures companion"+(" "+codec if codec!="jpeg" else "")
+        self.steps = ((SETUP[0][0], f"{cols}x{rows}\r\n".encode()), *SETUP[1:3], (SETUP[3][0],(command+"\r\n").encode()))
         self.step = 0
         self.pending = b""
 
@@ -79,7 +81,7 @@ class Demo:
 
     async def assets(self, request):
         name = request.match_info.get("asset", "index.html")
-        if name not in ("index.html", "terminal.js", "app.js", "style.css"):
+        if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js"):
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS / name, headers={
             "Cache-Control": "no-store",
@@ -96,6 +98,8 @@ class Demo:
         if size not in sizes:
             raise web.HTTPBadRequest(text="Unsupported terminal size")
         cols, rows = sizes[size]
+        codec=request.query.get("picture","jpeg")
+        if codec not in ("jpeg","gif","pcx","robot36","none"): raise web.HTTPBadRequest(text="Unsupported picture mode")
         key = client_key(request)
         if self.active >= MAX_SESSIONS or self.clients[key] >= MAX_PER_IP:
             raise web.HTTPTooManyRequests(text="Demo busy; try again later.")
@@ -107,12 +111,13 @@ class Demo:
         tasks = []
         try:
             await ws.prepare(request)
-            await ws.send_json({"type": "status", "text": "Dialing research network..."})
+            await ws.send_json({"type": "status", "text": "Dialing NIC..."})
             reader, writer = await asyncio.wait_for(telnetlib3.open_connection(
                 "127.0.0.1", self.upstream_port, encoding=False,
                 term="ANSI", cols=cols, rows=rows,
                 connect_minwait=0.1, connect_maxwait=2), 10)
-            setup, frames = Setup(cols, rows), FrameFilter()
+            setup, frames = Setup(cols, rows, codec), FrameFilter(typed=True)
+            last_input=time.monotonic()
             await ws.send_json({"type": "status", "text": "Connected / answer access check"})
 
             async def upstream():
@@ -123,26 +128,28 @@ class Demo:
                     visible, pictures = frames.feed(chunk)
                     if visible:
                         await ws.send_json({"type": "output", "text": visible.decode("ascii", "replace")})
-                    for jpeg in pictures:
-                        await ws.send_bytes(jpeg)
+                    for fmt,picture in pictures:
+                        if codec!="none":
+                            await ws.send_json({"type":"picture","codec":fmt})
+                            await ws.send_bytes(picture)
                     command = setup.feed(chunk)
                     if command:
                         writer.write(command)
                         await writer.drain()
                         if setup.done:
-                            await ws.send_json({"type": "status", "text": "Connected / picture channel enabled"})
+                            await ws.send_json({"type": "status", "text": "Connected / session ready"})
                 if rest := frames.flush():
                     await ws.send_json({"type": "output", "text": rest.decode("ascii", "replace")})
 
             async def downstream():
                 tokens = 2048.0
                 previous = time.monotonic()
-                deadline = previous + IDLE_TIME
+                nonlocal last_input
                 # A WebSocket heartbeat/pong is not terminal input. An
                 # absolute receive deadline ensures it cannot extend idle
                 # sessions indefinitely even when aiohttp handles pongs.
                 while True:
-                    remaining = deadline - time.monotonic()
+                    remaining = last_input + (IDLE_TIME if setup.step>=3 else min(PREAUTH_IDLE_TIME,IDLE_TIME)) - time.monotonic()
                     if remaining <= 0:
                         break
                     try:
@@ -169,7 +176,7 @@ class Demo:
                         continue
                     writer.write(raw)
                     await writer.drain()
-                    deadline = time.monotonic() + IDLE_TIME
+                    last_input = time.monotonic()
 
             tasks = [asyncio.create_task(upstream()), asyncio.create_task(downstream())]
             done, _ = await asyncio.wait(tasks, timeout=SESSION_TIME,

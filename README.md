@@ -1,16 +1,15 @@
 # Wikipedia Live Telnet
 
-**PUBLIC RESEARCH NETWORK**
+**WIKI TELNET NIC 1.0.26**
 
 An Internet information service for vintage computers, homebrew terminals and
-modern Telnet clients. Inspired by the public-access information networks of
+modern Telnet clients. Inspired by the academic information networks of
 the late 1970s and 1980s: explore encyclopedias, scientific papers, news,
 archives and markets from a text terminal, with optional AI assistance.
 
 All HTTP, TLS, API calls and model inference happen at the gateway. Your
 terminal only needs a Telnet connection or a serial-to-Telnet bridge.
-The network is fictional; its information comes from real public sources.
-There is no government affiliation or classified access.
+Information comes from independent, real-world sources.
 
 ## Connect
 
@@ -20,7 +19,7 @@ There is no government affiliation or classified access.
 
 Choose your actual screen dimensions and character set, answer the small
 arithmetic access check, then type a topic at `Wiki>`. The browser demo
-configures its own ANSI screen and picture channel; you only answer the
+configures its own ANSI screen and selected picture channel; you only answer the
 access check.
 
 > Telnet is not encrypted. Never enter passwords, private API keys or other
@@ -44,7 +43,8 @@ access check.
 | `:pdf https://arxiv.org/pdf/1706.03762` | Extract text from a public PDF |
 | `:market NVDA`, `:market BTC-USD`, `:market gold` | ASCII market chart |
 | `:quotes` | Choose a market symbol |
-| `:archive`, `:kiwix computer science` | Browse archive collections |
+| `:library`, `:archive` | Search original knowledge collections |
+| `:kiwix computer science` | Optional offline archive catalog |
 | `:ai What is a Turing machine?` | Ask the research assistant |
 | `:image URL` | Monochrome image preview |
 | `:pictures companion` | Enable the separate picture channel |
@@ -62,7 +62,7 @@ access check.
 | Number + Enter | Jump to a numbered page or menu entry |
 | `t` | Article contents |
 | `s`, then `d` / `f` | Find text in a Wikipedia article; next / previous match |
-| `i` | Article pictures, listed by section and caption |
+| `i` | Article pictures by section; select, then f/t to transmit directly |
 | `a` | Ask AI about the open article, web page or document |
 | `q` / `w` | Back one level / return to Wiki prompt |
 | `r` | Redraw the current screen |
@@ -95,9 +95,13 @@ to avoid modifying chemical notation or numerical values. UTF-8 preserves
 extracted Unicode; older encodings get readable transliterations. Scanned
 PDFs have no OCR, and tables, figures and equations may be incomplete.
 
-News and feed search attempts readable publisher pages and publisher-native
-feeds. Headline-only excerpts and related coverage are explicitly labeled.
+News and web search combines multiple search providers, publisher-native
+feeds and a small relevant-source index with boosted matches. See source labels. Headline-only excerpts and related coverage are explicitly labeled.
 The gateway does not bypass login, paywall or consent controls.
+
+The browser allows 45 minutes idle after login (four-hour maximum connection);
+network interruptions can still disconnect. Direct Telnet defaults to one hour idle.
+The three-digit arithmetic gate is a basic nuisance-bot check, not strong authentication.
 
 Market charts plot real available observations from Yahoo Finance's unofficial
 public chart endpoint, not model-generated prices. Press `d` for the latest

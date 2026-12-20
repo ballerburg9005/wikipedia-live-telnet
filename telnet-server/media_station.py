@@ -126,18 +126,18 @@ async def read_pdf(url):
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
         return []
 
-async def picture(url,tiny=False):
+async def picture(url,tiny=False,codec="jpeg"):
     if _slots.locked(): return None
     try:
         async with _slots:
             data,_=await download(url,'image')
-            return await run_worker(data,'image-tiny' if tiny else 'image')
+            return await run_worker(data,('image-tiny' if tiny else 'image')+('-'+codec if codec!='jpeg' else ''))
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError): return None
 
-async def tiny_picture(jpeg):
+async def tiny_picture(jpeg,codec="jpeg"):
     if _slots.locked():return None
     try:
-        async with _slots:return await run_worker(jpeg,'image-tiny')
+        async with _slots:return await run_worker(jpeg,'image-tiny'+('-'+codec if codec!='jpeg' else ''))
     except (OSError,ValueError,asyncio.TimeoutError):return None
 
 def image_links(html,base):
@@ -154,10 +154,11 @@ def image_links(html,base):
         if len(out)>=8: break
     return out
 
-def frame_lines(jpeg,width=64):
+def frame_lines(jpeg,width=64,codec="jpeg"):
     """Printable, checksummed frame; fixed-width base64 lines, no terminal escapes."""
     data=base64.b64encode(jpeg).decode('ascii'); width=max(12,min(64,width))
-    return ['BEGIN RNET-JPEG '+str(len(jpeg))+' '+hashlib.sha256(jpeg).hexdigest()]+[data[i:i+width] for i in range(0,len(data),width)]+['END RNET-JPEG']
+    tag={'jpeg':'JPEG','gif':'GIF','pcx':'PCX','robot36':'R36'}[codec]
+    return ['BEGIN RNET-'+tag+' '+str(len(jpeg))+' '+hashlib.sha256(jpeg).hexdigest()]+[data[i:i+width] for i in range(0,len(data),width)]+['END RNET-'+tag]
 
 def preview_lines(jpeg,width,height):
     from PIL import Image, ImageOps

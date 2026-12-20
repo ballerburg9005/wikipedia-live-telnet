@@ -1,0 +1,82 @@
+"""Small relevance-ranked publisher index; no accounts or paid search APIs."""
+import asyncio
+import json
+import time
+from datetime import datetime, timezone
+from email.utils import format_datetime
+from urllib.parse import urljoin, urlsplit
+import aiohttp
+from bs4 import BeautifulSoup
+from retrieval import Source, fetch, parse_feed, validate_url, relevance, web_session
+
+FEEDS=(
+    ("LifeArchitect", "https://lifearchitect.ai/feed/"),
+    ("METR", "https://metr.org/feed.xml"),
+    ("Reclaim The Net", "https://reclaimthenet.org/feed"),
+    ("EarthSky", "https://earthsky.org/feed/"),
+    ("Information Processing", "https://stevehsu.substack.com/feed"),
+)
+_cache={}
+_lock=asyncio.Lock()
+
+async def indexed_sources():
+    # Keep a bounded, shared cache; retry failed endpoints sooner.
+    now=time.monotonic()
+    if all(now-_cache.get(u,(0,[]))[0]<600 for _,u in FEEDS) and now-_cache.get("life-pages",(0,[]))[0]<600:
+        return [s for _,items in _cache.values() for s in items]
+    async with _lock:
+        now=time.monotonic()
+        async def feed(session,name,url):
+            if now-_cache.get(url,(0,[]))[0]<600:return
+            try:
+                raw,_=await fetch(session,url)
+                items=parse_feed(raw,url,limit=35)
+                items=[s for s in items if name!="METR" or (urlsplit(s.url).hostname=="metr.org" and urlsplit(s.url).path.startswith("/blog/"))]
+                for s in items:s.publisher=name;s.priority=5
+                if items:_cache[url]=(now,items)
+                elif url not in _cache:_cache[url]=(now-480,[])
+            except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):
+                if url not in _cache:_cache[url]=(now-480,[])
+        async def life_pages(session):
+            if now-_cache.get("life-pages",(0,[]))[0]<600:return
+            try:
+                raw,final=await fetch(session,"https://lifearchitect.ai/asi/")
+                soup=BeautifulSoup(raw,"html.parser")
+                title=soup.title.get_text(" ",strip=True)
+                items=[Source(title,final,"Artificial superintelligence (ASI) indicators; AI development and AGI research.",publisher="LifeArchitect",snippet_only=True,priority=5)]
+                for a in soup.select("a[href]"):
+                    url=urljoin(final,a["href"]);label=a.get_text(" ",strip=True)
+                    if urlsplit(url).hostname!="lifearchitect.ai" or url in {x.url for x in items} or len(label)<14 or not urlsplit(url).path.strip("/") or urlsplit(url).path.startswith(("/wp-","/category/","/tag/")):continue
+                    try:validate_url(url)
+                    except ValueError:continue
+                    items.append(Source(label[:200],url,label[:500],publisher="LifeArchitect",snippet_only=True,priority=5))
+                    if len(items)>=70:break
+                _cache["life-pages"]=(now,items)
+            except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,AttributeError):
+                if "life-pages" not in _cache:_cache["life-pages"]=(now-480,[])
+        async with web_session() as session:
+            await asyncio.gather(*(feed(session,n,u) for n,u in FEEDS),life_pages(session))
+    return [s for _,items in _cache.values() for s in items]
+
+async def curated(query,news=False):
+    from dataclasses import replace
+    sources=await indexed_sources()
+    # Do not advertise undated reference pages as news.
+    return [replace(s,links=list(s.links),images=list(s.images)) for s in sources if relevance(s,query) and (not news or s.published)]
+
+def parse_hn(raw):
+    out=[]
+    try: hits=json.loads(raw).get("hits",[])
+    except (ValueError,AttributeError):return []
+    for h in hits[:12]:
+        title=h.get("title"); ident=str(h.get("objectID",""))
+        if not title or not ident.isdigit():continue
+        thread="https://news.ycombinator.com/item?id="+ident
+        url=h.get("url") or thread
+        try:validate_url(url)
+        except (ValueError,TypeError):continue
+        try:date=format_datetime(datetime.fromtimestamp(h.get("created_at_i",0),timezone.utc))
+        except (ValueError,TypeError,OverflowError,OSError):date=""
+        excerpt=BeautifulSoup(h.get("story_text") or title,"html.parser").get_text(" ",strip=True)
+        out.append(Source(title[:300],url,excerpt[:1500],links=[("Hacker News discussion",thread)],publisher="Hacker News",published=date,snippet_only=True,kind="feed",priority=3))
+    return out

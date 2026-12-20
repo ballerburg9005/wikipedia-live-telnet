@@ -21,17 +21,22 @@ else:
     from PIL import Image, ImageOps
     Image.MAX_IMAGE_PIXELS=12_000_000
     inp=sys.stdin.buffer.read(4*1024*1024+1)
-    with Image.open(io.BytesIO(inp),formats=['JPEG','PNG','GIF','WEBP']) as im:
+    with Image.open(io.BytesIO(inp),formats=['JPEG','PNG','GIF','WEBP','PCX']) as im:
         if im.width*im.height>12_000_000:
             raise ValueError('Image dimensions too large')
         im=ImageOps.exif_transpose(im).convert('RGB')
-        small=sys.argv[1]=='image-tiny'
+        small=sys.argv[1].startswith('image-tiny')
+        codec=sys.argv[1].rsplit('-',1)[-1]
+        if codec not in ('gif','pcx','robot36'):codec='jpeg'
         im.thumbnail((80,60) if small else (160,120))
         out=io.BytesIO()
-        im.save(out,format='JPEG',quality=30 if small else 45,optimize=True)
+        if codec=='jpeg': im.save(out,format='JPEG',quality=30 if small else 45,optimize=True)
+        else: im.quantize(colors=16 if small else 64).save(out,format='PCX' if codec=='pcx' else 'GIF')
         limit=3000 if small else 12000
         if len(out.getvalue())>limit:
-            out=io.BytesIO();im.thumbnail((60,45) if small else (100,75));im.save(out,format='JPEG',quality=25 if small else 35)
+            out=io.BytesIO();im.thumbnail((48,36) if small else (100,75))
+            if codec=='jpeg': im.save(out,format='JPEG',quality=25 if small else 35)
+            else: im.quantize(colors=8 if small else 32).save(out,format='PCX' if codec=='pcx' else 'GIF')
         if len(out.getvalue())>limit:
             raise ValueError('Frame too large')
         sys.stdout.buffer.write(out.getvalue())

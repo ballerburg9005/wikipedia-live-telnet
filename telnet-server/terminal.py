@@ -55,6 +55,7 @@ class Terminal:
         self.line_mode = False
         self.line_open = False
         self.picture_mode = "off"
+        self.picture_codec = "jpeg"
 
     @property
     def can_position(self):

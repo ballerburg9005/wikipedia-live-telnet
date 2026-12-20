@@ -47,8 +47,8 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
     async def test_access_check_easy_retries(self):
         wire=Wire();term=Terminal(wire)
         with patch('server.secrets.randbelow',side_effect=[2,3,0,5,2,1]):
-            self.assertTrue(await server.access_check(term,keyboard(b'wrong\r\n3\r\n')))
-        self.assertIn(b'7 - 4 = ',wire.data)
+            self.assertTrue(await server.access_check(term,keyboard(b'wrong\r\n101\r\n')))
+        self.assertIn(b'105 - 4 = ',wire.data)
     async def test_chat_followup_transcript(self):
         wire=Wire();term=Terminal(wire,cols=80,rows=24,profile='dumb')
         with patch('server.stream_ai_with_spinner_and_interrupts',new=AsyncMock(side_effect=[('Answer one',False,False),('Answer two',False,False)])) as ai:
