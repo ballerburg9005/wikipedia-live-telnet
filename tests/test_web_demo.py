@@ -104,3 +104,25 @@ class BrowserDemoTests(unittest.IsolatedAsyncioTestCase):
         finally:
             gateway.close()
             await gateway.wait_closed()
+
+    async def test_websocket_heartbeats_do_not_extend_input_idle(self):
+        from unittest.mock import AsyncMock, Mock, patch
+        reader = asyncio.StreamReader()
+        writer = Mock()
+        writer.drain = AsyncMock()
+        demo = Demo(["http://test.local"])
+        with patch("web_demo.IDLE_TIME", 0.18), patch(
+            "web_demo.telnetlib3.open_connection",
+            new=AsyncMock(return_value=(reader, writer))
+        ):
+            async with TestClient(TestServer(demo.app())) as client:
+                async with client.ws_connect("/ws", headers={"Origin":"http://test.local"}) as ws:
+                    await ws.receive()  # Dialing
+                    await ws.receive()  # Connected
+                    for _ in range(3):
+                        await ws.ping(b"test")
+                        await asyncio.sleep(0.04)
+                    msg = await asyncio.wait_for(ws.receive(), 0.6)
+                    self.assertIn(msg.type, (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING))
+                await asyncio.sleep(0.04)
+                self.assertEqual(demo.active, 0)

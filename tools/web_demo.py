@@ -137,9 +137,20 @@ class Demo:
             async def downstream():
                 tokens = 2048.0
                 previous = time.monotonic()
-                async for msg in ws:
+                deadline = previous + IDLE_TIME
+                # A WebSocket heartbeat/pong is not terminal input. An
+                # absolute receive deadline ensures it cannot extend idle
+                # sessions indefinitely even when aiohttp handles pongs.
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        msg = await asyncio.wait_for(ws.receive(), remaining)
+                    except asyncio.TimeoutError:
+                        break
                     if msg.type != WSMsgType.TEXT:
-                        if msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                        if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING, WSMsgType.ERROR):
                             break
                         continue
                     raw = msg.data.encode("ascii", "replace")
@@ -158,6 +169,7 @@ class Demo:
                         continue
                     writer.write(raw)
                     await writer.drain()
+                    deadline = time.monotonic() + IDLE_TIME
 
             tasks = [asyncio.create_task(upstream()), asyncio.create_task(downstream())]
             done, _ = await asyncio.wait(tasks, timeout=SESSION_TIME,
