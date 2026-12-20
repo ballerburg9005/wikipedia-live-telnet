@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Research Network — Live Telnet Station</title>
+  <meta name="description" content="Connect to Wikipedia Live Telnet in a retro terminal, with a separate live picture receiver.">
+  <link rel="stylesheet" href="style.css">
+  <script src="terminal.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="identity">
+    <div class="network-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div><h1>RESEARCH NETWORK</h1><p>Public access terminal · telnet.wiki.gd</p></div>
+  </div>
+  <a class="source" href="https://github.com/ballerburg9005/wikipedia-live-telnet">Source &amp; manual ↗</a>
+</header>
+<main>
+  <section class="connection" aria-label="Connection">
+    <div class="status"><span id="lamp" class="lamp"></span><span id="status" role="status">Offline</span></div>
+    <div class="buttons">
+      <button id="connect" class="primary" type="button">Connect</button>
+      <button id="disconnect" type="button" disabled>Disconnect</button>
+    </div>
+  </section>
+  <div class="station">
+    <section class="console" aria-label="Live Telnet terminal">
+      <div class="hardware-heading"><span>TERMINAL / 01</span><label for="size">ANSI <select id="size" aria-label="Screen dimensions"><option value="80x24">80 × 24</option><option value="52x24">52 × 24</option><option value="40x16">40 × 16</option></select></label></div>
+      <div class="terminal-bezel">
+        <div id="terminal" class="terminal" tabindex="0" role="region" aria-label="Terminal screen. Focus here to type.">
+          <pre id="screen" aria-label="Terminal output"></pre><span id="cursor" class="cursor" aria-hidden="true"></span>
+        </div>
+      </div>
+      <div class="terminal-base"><span><i></i> POWER</span><span>TEXT DISPLAY</span></div>
+      <div class="input-group">
+        <form id="command" autocomplete="off">
+          <label class="sr-only" for="line">Command or access-check answer</label>
+          <input id="line" type="text" placeholder="Type a command or answer" maxlength="768" autocapitalize="off" spellcheck="false" disabled>
+          <button type="submit" id="send" disabled>Enter</button>
+        </form>
+        <div class="keys" aria-label="Terminal navigation">
+          <button type="button" data-key="h" disabled>◀</button><button type="button" data-key="l" disabled>▶</button>
+          <button type="button" data-key="k" disabled>▲</button><button type="button" data-key="j" disabled>▼</button>
+          <button type="button" data-key="enter" disabled>↵</button><button type="button" data-key="q" disabled>Back</button>
+          <button type="button" data-key="w" disabled>Wiki</button>
+        </div>
+      </div>
+    </section>
+    <aside class="receiver" aria-label="Separate picture receiver">
+      <div class="hardware-heading"><span>PICTURE / 02</span><span>RNET-JPEG</span></div>
+      <div class="picture-bezel">
+        <div class="picture-display">
+          <div id="no-picture"><span class="crosshair" aria-hidden="true">+</span><strong>NO PICTURE RECEIVED</strong><small>Waiting for picture channel</small></div>
+          <img id="picture" alt="Latest image transmitted from the Telnet server" hidden>
+        </div>
+      </div>
+      <div class="terminal-base"><span><i id="picture-lamp"></i> RECEIVE</span><span id="bytes" role="status">0 BYTES</span></div>
+      <div class="picture-controls">
+        <h2>Picture transmission</h2>
+        <div class="keys">
+          <button type="button" data-key="i" disabled>Images</button>
+          <button type="button" data-key="f" disabled>Send full</button>
+          <button type="button" data-key="t" disabled>Send tiny</button>
+        </div>
+        <ol>
+          <li>Connect and answer the arithmetic access check.</li>
+          <li>At <code>Wiki&gt;</code>, enter <code>Osborne 1</code> or another article.</li>
+          <li>Open an article, press <code>i</code>, select an illustration, then <code>f</code> or <code>t</code>.</li>
+        </ol>
+        <p>Pictures arrive here while the article stays in the terminal. The browser enables companion mode automatically.</p>
+      </div>
+    </aside>
+  </div>
+  <section class="guide">
+    <div><h2>Explore the network</h2><p>Type any Wikipedia topic, or try a station command.</p><div class="examples"><code>:science quantum</code><code>:web AGI news</code><code>:market gold</code><code>:ai</code></div></div>
+    <div><h2>Use your own terminal</h2><p>These screens are connected to the real gateway. A vintage or modern client can connect directly:</p><code class="connect-command">telnet telnet.wiki.gd</code></div>
+  </section>
+</main>
+<footer>Independent public information service · No confidential information over Telnet · Browser sessions expire after inactivity.</footer>
+</body>
+</html>
