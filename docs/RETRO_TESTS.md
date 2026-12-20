@@ -175,3 +175,23 @@ other Windows versions, Osborne hardware, or all modem configurations.
   No live donor API key was used in testing.
 - `:packet` is a native compact ASCII line profile. Real AX.25
   radio links or physical TNCs have not yet been tested.
+- Live provider verification: Open-Meteo returned a named-city forecast;
+  Qwantz, CommitStrip, Extra Ordinary and Bug Martini returned actual strip
+  images and each received a bounded native-resolution Robot raster.
+  A public 15-page arXiv PDF rendered two original pages using one cache entry.
+- Deployed HTTPS Chromium smoke passed at the default 9600 baud: Ctrl+[ draft
+  cancellation, masked private contribution (dummy text only; verified no
+  secret sent over WebSocket), raw market audit view, PDF Enter-to-send and
+  complete live Robot36 waveform decoding. The screenshot showed the actual
+  scanned paper page on the separate graphics terminal.
+- 390px mobile viewport used 40x16 by default; no horizontal overflow.
+
+Repeat the opt-in live browser smoke with Node.js 22+ and Chromium:
+
+```sh
+NIC_URL=https://telnet.wiki.gd/ node tools/smoke_browser.mjs
+```
+
+It uses a dedicated test session, consumes public provider data, and waits
+for a complete Robot36 audio transfer. It does not publish an announcement
+or submit a contribution. Set CHROMIUM or NIC_SMOKE_ARTIFACTS as needed.
