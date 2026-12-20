@@ -3,6 +3,8 @@ import asyncio
 import re
 from dataclasses import dataclass
 import aiohttp
+from urllib.parse import unquote, urlsplit, urljoin
+from bs4 import BeautifulSoup
 
 USER_AGENT = "wikipedia-live-telnet/2 (https://github.com/ballerburg9005/wikipedia-live-telnet)"
 
@@ -19,6 +21,47 @@ class Article:
     title: str
     content: str
     links: list
+
+@dataclass(frozen=True)
+class ArticleImage:
+    section: str
+    caption: str
+    url: str
+
+def article_images(html):
+    """List the actual illustrated article, in reading order (not pageimages)."""
+    soup=BeautifulSoup(html,"html.parser")
+    root=soup.select_one(".mw-parser-output") or soup
+    section="Introduction"
+    out=[]
+    seen=set()
+    for node in root.find_all(["h2","h3","h4","img"]):
+        if node.name!="img":
+            section=re.sub(r"\s*\[edit\]$","",node.get_text(" ",strip=True)) or section
+            continue
+        if any(parent.get("class") and any(c in {"navbox","metadata","ambox","sidebar","sistersitebox","mw-editsection","flagicon","infobox-above","noprint"} for c in parent.get("class",[])) for parent in node.parents if parent is not root):
+            continue
+        url=urljoin("https://upload.wikimedia.org",node.get("src") or "")
+        parsed=urlsplit(url)
+        if parsed.scheme!="https" or parsed.hostname!="upload.wikimedia.org" or not parsed.path.startswith("/wikipedia/"):
+            continue
+        if not re.search(r"\.(?:jpeg|jpg|png|gif|webp)$",parsed.path,re.I):
+            continue
+        try:
+            if int(node.get("width",100))<75 or int(node.get("height",100))<50:continue
+        except (ValueError,TypeError):pass
+        file_name=unquote(parsed.path.rsplit("/",1)[-1])
+        file_name=re.sub(r"^\d+px-","",file_name)
+        ident=re.sub(r"^.*?/(?:thumb/)?([0-9a-f]/[0-9a-f]{2}/[^/]+)(?:/.*)?$",r"\1",parsed.path)
+        if ident in seen:continue
+        seen.add(ident)
+        figure=node.find_parent("figure") or node.find_parent(class_="thumb")
+        caption=figure.select_one("figcaption,.thumbcaption") if figure else None
+        label=(caption.get_text(" ",strip=True) if caption else "") or node.get("alt") or file_name
+        label=re.sub(r"\s+"," ",label).strip()
+        out.append(ArticleImage(section,label[:180],url))
+        if len(out)>=50:break
+    return out
 
 class WikiService:
     def __init__(self, language="en", session_factory=aiohttp.ClientSession):
@@ -47,6 +90,13 @@ class WikiService:
         async with self._session() as session:
             result = await self._query(session, list="search", srsearch=query[:300], srlimit=10)
             return [item["title"] for item in result.get("query", {}).get("search", [])]
+
+    async def images(self, title):
+        async with self._session() as session:
+            data=await self._query(session,action="parse",page=title,redirects=1,prop="text",disableeditsection=1,disablelimitreport=1)
+            html=data.get("parse",{}).get("text","")
+            if isinstance(html,dict):html=html.get("*","")
+            return article_images(html[:3_000_000])
 
     async def image(self, title):
         async with self._session() as session:

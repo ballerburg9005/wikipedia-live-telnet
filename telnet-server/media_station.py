@@ -67,6 +67,48 @@ async def run_worker(data,kind):
         if proc.returncode is None:
             proc.kill(); await proc.wait()
 
+def reflow_pdf_page(page):
+    """Conservative paragraph reflow; no model and no semantic rewriting.
+
+    Preserve headings, blank paragraphs, list starts, apparent tabular lines,
+    and printed hyphens. Missing glyphs remain unknown, never guessed.
+    """
+    page=page.replace("\r\n","\n").replace("\r","\n").replace("\u00ad","").replace("\u00a0"," ")
+    out=[]
+    paragraph=[]
+    def flush():
+        if paragraph:
+            out.append(" ".join(paragraph))
+            paragraph.clear()
+    def structural(line, previous):
+        if re.match(r"^(?:[-*•]\s|\(?\d{1,3}[.)]\s|(?:Table|Figure|Scheme)\s+\d)",line,re.I): return True
+        if re.search(r"\S[ \t]{2,}\S",line) or "\t" in line: return True
+        if len(line)<=65 and not re.search(r"[.!?;,]$",line):
+            # Short headings are typically title case or isolated after a
+            # sentence; avoid mistaking a lowercase wrapped fragment for one.
+            words=line.split()
+            if line.isupper() or (len(words)<=5 and line[0].isupper() and
+                    (not previous or previous.endswith((".","!","?")))):
+                return True
+        return False
+    for raw in page.splitlines():
+        line=raw.strip()
+        if not line:
+            flush()
+            if out and out[-1]!="":out.append("")
+            continue
+        previous=paragraph[-1] if paragraph else (out[-1] if out else "")
+        if structural(line,previous):
+            flush();out.append(line)
+        else:
+            # Retain real compound hyphens, but remove a layout-only space
+            # between the hyphen and continuation of a word.
+            if paragraph and paragraph[-1].endswith("-") and line[0].islower():
+                paragraph[-1]+=line
+            else:paragraph.append(line)
+    flush()
+    return "\n".join(out).strip()
+
 async def read_pdf(url):
     if _slots.locked(): return []
     try:
@@ -76,11 +118,11 @@ async def read_pdf(url):
         text=raw.decode('utf-8','replace')
         pages=[]
         for i,part in enumerate(text.split('\f'),1):
-            part=re.sub(r'\n{3,}','\n\n',part).strip()
+            part=reflow_pdf_page(part)
             if part: pages.append(f'--- PDF PAGE {i} ---\n'+part)
         if not pages: return [Source('PDF: no extractable text',final,'Scanned or encrypted PDF. OCR is not available.',kind='paper')]
         body='\n\n'.join(pages)
-        return [Source('Document / PDF',final,'Text extraction (first 40 pages; diagrams and layout may be missing).\n\n'+body[:100000]+('\n[Text limit reached]' if len(body)>100000 else ''),kind='paper')]
+        return [Source('Document / PDF',final,'Text extraction (first 40 pages; paragraph reflow; diagrams and layout may be missing).\n\n'+body[:100000]+('\n[Text limit reached]' if len(body)>100000 else ''),kind='paper')]
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
         return []
 
@@ -118,10 +160,13 @@ def frame_lines(jpeg,width=64):
     return ['BEGIN RNET-JPEG '+str(len(jpeg))+' '+hashlib.sha256(jpeg).hexdigest()]+[data[i:i+width] for i in range(0,len(data),width)]+['END RNET-JPEG']
 
 def preview_lines(jpeg,width,height):
-    from PIL import Image
+    from PIL import Image, ImageOps
     with Image.open(io.BytesIO(jpeg)) as im:
-        im=im.convert('L'); im.thumbnail((max(10,min(60,width)),max(3,min(14,height))))
-        # Character cells are taller than wide; halve the vertical dimension.
-        im=im.resize((im.width,max(1,im.height//2)))
+        im=ImageOps.autocontrast(im.convert('L'))
+        # Fit actual image aspect ratio to a 2:1 character cell, without
+        # first discarding half the available preview rows.
+        cols=max(1,min(64,width)); rows=max(1,min(18,height))
+        factor=min(cols/im.width,2*rows/im.height)
+        im=im.resize((max(1,round(im.width*factor)),max(1,round(im.height*factor/2))),Image.Resampling.LANCZOS)
         chars=' .:-=+*#%@'
         return [''.join(chars[im.getpixel((x,y))*9//255] for x in range(im.width)) for y in range(im.height)]

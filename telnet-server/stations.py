@@ -146,10 +146,10 @@ async def market_data(symbol,period):
             return _cache[key][1]
         try:
             async with web_session() as session:
-                # Yahoo's public chart service accepts range=7d for calendar
-                # days and 1d for the latest available trading session.
+                # Request sufficient daily history for seven trading sessions,
+                # even across weekends and holidays.
                 url='https://query1.finance.yahoo.com/v8/finance/chart/'+quote(symbol,safe='')
-                raw,_=await fetch(session,url,{'range':'7d' if period=='week' else '1d','interval':'1d' if period=='week' else '30m'})
+                raw,_=await fetch(session,url,{'range':'1mo' if period=='week' else '1d','interval':'1d' if period=='week' else '30m'})
             result=json.loads(raw)['chart']['result'][0]
             meta=result['meta']; ts=result.get('timestamp',[]); closes=result['indicators']['quote'][0]['close']
             points=[(int(t),float(v)) for t,v in zip(ts,closes) if isinstance(v,(int,float)) and math.isfinite(v)]
@@ -167,14 +167,22 @@ def chart_lines(meta,points,period,width,height):
     """ASCII only, actual data points on a compact range-scaled chart."""
     width=max(18,width); height=max(3,min(9,height-8))
     points=sorted(points)
+    if not points:
+        return ["No market observations available."]
+    kind=str(meta.get('instrumentType','')).upper()
+    crypto=kind=='CRYPTOCURRENCY'
     if period=='week':
-        # Show the last seven calendar days of returned observations.
-        cutoff=datetime.fromtimestamp(points[-1][0],timezone.utc).date()-timedelta(days=6)
-        points=[p for p in points if datetime.fromtimestamp(p[0],timezone.utc).date()>=cutoff]
+        # Daily observations are distinct UTC dates. Stocks/futures use the
+        # last seven available sessions; crypto uses seven consecutive dates.
+        by_date={datetime.fromtimestamp(t,timezone.utc).date():(t,v) for t,v in points}
+        if crypto:
+            cutoff=max(by_date)-timedelta(days=6)
+            points=[by_date[d] for d in sorted(by_date) if d>=cutoff]
+        else:
+            points=[by_date[d] for d in sorted(by_date)[-7:]]
     currency=str(meta.get('currency',''))[:8]
     symbol=str(meta.get('symbol',''))[:16]
     label=str(meta.get('shortName') or meta.get('longName') or symbol)
-    kind=str(meta.get('instrumentType',''))
     fmt=lambda x: f'{x:.2f}' if abs(x)>=1 else f'{x:.5g}'
     first,last=points[0][1],points[-1][1]
     lo,hi=min(v for _,v in points),max(v for _,v in points)
@@ -194,7 +202,7 @@ def chart_lines(meta,points,period,width,height):
             x=round(x0+(x1-x0)*k/steps);y=round(y0+(y1-y0)*k/steps)
             grid[y][x]='.'
     for x,y in coordinates: grid[y][x]='*'
-    lines=[f'{symbol} | {label}'[:width],('7 CALENDAR DAYS' if period=='week' else 'LATEST SESSION / UTC'),f'Last {fmt(last)} {currency}'[:width]]
+    lines=[f'{symbol} | {label}'[:width],(('7 CALENDAR DAYS' if crypto else 'LAST 7 TRADING SESSIONS') if period=='week' else ('LATEST DAY / UTC' if crypto else 'LATEST SESSION / UTC')),f'Last {fmt(last)} {currency}'[:width]]
     if first:
         lines.append(f'Period {100*(last/first-1):+.2f}% ({len(points)} pts)'[:width])
     else:

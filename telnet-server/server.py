@@ -18,6 +18,7 @@ import aiohttp
 from stations import ARCHIVE_TOPICS, catalog, archive_search, market_data, chart_lines, symbol_for, market_query, MARKET_MENU, MARKET_SYMBOLS
 from media_station import picture, frame_lines, preview_lines
 from datetime import datetime
+from urllib.parse import quote
 
 # ------------- CONFIG AND UTILS ----------------
 
@@ -127,6 +128,8 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
         if not key:
             return False
         if extra_keys and key in extra_keys:
+            writer.finish_line()
+            await writer.drain()
             return extra_keys[key]
         if key.isdigit():
             if len(digit_buffer) < 6:
@@ -149,8 +152,12 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
                     digit_buffer = ""
                     need_reprint = True
             elif is_guestbook:
+                writer.finish_line()
+                await writer.drain()
                 return "input"
             else:
+                writer.finish_line()
+                await writer.drain()
                 return "query"
             continue
         if key == "r":
@@ -167,8 +174,12 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
                 digit_buffer = ""
                 need_reprint = True
         elif key == "q":
+            writer.finish_line()
+            await writer.drain()
             return False
         elif key == "w":
+            writer.finish_line()
+            await writer.drain()
             return True
 
 # --------------------- WIKI HELPER FUNCTIONS ---------------------
@@ -235,9 +246,11 @@ def wrap_content(content, line_width, links):
         lines.pop()
     return lines
 
-def wrap_block_of_text(lines_list, width):
+def wrap_block_of_text(lines_list, width, encoding=None):
     out = []
     for line in lines_list:
+        if encoding:
+            line=printable(line,encoding)
         if not line.strip():
             out.append("")
             continue
@@ -713,18 +726,26 @@ async def paginate_article(
             selected_link = None
 
         elif key == "i" and page_title:
+            writer.finish_line()
+            writer.write("Loading article illustrations...\r\n"); await writer.drain()
             try:
-                url=await WikiService(conf['LANG']).image(page_title)
+                images=await WikiService(conf['LANG']).images(page_title)
             except (WikiError,ValueError,AttributeError):
-                url=""
-            if url:
-                if await show_picture(writer,reader,url,line_width,page_size): return True
+                images=[]
+            if images:
+                choice=await select_option([f"{im.section[:22]}: {im.caption}" for im in images],writer,reader,page_size,"Article illustrations")
+                if choice=="superquit": return True
+                if isinstance(choice,int):
+                    im=images[choice]
+                    if await show_picture(writer,reader,im.url,line_width,page_size,label=im.caption,section=im.section):return True
             else:
-                await paginate(["No free representative image available."],writer,reader,page_size,enter_label="back")
+                if await paginate(["No article illustrations available."],writer,reader,page_size,enter_label="back") is True:return True
             need_reprint=True
         elif key == "a" and conf["AI_ACTIVATED"]:
             article_text = page.content if page else "\n".join(wrapped_lines)
-            if await show_ai_conversation_overlay(conf, writer, reader, article_text, page_index, user_id, line_width, page_size, previous_mode="wiki"):
+            url="https://"+conf["LANG"]+".wikipedia.org/wiki/"+quote((page_title or "Article").replace(" ","_"),safe="")
+            passage="\n".join(wrapped_lines[page_index*page_size:(page_index+1)*page_size])
+            if await show_ai_conversation_overlay(conf, writer, reader, article_text, page_index, user_id, line_width, page_size, previous_mode="wiki",article_title=page_title,article_url=url,article_passage=passage):
                 return True
             need_reprint = True
 
@@ -734,7 +755,7 @@ async def paginate_article(
 
 async def stream_ai_with_spinner_and_interrupts(
     conf, question, article_context, article_page,
-    user_id, conversation_history, writer, reader, max_width=80
+    user_id, conversation_history, writer, reader, max_width=80, *, article_title=None, article_url=None, article_passage=""
 ):
     """In-process typed events. There is no second server or WebSocket port."""
     payload = {
@@ -742,6 +763,8 @@ async def stream_ai_with_spinner_and_interrupts(
                          for _, speaker, text in conversation_history[-12:]],
         "context": article_context[:400000],
         "new_question": question[:1000],
+        "article_title": article_title or "", "article_url": article_url or "",
+        "article_passage": article_passage,
     }
     parts = []
     chars = 0
@@ -786,7 +809,8 @@ async def stream_ai_with_spinner_and_interrupts(
 
     async def receive():
         try:
-            writer.write("Researching... c:cancel w:exit\r\nAI> ")
+            writer.finish_line()
+            writer.write("Working... c:cancel w:exit\r\n")
             await writer.drain()
             await asyncio.wait_for(conf["RESEARCH"].answer(payload, emit), 100)
         except (OSError, asyncio.TimeoutError, ValueError, ProviderError):
@@ -827,6 +851,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
     status = {"pdf":"Extracting public PDF...", "doi":"Looking for accessible paper records...", "pubmed":"Searching PubMed...", "science":"Searching science indexes...",
               "arxiv":"Searching arXiv...", "feed":"Loading feed...", "paper":"Loading paper...",
               "fulltext":"Loading open-access full text...", "news":"Searching news..."}.get(mode,"Searching web...")
+    writer.finish_line()
     writer.write(status+"\r\n")
     await writer.drain()
     try:
@@ -878,13 +903,20 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0)
             meta.append("Published: "+source.published)
         if meta:
             parts[1:1]=meta
-        lines=wrap_block_of_text(parts,width)
+        lines=wrap_block_of_text(parts,width,writer.encoding)
         images=getattr(source,"images",[])
-        result=await paginate(lines,writer,reader,page_size,enter_label="links" if source.links else "back",state=state,extra_keys={"i":"image"} if images else None,extra_hint="i:pic" if images else "")
+        keys={}
+        if images:keys["i"]="image"
+        if conf.get("AI_ACTIVATED"):keys["a"]="ai"
+        result=await paginate(lines,writer,reader,page_size,enter_label="links" if source.links else "back",state=state,extra_keys=keys,extra_hint=" ".join(k for k in ("i:pic" if images else "", "a:AI" if "a" in keys else "") if k))
+        if result=="ai":
+            passage="\n".join(lines[state.get("page",0)*page_size:(state.get("page",0)+1)*page_size])
+            if await show_ai_conversation_overlay(conf,writer,reader,source.text,state.get("page",0),str(uuid.uuid4()),width,page_size,article_title=source.title,article_url=source.url,article_passage=passage):return True
+            continue
         if result=="image":
             choice=await select_option([label for label,_ in images],writer,reader,page_size,"Images")
             if choice=="superquit": return True
-            if isinstance(choice,int) and await show_picture(writer,reader,images[choice][1],width,page_size): return True
+            if isinstance(choice,int) and await show_picture(writer,reader,images[choice][1],width,page_size,label=images[choice][0]): return True
             continue
         if result is True:
             return True
@@ -930,7 +962,7 @@ HOME_LINES=[
     "DOCUMENTS  :paper  :doi  :pdf",
     "ARCHIVES   :archive  :kiwix  :learn",
     "MARKETS    :market  :quotes",
-    "NETWORK    :web  :ai  :image",
+    "NETWORK    :web  :ai  :image  :pictures",
     "CONSOLE    :history :again :term :help",
     "           :guestbook :quit",
 ]
@@ -966,7 +998,7 @@ def answer_sources(reply):
 async def show_ai_conversation_overlay(
     conf, writer, reader, article_text, article_page,
     user_id, line_width, page_size, is_top_level=False,
-    initial_question=None, previous_mode="wiki"
+    initial_question=None, previous_mode="wiki", *, article_title=None, article_url=None, article_passage=""
 ):
     """Conversation follows the latest answer; transcript is optional."""
     conversation=[]
@@ -975,7 +1007,12 @@ async def show_ai_conversation_overlay(
     while not writer.is_closing():
         if question is None:
             writer.clear()
-            writer.write("RESEARCH ASSISTANT\r\nEnter a question or follow-up. q:back w:exit\r\nYou> ")
+            writer.write("RESEARCH ASSISTANT\r\n")
+            if article_title:
+                for line in wrap_block_of_text(["Reading: "+article_title],line_width,writer.encoding):
+                    writer.write(line+"\r\n")
+                writer.write("Ask about this document (or request web research).\r\n")
+            writer.write("Enter a question or follow-up. q:back w:exit\r\nYou> ")
             await writer.drain()
             question=(await read_command_line(writer,reader,"You> ",history,read_line_custom)).strip()
         if question.lower() in ("q",":quit",":back"):
@@ -985,12 +1022,12 @@ async def show_ai_conversation_overlay(
         if not question:
             question=None; continue
         history.add(question)
-        reply,canceled,superquit=await stream_ai_with_spinner_and_interrupts(conf,question,article_text,article_page,user_id,conversation,writer,reader,line_width)
+        reply,canceled,superquit=await stream_ai_with_spinner_and_interrupts(conf,question,article_text,article_page,user_id,conversation,writer,reader,line_width,article_title=article_title,article_url=article_url,article_passage=article_passage)
         if superquit: return True
         reply+=(" [Canceled]" if canceled else "")
         conversation.extend([(datetime.now().timestamp(),"You",question),(datetime.now().timestamp(),"AI",reply)])
         conversation=conversation[-24:]
-        lines=wrap_block_of_text(["You: "+question,"",*("AI: "+reply).splitlines()],line_width)
+        lines=wrap_block_of_text(["You: "+question,"",*("AI: "+reply).splitlines()],line_width,writer.encoding)
         state={}
         links=answer_sources(reply)
         keys={"b":"transcript"}
@@ -1336,11 +1373,15 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
                 try:
                     choice = int(digit_buffer)
                     if 0 <= choice <= total - 1:
+                        writer.finish_line()
+                        await writer.drain()
                         return TOC_GO_TO_ARTICLE_START if is_toc and choice == 0 else (choice - 1 if is_toc else choice)
                     digit_buffer = ""
                 except ValueError:
                     digit_buffer = ""
             else:
+                writer.finish_line()
+                await writer.drain()
                 return TOC_GO_TO_ARTICLE_START if is_toc and selected == 0 else (selected - 1 if is_toc else selected)
         if key == "q":
             try:
@@ -1351,6 +1392,8 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
                 return None
             return None
         if key == "w":
+            writer.finish_line()
+            await writer.drain()
             return "superquit"
         if key == "t" and is_toc:
             return TOC_GO_TO_ARTICLE_START
@@ -1408,17 +1451,22 @@ async def shell(raw_reader, raw_writer):
         writer.close()
 
 async def access_check(writer,reader):
-    # Random keyboard-copy challenge, no specialist trivia or fixed answer.
+    # The answer is not present in the question: defeats copy/paste bots,
+    # not determined bots. No visual CAPTCHA or obscure trivia needed.
     for _ in range(2):
-        code="".join(secrets.choice("23456789ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(4))
-        writer.write("Access check - type "+code+": ")
+        a=secrets.randbelow(8)+2
+        b=secrets.randbelow(8)+2
+        subtract=bool(secrets.randbelow(2))
+        if subtract:a,b=max(a,b),min(a,b)
+        code=str(a-b if subtract else a+b)
+        writer.write(f"Access check: {a} {'-' if subtract else '+'} {b} = ")
         await writer.drain()
         try:
             answer=await asyncio.wait_for(read_line_custom(writer,reader),120)
         except asyncio.TimeoutError:
             return False
-        if secrets.compare_digest(answer.strip().upper().encode(),code.encode()): return True
-        writer.write("Incorrect code.\r\n"); await writer.drain()
+        if secrets.compare_digest(answer.strip().encode(),code.encode()): return True
+        writer.write("Incorrect answer.\r\n"); await writer.drain()
     writer.write("Access denied. Reconnect to try again.\r\n"); await writer.drain()
     return False
 
@@ -1435,6 +1483,7 @@ async def show_market(writer,reader,query,width,page_size):
         writer.write("Use a ticker (AAPL, BTC-USD, GC=F) or name (gold).\r\n"); await writer.drain(); return False
     period="week"
     while True:
+        writer.finish_line()
         writer.write("Retrieving market observations...\r\n"); await writer.drain()
         data=await market_data(symbol,period)
         lines=chart_lines(*data,period,width,page_size) if data else ["No market data returned for "+symbol,"Try another symbol or period."]
@@ -1481,24 +1530,39 @@ async def show_archive(conf,writer,reader,query,width,page_size):
                 if await browse_web(conf,writer,reader,source.url,width,page_size): return True
             elif await browse_source(conf,writer,reader,source,width,page_size): return True
 
-async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False):
+async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,label="",section=""):
+    writer.finish_line()
+    mode=writer.picture_mode
+    if send and mode=="off":
+        writer.write("Image transfer off. Use :pictures companion or :pictures capture first.\r\n")
+        await writer.drain();return False
     writer.write("Receiving reduced picture...\r\n"); await writer.drain()
     jpeg=await picture(url,tiny=tiny)
     if not jpeg:
         writer.write("Picture unavailable or too large.\r\n"); await writer.drain(); return False
     if not send:
-        result=await paginate(["PICTURE / MONO PREVIEW",*preview_lines(jpeg,width,page_size*2),"", "f: normal frame  t: tiny frame", "Use the companion or a capture log."],writer,reader,page_size,enter_label="back",extra_keys={"f":"frame","t":"tiny"},extra_hint="f:frame t:tiny")
+        header=wrap_block_of_text(["PICTURE / MONO PREVIEW",*(["Section: "+section] if section else []),*([label] if label else [])],width,writer.encoding)
+        note=wrap_block_of_text(["Transfer off. Enable :pictures companion at Wiki prompt." if mode=="off" else "Transfer: "+mode+" (f normal, t tiny)."],width)
+        lines=header+[""]+preview_lines(jpeg,width,max(3,page_size-len(header)-len(note)-2))+[""]+note
+        keys={"f":"frame","t":"tiny"} if mode!="off" else {}
+        result=await paginate(lines,writer,reader,page_size,enter_label="back",extra_keys=keys,extra_hint="f:send t:tiny" if keys else "")
         if result not in ("frame","tiny"):return result is True
         if result=="tiny":
             from media_station import tiny_picture
             jpeg=await tiny_picture(jpeg)
             if not jpeg:
                 writer.write("Tiny picture unavailable.\r\n");await writer.drain();return False
-    writer.write(f"Picture frame: {len(jpeg)} JPEG bytes. Capture log or companion.\r\n")
+    writer.finish_line()
+    writer.write(f"Picture frame: {len(jpeg)} JPEG bytes.\r\n")
     for line in frame_lines(jpeg,min(64,width)):
         writer.write(line+"\r\n"); await writer.drain()
-    writer.write("Frame complete. Enter:back "); await writer.drain()
-    await read_line_custom(writer,reader)
+    if mode=="companion":
+        # No Enter round trip: the proxy consumes the frame and the reader
+        # restores the original page immediately.
+        writer.write("Frame sent to companion.\r\n");await writer.drain()
+    else:
+        writer.write("Frame complete. Enter:back ");await writer.drain()
+        await read_line_custom(writer,reader)
     return False
 
 async def show_brief(conf,writer,reader,width,page_size):
@@ -1531,6 +1595,7 @@ async def run_shell(reader, writer):
             if not writer or writer.is_closing():
                 return
             try:
+                writer.finish_line()
                 writer.write(prompt)
                 await writer.drain()
             except (BrokenPipeError, ConnectionError):
@@ -1579,6 +1644,14 @@ async def run_shell(reader, writer):
                     await show_market(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 elif c in (":archive",":kiwix"):
                     await show_archive(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
+                elif c==":pictures":
+                    mode=cmd.partition(" ")[2].strip().lower()
+                    if mode in ("off","companion","capture"):
+                        writer.picture_mode=mode
+                        writer.write("Picture transfer: "+mode+"\r\n")
+                    else:
+                        writer.write("Picture transfer: "+writer.picture_mode+"\r\nUsage: :pictures off | companion | capture\r\nCompanion = separate monitor; capture = raw logged frame.\r\n")
+                    await writer.drain()
                 elif c in (":image",":frame",":tinyframe"):
                     url=cmd.partition(" ")[2].strip()
                     if not url:
@@ -1640,7 +1713,7 @@ async def run_shell(reader, writer):
                         continue
                     shell_mode = "wiki"
                 elif c == ":help":
-                    await paginate(wrap_block_of_text(HOME_LINES+["", "READER: h/l page, j/k select, Enter links, q back, w exit, r redraw, i image, a AI (Wikipedia).", "AI: :ai question; Enter follow-up, b transcript, s sources, q back, w exit; c cancel during generation.", "MARKET: :market gold; d session, v or 7 for seven days.", "DOCUMENT: :doi identifier, :pdf public URL.", "PICTURE: :image URL preview; f normal, t tiny. :frame or :tinyframe URL; use companion or capture log.", "HISTORY: Up/Down recall, Tab complete; :history or :again on plain terminals.", "Full manual: github.com/ballerburg9005/wikipedia-live-telnet"],article_width),writer,reader,page_size,enter_label="back")
+                    await paginate(wrap_block_of_text(HOME_LINES+["", "READER: h/l page, j/k select, Enter links, q back, w exit, r redraw, i images, a ask about current document.", "AI: :ai question; Enter follow-up, b transcript, s sources, q back, w exit; c cancel during generation.", "MARKET: :market gold; d session, v or 7 for seven sessions (crypto: days).", "DOCUMENT: :doi identifier, :pdf public URL.", "PICTURE: i lists images by section. :image URL preview. :pictures companion enables separate display; :pictures capture enables logged frames; default off.", "HISTORY: Up/Down recall, Tab complete; :history or :again on plain terminals.", "Full manual: github.com/ballerburg9005/wikipedia-live-telnet"],article_width),writer,reader,page_size,enter_label="back")
                 else:
                     try:
                         writer.write("[Unknown command]\r\n")

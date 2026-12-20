@@ -27,6 +27,9 @@ def printable(text, encoding="utf-8"):
         replacements = {"’": "'", "‘": "'", "“": '"', "”": '"', "—": "-", "–": "-", "…": "..."}
         if encoding != "cp437":
             replacements["█"] = "*"
+        scientific = dict(zip("αβγδεζηθικλμνξοπρστυφχψω", ("alpha","beta","gamma","delta","epsilon","zeta","eta","theta","iota","kappa","lambda","mu","nu","xi","omicron","pi","rho","sigma","tau","upsilon","phi","chi","psi","omega")))
+        scientific.update({c.upper(): v.capitalize() for c,v in scientific.items()})
+        scientific.update({"µ":"u","±":"+/-","×":"x","−":"-","°":" deg","≤":"<=","≥":">=","≠":"!=","≈":"~","→":"->","←":"<-","′":"'","″":"\"","⁻":"-","⁺":"+","∙":"*","·":"*","ﬁ":"fi","ﬂ":"fl","�":"[?]","ø":"o","Ø":"O"})
         text = text.translate(str.maketrans(replacements))
         # Keep representable characters (including CP437); strip accents
         # for unsupported Latin letters, and replace other characters.
@@ -36,7 +39,7 @@ def printable(text, encoding="utf-8"):
                 c.encode(encoding)
                 out.append(c)
             except UnicodeEncodeError:
-                out.append(unicodedata.normalize("NFKD", c).encode(encoding, "ignore").decode(encoding) or "?")
+                out.append(scientific.get(c) or unicodedata.normalize("NFKD", c).encode(encoding, "ignore").decode(encoding) or "?")
         text = "".join(out)
     return text
 
@@ -50,6 +53,8 @@ class Terminal:
         self.footer_col = 0
         self.footer_lines = 1
         self.line_mode = False
+        self.line_open = False
+        self.picture_mode = "off"
 
     @property
     def can_position(self):
@@ -78,6 +83,13 @@ class Terminal:
         text = printable(text, self.encoding)
         text = re.sub(r"(?<!\r)\n", "\r\n", text)
         self.writer.write(text.encode(self.encoding, "replace"))
+        if text:
+            self.line_open = not text.endswith("\n")
+
+    def finish_line(self):
+        """Leave a prompt/footer without joining it to the next screen."""
+        if self.line_open:
+            self.write("\r\n")
 
     async def drain(self):
         await self.writer.drain()
@@ -86,6 +98,7 @@ class Terminal:
         self.writer.close()
 
     def clear(self):
+        self.line_open = False
         if self.profile in ("ansi", "ansi-redraw"):
             self.control("\x1b[2J\x1b[H")
         elif self.profile in ("vt52", "vt52-redraw"):

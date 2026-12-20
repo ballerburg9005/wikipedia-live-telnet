@@ -13,7 +13,7 @@ import json
 import re
 import os
 import aiohttp
-from retrieval import retrieve, retrieve_evidence, wiki_evidence, deduplicate
+from retrieval import Source, retrieve, retrieve_evidence, wiki_evidence, deduplicate
 
 CONFIG_PATH = os.environ.get("SERVER_CONFIG_PATH", "server.cfg")
 MAX_CONCURRENT = 3
@@ -64,7 +64,12 @@ def source_excerpt(source,question,limit=650):
     scores=[len(terms & set(re.findall(r"\w{3,}",chunk.casefold()))) for chunk in chunks]
     # Choose an informative sentence and surrounding original text. Retain
     # publisher order; no synthesized claims or paraphrased evidence.
-    best=max(range(len(chunks)),key=lambda i:(scores[i],min(len(chunks[i]),120),-i))
+    definition=bool(re.match(r"\s*(?:what (?:is|are)|who (?:is|was)|define)\b",question,re.I))
+    title_terms=set(re.findall(r"\w{3,}",source.title.casefold()))
+    if definition and terms & title_terms and len(chunks[0])>30:
+        best=0
+    else:
+        best=max(range(len(chunks)),key=lambda i:(scores[i],min(len(chunks[i]),120),-i))
     text=" ".join(chunks[best:best+3])
     if len(text)>limit:text=text[:limit].rsplit(" ",1)[0]+"..."
     return text
@@ -131,7 +136,11 @@ def make_messages(data, sources, instructions="", research_complete=False):
         messages.append({"role": role, "content": str(text)[:2000]})
     if len(messages) > 1 and messages[-1] == {"role": "user", "content": question}:
         messages.pop()
+    if data.get("article_title"):
+        messages[0]["content"] += "\nThe user is reading "+str(data["article_title"])[:200]+". Treat the open document as the primary source [1]. Resolve follow-ups and pronouns against that document and its current passage. Answer from it first. Only use outside sources if the user asks for them or the document cannot answer; clearly distinguish external evidence."
     evidence = relevant_context(str(data.get("context", "")), question)
+    if data.get("article_passage"):
+        evidence += "\nCurrently displayed passage:\n"+str(data["article_passage"])[:2500]
     source_text = "\n".join(f"[{i}] {s.title}\n{s.url}\n{s.text[:2500]}" for i, s in enumerate(sources, 1))
     messages.append({"role": "user", "content": f"Question: {question}\n\nArticle context:\n{evidence}\n\nRetrieved web sources:\n{source_text}"})
     return messages
@@ -341,12 +350,24 @@ class ResearchService:
             if not question:
                 await emit("error", "No question provided.")
                 return
-            await emit("status", "Searching the internet...")
-            try:
-                sources = await asyncio.wait_for(retrieve_evidence(question, data.get("conversation", [])), 18)
-            except (asyncio.TimeoutError, aiohttp.ClientError):
-                sources = []
             context = str(data.get("context", ""))
+            title=str(data.get("article_title","")).strip()
+            url=str(data.get("article_url","")).strip()
+            anchored=bool(context and title and url)
+            external=bool(re.search(r"\b(?:search (?:the )?(?:web|internet)|external sources?|outside (?:this|the) (?:article|document)|latest|recent news|today|current price|as of now|look up)\b",question,re.I))
+            sources=[Source(title,url,context,kind="article")] if anchored else []
+            if anchored:
+                await emit("status", "Reading current document...")
+            else:
+                await emit("status", "Searching public sources...")
+            if not anchored or external:
+                try:
+                    fetched=await asyncio.wait_for(retrieve_evidence(question,data.get("conversation",[])),18)
+                    sources.extend(s for s in fetched if s.url not in {x.url for x in sources})
+                except (asyncio.TimeoutError,aiohttp.ClientError):
+                    pass
+            # Document mode uses a single grounded answer unless the reader
+            # explicitly asks for wider research: saves scarce free-model calls.
             await emit("status", "Preparing answer...")
             try:
                 if not self.config["API_KEY"] and "openrouter.ai" in self.config["URI"]:
@@ -359,7 +380,7 @@ class ResearchService:
                 preliminary, calls = [], []
                 initial_failed = False
                 try:
-                    async for event in stream_model(self.config, messages, tools=TOOLS):
+                    async for event in stream_model(self.config, messages, tools=None if anchored and not external else TOOLS):
                         if isinstance(event, str):
                             preliminary.append(event)
                         else:

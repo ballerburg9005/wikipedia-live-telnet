@@ -169,7 +169,7 @@ classified access. Everything is fetched from public sources.
 At `Wiki>`:
 
     :brief                       Research dispatch board (AI, science, space)
-    :market gold                 Gold futures, last seven calendar days
+    :market gold                 Gold futures, last seven trading sessions
     :market BTC-USD              Bitcoin/USD
     :market NVDA                 Stock quote chart
     :quotes                      Choose a symbol from the market wire
@@ -182,8 +182,8 @@ At `Wiki>`:
 Market displays use actual observations from Yahoo Finance's public chart
 endpoint, not model output. The service is unofficial and may be unavailable,
 delayed or rate-limited; market values are informational. `d` displays the
-latest available trading session in UTC and `v` (or `7`) returns to a seven-day
-calendar window ending at the latest observation. Dotted lines connect actual
+latest available trading session (UTC); `v` (or `7`) returns to the last seven
+trading sessions (stocks, metals, indices), or seven UTC calendar days for crypto. Dotted lines connect actual
 observations (asterisks). Holidays and weekends may have no observations; metals are
 futures, not spot quotations. `:web gold price` and known ticker price searches
 route directly to this station. Markets never place trades.
@@ -204,7 +204,7 @@ It does not integrate unauthorized copies or bypass a publisher paywall.
 `:pdf` extracts text from a publicly downloadable PDF, including arXiv PDF
 links. Files are bounded to 8 MiB, 40 pages, 100,000 text characters, with a
 separate resource-limited Poppler process. Scanned PDFs have no OCR yet.
-Equations, tables and figures may be incomplete in the plain-text extraction.
+Paragraphs are conservatively reflowed without AI; page separators and apparent tables are preserved. ASCII/CP437 clients get readable transliterations of unsupported scientific characters; UTF-8 retains extracted Unicode. Equations, tables and figures may be incomplete and missing glyphs are not guessed.
 
 ### Conversation controls
 
@@ -216,20 +216,26 @@ to the main console. During generation `c` cancels and `w` exits. Questions
 and transcript are session-local, not persistent. At a question prompt,
 `q` or `:back` returns, and `w` or `:wiki` exits. ANSI and VT52 profiles
 support local history and line editing. Press `a` in a Wikipedia article to
-start a contextual research conversation.
+start a contextual research conversation (also available in web pages, papers
+and PDFs). The selected document is source [1]; follow-ups stay anchored to it.
+Ask explicitly for web research if broader evidence is desired. When the free
+provider is unavailable, the assistant extracts from the same document.
 
 ### Pictures and a second monitor / SSTV
 
 Ordinary Telnet never sends binary images or SSTV tones. Press `i` in a
-Wikipedia article for a freely licensed representative picture; supported
+Wikipedia article for a list of actual illustrations, labeled by section and caption; supported
 web pages show `i:pic` to select a discovered picture. `:image <public URL>`
-shows a small monochrome ASCII preview. Press `f` to explicitly send a
-printable, checksummed JPEG frame, or use `:frame <URL>` directly. The source
+shows a monochrome ASCII preview. Ordinary clients default to picture transfer
+**off**. At the Wiki prompt, set `:pictures companion` when using the companion
+proxy, or `:pictures capture` when intentionally capturing a receive log. Then
+press `f` to send a printable, checksummed JPEG frame, `t` for a tiny frame,
+or use `:frame <URL>` directly. `:pictures off` disables transfer again. The source
 image is bounded to 4 MiB and resized to at most 160x120. The reduced JPEG is
 capped at 12,000 bytes, usually much smaller; base64 adds about one third.
 The frame is ASCII only, but is **intentionally opt-in** because it can be slow
 on a serial connection. A capture log is required; screen scrollback may
-truncate it. End with Enter to return to the reader.
+truncate it. Capture mode waits for Enter; companion mode automatically returns to the same reader page.
 
 On a companion PC or Raspberry Pi, save the terminal receive log and run
 this receiver from the repository root:
@@ -252,9 +258,10 @@ Wi-Fi modem or Telnet-to-serial bridge with a separate audio path.
 
 ### Access check
 
-The old historical-trivia challenge is replaced by a random four-character
-copy check (two attempts; uppercase or lowercase accepted). It stops casual
-random-input scanners but is deliberately not a strong security boundary.
+The access check asks a randomized small addition or subtraction question
+(two attempts). The answer is not printed, so a bot cannot simply copy the
+prompt. It does not defeat determined automated solvers and is not a strong
+security boundary.
 `captcha_disabled=true` is still available for private deployments. Public
 Telnet is not encrypted, so never enter secrets or confidential information.
 
@@ -274,11 +281,12 @@ From the repository root:
 Open `http://127.0.0.1:2324` on the second monitor and connect your preferred
 terminal to `telnet 127.0.0.1 2323`. It forwards to telnet.wiki.gd:23. One local
 terminal session at a time. For other hosts use `--host` and `--port`.
-In a picture preview press `f` for the normal JPEG or `t` for the tiny image
+At the Wiki prompt enter `:pictures companion`. In a picture preview press
+`f` for the normal JPEG or `t` for the tiny image
 (max 80x60, 3,000 JPEG bytes). `:tinyframe <URL>` works directly, too.
 A tiny image's base64 adds about a third to the byte count; no binary escape
-protocol is needed. A normal Telnet client without the companion still works
-and can capture the frame for offline decoding instead.
+protocol is needed. A normal Telnet client without the companion still works with ASCII previews;
+only intentional `:pictures capture` mode displays raw frames for offline decoding.
 
 For the SSTV demonstration, install the optional companion dependencies:
 
