@@ -64,12 +64,18 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         for i,obj in enumerate(objs,1):
             offsets.append(len(data));data+=f'{i} 0 obj\n'.encode()+obj+b'\nendobj\n'
         xref=len(data);data+=b'xref\n0 6\n0000000000 65535 f \n'+b''.join(f'{off:010d} 00000 n \n'.encode() for off in offsets)+f'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode()
-        with patch('media_station.download',new=AsyncMock(return_value=(data,'https://example.org/test.pdf'))):
+        from media_station import _pdf_cache
+        _pdf_cache.clear()
+        with patch('media_station.download',new=AsyncMock(return_value=(data,'https://example.org/test.pdf'))) as download:
             results=await read_pdf('https://example.org/test.pdf')
             self.assertEqual(len(results[0].images),1)
             rendered=await picture(results[0].images[0][1],huge=True)
             self.assertIsNotNone(rendered)
+            robot=await picture(results[0].images[0][1],codec="robot36")
+            self.assertIsNotNone(robot)
+            self.assertEqual(download.await_count,1)
             from PIL import Image
+            with Image.open(io.BytesIO(robot)) as im:self.assertGreater(im.width,160)
             with Image.open(io.BytesIO(rendered)) as im:self.assertGreater(im.width,160)
         self.assertIn('Research terminal PDF',results[0].text)
     async def test_image_worker_roundtrip(self):

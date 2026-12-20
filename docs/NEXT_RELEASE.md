@@ -15,8 +15,11 @@
   article-anchored a/AI, and direct PDF reading.
 - `:asmr ear`: genuine captions when reachable, otherwise clearly marked
   creator chapter notes or unavailable. No invented dialogue.
-- `:board` and `:exchange`: regional chooser and ordinary draft navigation;
-  avoid creating dummy public posts.
+- `:board` and `:exchange`: cancel from title, details, image upload or
+  final preview via Esc/Ctrl-C/:cancel. Ensure there is no public dummy post.
+- Test :weather with an explicitly chosen city, :random, news p/n navigation,
+  market raw-data view o and browser Display & capture.
+- Open a public PDF, press i, select several pages and send with Enter/f/t/g.
 - Optional hardware: SIP authenticated Bell 103 / V.21 data call and a
   separate Robot36 voice call. Verify actual ATA and terminal; do not treat
   software loopback as proof of physical hardware compatibility.

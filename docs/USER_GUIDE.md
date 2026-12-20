@@ -116,16 +116,29 @@ do not spend model calls. Conversations are session-local.
 
 ### Voluntary free-inference contribution
 
-No AI-service account is required to browse. `:donate` explains how to
-contribute if desired. Only use the contribution panel on the
-[HTTPS browser page](https://telnet.wiki.gd/). Create a separate inference
-key in your [OpenRouter settings](https://openrouter.ai/settings/keys),
-set the credit limit to exactly USD 0 (not unlimited), and count BYOK usage
-toward that limit. The site validates the provider allowance; it stores the
-key encrypted but the operator can access it. The service uses free routes
-only and respects each account's limits. Save your removal receipt privately
-or revoke the key directly at OpenRouter. Never give the service your main
-key or paste a key into Telnet.
+No AI-service account is required to browse. To contribute, connect via
+[the HTTPS browser terminal](https://telnet.wiki.gd/) and type `:donate`
+at Wiki>. The private local entry masks the key and asks for explicit
+confirmation. No key is sent to the Telnet service. Use a dedicated
+OpenRouter inference key from https://openrouter.ai/settings/keys with
+a credit limit of exactly $0, including BYOK usage. Choose your own
+expiry (or no expiry). Do not use a primary key or create accounts to
+evade provider quotas. The credential is encrypted at rest but the
+operator controls the vault. Save the removal receipt; `:donate remove`
+opens private receipt entry. Revoke at OpenRouter at any time.
+
+Native Telnet clients only receive instructions; do not enter credentials
+over an unencrypted Telnet or radio link. `:donate status` reports availability.
+
+
+## Weather and observations
+
+`:weather Berlin` (or any city, optionally with country) opens a location
+chooser followed by current modeled conditions and a seven-day forecast.
+The location is explicitly chosen; no precise address is inferred. Data comes
+from Open-Meteo and is forecast data, not official severe-weather warnings.
+`:solar` and `:aurora` cover space weather. `:random` retrieves a random
+article directly from Wikipedia.
 
 ## Market wire
 
@@ -151,8 +164,10 @@ be delayed, and can be missing. Metals are futures rather than spot quotes.
 | 4 | 28 calendar days |
 | 6 | Six months |
 | f / t / g | Transmit full, tiny or huge picture chart |
+| o | Inspect dated provider observations and historical-series URLs |
 
-ASCII charts show compact daily marks for longer periods. The HQ graphics
+ASCII charts show compact daily marks for longer periods (the last hourly
+bar where hourly data is used, not necessarily the official closing price). The HQ graphics
 plot actual hourly observations for shorter ranges where available and daily
 observations for six months. Comparisons normalize each instrument at its
 first common time bucket and retain each asset's timestamps. Intraday
@@ -172,6 +187,10 @@ into practical metro areas, with country/province fallback. Larger regions
 aggregate smaller boards. An optional approximate IP geolocation database
 suggests an area; you can choose a different area manually.
 
+Drafts can be discarded at every field, including during image upload,
+with Escape (Ctrl+[), Ctrl+C or `:cancel`. Empty required fields cancel.
+The final preview requires an explicit y to publish; Enter alone cancels.
+
 Post announcements, or describe an offered and wanted item, a proposed
 public meeting place and details. Posts and attachments are visible to other
 readers; do not publish personal contact details, private addresses or
@@ -187,7 +206,9 @@ worker re-encodes the image. When reading a post press i, then f/t/g.
 
 ## Comics and ASMR
 
-`:comics` opens xkcd and Saturday Morning Breakfast Cereal.
+`:comics` opens xkcd, Saturday Morning Breakfast Cereal, Qwantz / Dinosaur
+Comics, CommitStrip, Extra Ordinary and Bug Martini. Use `:comics qwantz`,
+`:comics commitstrip`, etc.; p/n cycles the publisher's recent strip feed.
 `:comics 123` opens an xkcd number; `:comics random` chooses a strip.
 Use p/n for previous/next, z for a random xkcd, i for the picture preview,
 and f/t/g for transfer.
@@ -207,6 +228,21 @@ browser, open the original video and use **Show transcript** in its
 description. Video/audio streams are not downloaded by the NIC. Operators may also supply
 licensed or otherwise authorized VTT/SRT caption files using the
 [caption directory](OPERATIONS.md#authorized-caption-files).
+
+## Browser display and capture
+
+The collapsed Display & capture section below the two screens provides green,
+amber or white phosphor, scanline selection, and local downloads of the current
+text screen or completed picture. No browsing history is saved by this feature.
+In the web/feed result reader p/n changes articles directly without revisiting
+the result menu. In public PDF page menus, Enter sends the current page if
+graphics are enabled; f/t/g explicitly select the transmission size.
+
+## Packet radio
+
+`:packet` configures a native 40x16 ASCII line-mode terminal with graphics
+off; `:packet 60x20` is a larger option. See the [packet guide](PACKET_RADIO.md)
+for relay topology and efficient navigation.
 
 ## Connection and terminal troubleshooting
 

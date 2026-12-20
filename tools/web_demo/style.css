@@ -24,3 +24,32 @@ button{font:inherit;cursor:pointer;color:#d5ded5;border:1px solid #526258;paddin
 
 
 .terminal-keyboard{position:absolute;left:1px;top:1px;width:1px;height:1px;min-width:0;min-height:0;opacity:0;overflow:hidden;padding:0;border:0;resize:none;pointer-events:none; font-size:16px}
+
+
+/* Compact station controls; the two displays remain free of buttons. */
+:root{--phosphor:#b1f5ae;--phosphor-glow:#68eb7350;--crt-mid:#15291b;--crt-edge:#08120c}
+body[data-phosphor="amber"]{--phosphor:#ffd38b;--phosphor-glow:#fbc35460;--crt-mid:#302414;--crt-edge:#150d06}
+body[data-phosphor="white"]{--phosphor:#e3e7e4;--phosphor-glow:#cddbe040;--crt-mid:#232a28;--crt-edge:#101513}
+.terminal{background:radial-gradient(ellipse at 50% 50%,var(--crt-mid),var(--crt-edge) 80%)}
+#screen{color:var(--phosphor);text-shadow:0 0 5px var(--phosphor-glow)}
+#cursor{background:var(--phosphor)}
+body.no-scanlines .terminal::after,body.no-scanlines .picture-display::after{display:none}
+.connection{align-items:center}
+.status{min-width:0;flex:0 1 270px;line-height:1.35}
+.status .lamp{flex-shrink:0}
+.buttons{justify-content:flex-end;column-gap:12px;row-gap:9px}
+.buttons label{white-space:nowrap}
+.display-settings{margin:14px 0 0;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+.display-settings summary{cursor:pointer;width:max-content;color:#bdcbbf}
+.display-options{display:flex;align-items:center;flex-wrap:wrap;gap:14px;padding:12px 0 8px}
+.display-options label{display:flex;gap:8px;align-items:center;white-space:nowrap}
+.display-options input[type=checkbox]{width:auto;margin:0;accent-color:var(--green)}
+.guide{margin-top:0;border-top:0;grid-template-columns:1.3fr 1fr 1fr;gap:23px}
+.guide>div{min-width:0}
+.guide .connect-command{margin-bottom:8px;max-width:100%;overflow-wrap:anywhere}
+.guide .examples{margin-bottom:9px}
+.guide a{text-underline-offset:3px}
+#no-picture strong{font-weight:600;letter-spacing:.11em}
+@media(min-width:901px){.terminal-base{margin-bottom:4px}.hardware-heading label{white-space:nowrap}}
+@media(max-width:900px){.connection{flex-wrap:wrap}.buttons{justify-content:flex-start}.status{flex-basis:100%}.guide{grid-template-columns:1fr 1fr}.guide>div:first-child{grid-column:1/-1}}
+@media(max-width:570px){.guide{grid-template-columns:1fr;gap:18px}.guide>div:first-child{grid-column:auto}.buttons{gap:9px}.buttons label{gap:5px}.buttons select{max-width:150px}.connection{padding:14px 0}.display-options{gap:10px}header h1{letter-spacing:.07em}}

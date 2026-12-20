@@ -1,0 +1,42 @@
+# Packet-radio and severely bandwidth-limited terminals
+
+The NIC is a TCP Telnet host, not an RF transmitter or a packet node.
+A TNC or software modem needs a gateway that exposes a bidirectional
+byte stream to the NIC's TCP port 23. For example:
+
+`terminal / radio TNC → AX.25 link → packet node / TCP relay → telnet.wiki.gd:23`
+
+This can use a serial terminal attached to a gateway, a local packet
+node with a TCP relay, or an IP-over-radio network. Your chosen radio
+software, modem, and network determine how the stream is bridged. A
+plain RF-only link without a reachable relay cannot get live Internet
+content. No transmit hardware or RF relay is included here.
+
+## Low-bandwidth profile
+
+At the native login, select ASCII, a small screen (40x16 or 60x20),
+`dumb-line`, and pictures **none**. If the connection is already
+established, `:packet` sets 40x16 ASCII and line-buffered navigation,
+or `:packet 60x20` chooses a larger screen. This avoids cursor commands
+and picture traffic. `:term` restores normal settings.
+
+- Use the **number + Enter** to open an item instead of repeatedly
+  moving the cursor and reprinting the menu.
+- h/l + Enter changes a page, q + Enter returns, w + Enter exits the reader.
+- Compact high-value data: `:weather`, `:brief`, `:wire`, `:market`,
+  `:pubmed`, `:science`, `:board`, or a Wikipedia topic.
+- At 300 baud with 8N1 asynchronous serial framing, about 30 characters
+  per second is a useful ideal upper bound before protocol overhead.
+  Packet retransmissions and half-duplex turnaround reduce it further.
+- On a genuinely cursor-capable direct link, ANSI/VT52 use incremental
+  selection updates; choose the appropriate capability instead of
+  dumb-line when it works. Keep graphics off unless there is a separate
+  channel and a compatible receiver.
+- Do not send API keys or personal information over raw Telnet or radio.
+  Observe the rules applicable to your radio service and location.
+
+For RF-free testing, the browser can simulate 300, 1200, 2400 or 9600
+baud and can disable graphics. This demonstrates transfer speed, not
+AX.25 retransmission or actual RF. The separate [Bell 103/V.21 lab](../tools/sip/README.md)
+sends real modem tones through SIP; it is not an AX.25 radio modem.
+Actual on-air testing with TNCs and packet nodes is still outstanding.

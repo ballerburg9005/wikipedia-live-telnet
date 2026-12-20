@@ -200,7 +200,7 @@ hop but does not make a direct external Telnet session encrypted.
 ## Retrieval and model behaviour
 
 - The assistant is an integrated, read-only retrieval service. It can
-  request at most one follow-up research round (up to three read/search
+  request at most one follow-up research round (up to two read/search
   operations), with bounded source sizes, citations and validated output.
   Document conversations start with the open document and do not always
   conduct an outside search.
@@ -271,6 +271,7 @@ modem or screen emulator). Osborne reference: [Osborne 1 Technical Manual
 | `telnet-server/retrieval.py`, `knowledge.py` | Bounded web, RSS and scientific-literature retrieval |
 | `telnet-server/research.py` | In-process model client, document context and source fallback |
 | `telnet-server/stations.py` | Archive search, comics and market charts |
+| `telnet-server/weather_station.py` | Named-city geocoding and forecast |
 | `telnet-server/asmr_station.py` | Channel feed, caption previews and source chapters |
 | `telnet-server/board.py`, `donations.py` | Local boards and encrypted donor-key vault |
 | `telnet-server/media_station.py`, `media_worker.py` | Public image/PDF extraction and reduction |
@@ -323,7 +324,11 @@ into the gateway and HTTPS web demo. Set both containers' environment to
 `NIC_DONOR_DB=/donations/keys.sqlite3` and
 `NIC_DONOR_MASTER_FILE=/run/nic-donor-master`. Keep the DB and master outside
 source control, separate from other service data; protect or omit backups.
-If disabled, the donation panel is absent. Never accept keys via Telnet.
+If disabled, :donate reports unavailable. In the HTTPS browser terminal,
+:donate opens private local masked entry, :donate remove revokes a receipt,
+and :donate status reports availability. The browser sends the secret only
+to the dedicated HTTPS JSON endpoint, never upstream as Telnet input.
+Raw native Telnet clients receive instructions, not a credential field.
 The HTTPS proxy must restrict Origin and strip untrusted forwarding headers.
 The vault verifies exact $0 credit limit (including BYOK usage), current free
 quota, and expiry using the provider's metadata endpoint. Inference is limited
@@ -361,3 +366,7 @@ read-only at that path. Use the exact eleven-character video ID and a
 files below 512 KiB; the reader displays up to 400 cues or 5,000 words.
 These files take precedence over public previews. Do not mount subscriber
 credentials, cookies, or arbitrary user uploads here.
+
+Open public PDFs are held in a memory-only LRU for page rendering: a maximum
+of four files, 16 MiB total, and a ten-minute retention window. This avoids
+re-downloading the same source for each original page image.

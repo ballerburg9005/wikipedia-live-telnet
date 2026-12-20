@@ -158,3 +158,20 @@ other Windows versions, Osborne hardware, or all modem configurations.
 - The reported ASMR video `2IsTGiXHJhg` has 38 genuine creator chapter notes. YouTube refused
   anonymous captions from the hosting IP; the notes appeared with caption
   unavailability clearly marked. No generated dialogue remained.
+
+## NIC 1.2.6 regression update (20 December 2026)
+
+- 137 Python and 12 JavaScript tests passed on the ARM64 candidate.
+- Board tests verify a discarded draft never calls the moderation or
+  publishing function, including cancellation during exchange fields and
+  image upload; explicit affirmative confirmation is tested separately.
+- PDF fixture tests render the actual page with Poppler, exercise an SSTV
+  raster and verify one download is reused. Terminal tests exercise Enter
+  and direct action selection while retaining the PDF page list.
+- Tests cover raw market observations, named-city weather data, random
+  Wikipedia selection, Qwantz publisher links and direct feed navigation.
+- Browser tests cover the private contribution control split across
+  output chunks, the absence of the web form, and local capture settings.
+  No live donor API key was used in testing.
+- `:packet` is a native compact ASCII line profile. Real AX.25
+  radio links or physical TNCs have not yet been tested.

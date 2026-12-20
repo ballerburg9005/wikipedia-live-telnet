@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const sizeSelect = $("size");
 if (window.innerWidth < 570) sizeSelect.value = "40x16";
 else if (window.innerWidth < 900) sizeSelect.value = "52x24";
-let screen;
+let screen, donation=null, controlTail="";
 const terminal = $("terminal"), output = $("screen"), cursor = $("cursor");
 const keyboard = $("terminal-keyboard"), status = $("status"), lamp = $("lamp");
 const image = $("picture"), waiting = $("no-picture"), bytes = $("bytes");
@@ -22,8 +22,8 @@ function modeUI(){const none=codecSelect.value==="none";receiver.hidden=none;doc
 codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
-let uploadPrompt=false,outputTail="",uploading=false;
-const initial = "WIKI TELNET NIC 1.2.5\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nTap/click the terminal to type. Answer the access check, then type a topic or :help.\r\n\r\n";
+let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
+const initial = "WIKI TELNET NIC 1.2.6\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -33,9 +33,10 @@ function newScreen() {
 newScreen();
 function draw() {
   paintPending = false;
-  output.textContent = screen.text();
-  cursor.style.setProperty("--row", screen.y);
-  cursor.style.setProperty("--col", screen.x);
+  const display=donation?donation.screen:screen;
+  output.textContent = display.text();
+  cursor.style.setProperty("--row", display.y);
+  cursor.style.setProperty("--col", display.x);
 }
 function schedule() { if (!paintPending) { paintPending = true; requestAnimationFrame(draw); } }
 function fit() {
@@ -58,7 +59,7 @@ function inputEnabled(active){
 }
 function setStatus(text, mode = "") { status.textContent = text; lamp.className = "lamp " + mode; }
 function resetImage() {
-  generation++; stopAudio(); scan.hidden=true;
+  generation++; stopAudio(); scan.hidden=true;$("save-image").disabled=true;
   if (imageURL) URL.revokeObjectURL(imageURL);
   imageURL = null; image.removeAttribute("src"); image.hidden = true;
   waiting.hidden = false; bytes.textContent = "0 BYTES"; count = 0;
@@ -72,7 +73,7 @@ function edgeColor(img){
   return "rgb("+rgb.join(",")+")";
 }
 function startVoice(data){
-  generation++;stopAudio();
+  generation++;stopAudio();$("save-image").disabled=true;
   voiceBusy=true;inputEnabled(false);
   setStatus("SSTV / voice channel - modem paused","online");
   if(imageURL)URL.revokeObjectURL(imageURL);imageURL=null;
@@ -119,6 +120,7 @@ function finishVoice(ok){
     if(gen!==generation)return;
     const queued=pendingTerminal;
     stopAudio();
+    $("save-image").disabled=!complete;
     bytes.textContent=complete?"#"+count+" · SSTV RX "+v.rx.height+"/"+v.rx.height+" · COMPLETE":"SSTV SIGNAL INCOMPLETE";
     if(queued){screen.write(queued);schedule();}
     if(socket&&socket.readyState===WebSocket.OPEN){
@@ -146,17 +148,17 @@ async function received(blob,codec) {
       count++;const label="#"+count+" · "+blob.size.toLocaleString("en-US")+" BYTES";
       bytes.textContent=label;
       $("picture-lamp").classList.add("on");
-      scan.hidden=true;image.hidden=false;waiting.hidden=true;image.style.backgroundColor=edgeColor(image);
+      scan.hidden=true;image.hidden=false;waiting.hidden=true;image.style.backgroundColor=edgeColor(image);$("save-image").disabled=false;
     };
     image.src=imageURL;
   }catch(_){bytes.textContent="FRAME INVALID";}
 }
 function send(data) {
-  if (!voiceBusy && socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 4096) socket.send(data);
+  if (!donation && !voiceBusy && socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 4096) socket.send(data);
 }
 $("connect").addEventListener("click", () => {
   if (socket) return;
-  uploadPrompt=false;uploading=false;outputTail="";
+  uploadPrompt=false;uploading=false;outputTail="";uploadGeneration++;donation=null;controlTail="";
   if(codecSelect.value==="robot36"){try{audioContext=audioContext||new AudioContext();audioContext.resume().catch(()=>{});}catch(_){}}
   screen.reset(); screen.write("Connecting to telnet.wiki.gd...\r\n"); schedule(); resetImage();
   setStatus("Dialing NIC...", "connecting"); online(true);
@@ -177,9 +179,9 @@ $("connect").addEventListener("click", () => {
       else if (data.type === "output") {
         outputTail=(outputTail+String(data.text)).slice(-240);
         if(outputTail.includes("Paste base64 lines"))uploadPrompt=true;
-        if(outputTail.includes("Upload complete.")){uploadPrompt=false;outputTail="";}
+        if(outputTail.includes("Upload complete.")||outputTail.includes("Draft discarded.")){uploadPrompt=false;outputTail="";}
         if(voiceBusy)pendingTerminal=(pendingTerminal+String(data.text)).slice(-262144);
-        else{screen.write(String(data.text));schedule();}
+        else{routeOutput(String(data.text));schedule();}
       }
       else if (data.type === "status"&&!voiceBusy) setStatus(String(data.text), data.text.startsWith("Connected") ? "online" : "connecting");
     } catch (_) { /* Invalid control messages never reach the DOM. */ }
@@ -187,7 +189,7 @@ $("connect").addEventListener("click", () => {
   ws.addEventListener("error", () => setStatus("Unable to connect / retry later"));
   ws.addEventListener("close", () => {
     if (socket !== ws) return;
-    socket = null; stopAudio(); online(false); setStatus("Disconnected / connect to start again");
+    socket = null; uploadGeneration++;uploading=false;uploadPrompt=false;donation=null;controlTail="";stopAudio();schedule(); online(false); setStatus("Disconnected");
   });
 });
 sizeSelect.addEventListener("change", () => { newScreen(); fit(); draw(); });
@@ -212,6 +214,7 @@ function flushKeyboard(){
   if(keyboard.disabled||voiceBusy||uploading){resetKeyboard();return;}
   const raw=keyboard.value.split(sentinel).join("");
   resetKeyboard();
+  if(donation){donationText(raw);return;}
   if(raw)send(raw.replace(/\r\n|\r|\n/g,"\r\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"").slice(0,768));
 }
 keyboard.addEventListener("beforeinput",event=>{
@@ -219,21 +222,32 @@ keyboard.addEventListener("beforeinput",event=>{
   if(event.inputType==="deleteContentBackward"||event.inputType==="insertLineBreak"||event.inputType==="insertParagraph"){
     if(event.cancelable){
       event.preventDefault();
-      send(event.inputType==="deleteContentBackward"?"\x7f":"\r\n");
+      if(donation)donationKey(event.inputType==="deleteContentBackward"?"Backspace":"Enter");
+      else send(event.inputType==="deleteContentBackward"?"\x7f":"\r\n");
       resetKeyboard();
     }
   }
 });
 keyboard.addEventListener("input",event=>{
   if(event.isComposing)return;
-  if(event.inputType==="deleteContentBackward"){send("\x7f");resetKeyboard();}
+  if(event.inputType==="deleteContentBackward"){if(donation)donationKey("Backspace");else send("\x7f");resetKeyboard();}
   else flushKeyboard();
 });
 keyboard.addEventListener("compositionend",flushKeyboard);
 const keys = {Enter:"\r\n",Backspace:"\x7f",Tab:"\t",ArrowUp:"\x1b[A",ArrowDown:"\x1b[B",ArrowRight:"\x1b[C",ArrowLeft:"\x1b[D",Escape:"\x1b"};
 terminal.addEventListener("keydown", event => {
   if (!socket || socket.readyState !== WebSocket.OPEN || event.metaKey || event.altKey || event.isComposing) return;
-  if(voiceBusy||uploading){event.preventDefault();return;}
+  if(donation){
+    if(event.ctrlKey&&event.key.toLowerCase()==="v")return;
+    if(event.ctrlKey&&event.key.toLowerCase()==="c"&&String(window.getSelection()))return;
+    event.preventDefault();
+    donationKey((event.ctrlKey&&["[","c"].includes(event.key.toLowerCase()))?"Escape":event.key);
+    return;
+  }
+  const abort=event.key==="Escape"||(event.ctrlKey&&event.key==="[")||(event.ctrlKey&&event.key.toLowerCase()==="c"&&!String(window.getSelection()));
+  if(voiceBusy){event.preventDefault();return;}
+  if(abort){event.preventDefault();uploadGeneration++;uploading=false;uploadPrompt=false;send(event.ctrlKey&&event.key.toLowerCase()==="c"?"\x03":"\x1b");return;}
+  if(uploading){event.preventDefault();return;}
   let data = keys[event.key];
   if (event.ctrlKey) data = {a:"\x01",e:"\x05",u:"\x15"}[event.key.toLowerCase()];
   else if (!data && event.key.length === 1) data = event.key;
@@ -242,58 +256,164 @@ terminal.addEventListener("keydown", event => {
 terminal.addEventListener("paste", async event => {
   if (!socket) return;event.preventDefault();
   const raw=event.clipboardData.getData("text");
+  if(donation){donationText(raw.trim());return;}
   if(uploadPrompt&&!uploading){
     const data=raw.replace(/\s/g,"");
     if(!data||data.length>16000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data)){setStatus("Invalid or oversized base64 picture","online");return;}
     const ws=socket,rate=Number(baud.value);
     uploading=true;
+    const transfer=++uploadGeneration;
     const packet=data.match(/.{1,64}/g).join("\r\n")+"\r\n\r\n";
-    for(let i=0;i<packet.length&&socket===ws;i+=512){
+    for(let i=0;i<packet.length&&socket===ws&&transfer===uploadGeneration;i+=512){
       if(ws.readyState!==WebSocket.OPEN)break;
       const chunk=packet.slice(i,i+512);send(chunk);
       await new Promise(resolve=>setTimeout(resolve,Math.max(600,rate?Math.ceil(chunk.length*10000/rate)+40:600)));
     }
-    uploading=false;uploadPrompt=false;outputTail="";
+    if(transfer===uploadGeneration){uploading=false;uploadPrompt=false;outputTail="";}
     return;
   }
   send(raw.replace(/[\r\n\x00-\x1f\x7f]/g," ").slice(0,768));
 });
 window.addEventListener("pagehide", () => { if (socket) socket.close(); if (imageURL) URL.revokeObjectURL(imageURL); });
 
-// Credentials travel only through the dedicated HTTPS JSON endpoints.
-if (location.protocol === "https:" && $("donor-panel")) {
-  async function donorStatus() {
-    try {
-      const response = await fetch("donations/status", {cache:"no-store"});
-      const data = await response.json();
-      $("donor-panel").hidden = !data.enabled;
-      if (data.enabled) $("donor-status").textContent = data.available_keys + " verified contributions · " + data.remaining + " locally available free requests";
-    } catch (_) { $("donor-panel").hidden = true; }
+// Optional presentation preferences are local-only; no terminal history is
+// persisted. Capture only the current screen or the fully received picture.
+const phosphor=$("phosphor"),scanlines=$("scanlines");
+try{
+  const saved=JSON.parse(localStorage.getItem("nic-display-v1")||"{}");
+  if(["green","amber","white"].includes(saved.phosphor))phosphor.value=saved.phosphor;
+  if(typeof saved.scanlines==="boolean")scanlines.checked=saved.scanlines;
+}catch(_){}
+function displaySettings(){
+  document.body.dataset.phosphor=phosphor.value;
+  document.body.classList.toggle("no-scanlines",!scanlines.checked);
+  try{localStorage.setItem("nic-display-v1",JSON.stringify({phosphor:phosphor.value,scanlines:scanlines.checked}));}catch(_){}
+}
+phosphor.addEventListener("change",displaySettings);scanlines.addEventListener("change",displaySettings);displaySettings();
+function downloadBlob(blob,name){
+  if(!blob)return;
+  const url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+$("save-screen").addEventListener("click",()=>{
+  downloadBlob(new Blob([screen.text().split("\n").map(x=>x.trimEnd()).join("\n")+"\n"],{type:"text/plain;charset=utf-8"}),"nic-screen.txt");
+});
+$("save-image").addEventListener("click",()=>{
+  if(voiceBusy||$("save-image").disabled)return;
+  if(!scan.hidden){scan.toBlob(blob=>downloadBlob(blob,"nic-sstv.png"),"image/png");return;}
+  if(!image.hidden&&image.complete&&image.naturalWidth){
+    const c=document.createElement("canvas");c.width=image.naturalWidth;c.height=image.naturalHeight;
+    c.getContext("2d").drawImage(image,0,0);
+    c.toBlob(blob=>downloadBlob(blob,"nic-picture.png"),"image/png");
   }
-  async function donorPost(endpoint, payload, form) {
-    const button = form.querySelector("button");
-    button.disabled = true;
-    try {
-      const response = await fetch("donations/"+endpoint, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload), cache:"no-store"});
-      const data = await response.json();
-      $("donor-message").textContent = data.message + (data.receipt ? " " + data.receipt + " — save privately." : "");
-      await donorStatus();
-    } catch (_) { $("donor-message").textContent = "Could not complete the request."; }
-    finally {button.disabled = false;}
+});
+
+
+// The server's trusted application OSC marker is preserved across byte
+// chunks. Retrieved text cannot contain ESC or BEL (Terminal.write cleans it).
+const donationMarkers={"\x1b]NIC-DONATE:ADD\x07":"add","\x1b]NIC-DONATE:REMOVE\x07":"revoke"};
+function routeOutput(text){
+  let pending=controlTail+text;controlTail="";
+  for(;;){
+    let idx=-1,marker="";
+    for(const key of Object.keys(donationMarkers)){
+      const at=pending.indexOf(key);
+      if(at>=0&&(idx<0||at<idx)){idx=at;marker=key;}
+    }
+    if(idx<0)break;
+    screen.write(pending.slice(0,idx));pending=pending.slice(idx+marker.length);
+    beginDonation(donationMarkers[marker]);
   }
-  $("donor-add").addEventListener("submit", event => {
-    event.preventDefault();
-    const key = $("donor-key").value.trim();
-    $("donor-key").value = "";
-    const consent = $("donor-consent").checked;
-    $("donor-consent").checked = false;
-    donorPost("add", {key, consent}, event.currentTarget);
-  });
-  $("donor-revoke").addEventListener("submit", event => {
-    event.preventDefault();
-    const receipt = $("donor-receipt").value.trim();
-    $("donor-receipt").value = "";
-    donorPost("revoke", {receipt}, event.currentTarget);
-  });
-  donorStatus();
+  for(let n=Math.min(pending.length,32);n>0;n--){
+    if(Object.keys(donationMarkers).some(key=>key.startsWith(pending.slice(-n)))){
+      controlTail=pending.slice(-n);pending=pending.slice(0,-n);break;
+    }
+  }
+  screen.write(pending);
+}
+function donationLine(s,text){
+  const words=String(text).split(/\s+/);let line="";
+  for(const word of words){
+    if(line&&line.length+1+word.length>s.cols-1){s.write(line+"\r\n");line="";}
+    if(word.length>=s.cols){if(line){s.write(line+"\r\n");line="";}for(let i=0;i<word.length;i+=s.cols-1)s.write(word.slice(i,i+s.cols-1)+"\r\n");}
+    else line+=(line?" ":"")+word;
+  }
+  if(line)s.write(line+"\r\n");
+}
+function drawDonation(){
+  const d=donation;if(!d)return;
+  const s=d.screen;s.reset();
+  donationLine(s,"NIC / PRIVATE CONTRIBUTION");
+  if(d.stage==="checking"){donationLine(s,"Checking contribution service...");}
+  else if(d.stage==="entry"){
+    if(d.action==="add"){
+      donationLine(s,"Dedicated key: openrouter.ai/settings/keys. Set credit limit exactly $0; count BYOK usage. Choose expiry or none. Use your own key.");
+      donationLine(s,"Encrypted storage; operator can access key. Revoke at OpenRouter.");
+      donationLine(s,"Paste key (hidden). Enter continues.");
+    }else donationLine(s,"Enter removal receipt (hidden).");
+    donationLine(s,d.secret.length?("["+d.secret.length+" characters entered]"):"[empty]");
+    donationLine(s,"Esc:cancel");
+  }else if(d.stage==="confirm"){
+    donationLine(s,d.action==="add"?"Authorize NIC free research requests using this key?":"Remove this contribution?");
+    donationLine(s,"y:confirm  Esc:cancel");
+  }else if(d.stage==="pending"){
+    donationLine(s,"Verifying with provider. Please wait.");
+  }else if(d.stage==="done"){
+    donationLine(s,d.message);
+    if(d.receipt){donationLine(s,"REMOVAL RECEIPT / save privately");donationLine(s,d.receipt);}
+    donationLine(s,"Enter / Esc:back to Wiki");
+  }
+  schedule();
+}
+async function beginDonation(action){
+  if(location.protocol!=="https:"||donation||!socket)return;
+  donation={action,stage:"checking",secret:"",receipt:"",message:"",screen:new RnetScreen(screen.cols,screen.rows)};
+  const d=donation;drawDonation();
+  try{
+    const r=await fetch("donations/status",{cache:"no-store"});
+    const info=await r.json();if(d!==donation)return;
+    d.stage=info.enabled?"entry":"done";
+    if(!info.enabled)d.message="Contribution service unavailable.";
+  }catch(_){if(d!==donation)return;d.stage="done";d.message="Contribution service unavailable.";}
+  drawDonation();
+}
+function endDonation(){
+  if(!donation)return;
+  donation.secret="";donation.receipt="";donation=null;schedule();
+  focusKeyboard();
+}
+function donationText(raw){
+  const d=donation;if(!d||d.stage!=="entry")return;
+  d.secret=(d.secret+String(raw).replace(/[^A-Za-z0-9_-]/g,"")).slice(0,d.action==="add"?80:43);
+  drawDonation();
+}
+function donationKey(key){
+  const d=donation;if(!d)return;
+  if(d.stage==="pending")return;
+  if(key==="Escape"){endDonation();return;}
+  if(d.stage==="done"){if(key==="Enter")endDonation();return;}
+  if(d.stage==="entry"){
+    if(key==="Backspace")d.secret=d.secret.slice(0,-1);
+    else if(key==="Enter"){if(d.secret)d.stage="confirm";}
+    else if(key.length===1){donationText(key);return;}
+    drawDonation();
+  }else if(d.stage==="confirm"){
+    if(key.toLowerCase()==="y")submitDonation(d);
+    else if(key.toLowerCase()==="n"||key==="Enter")endDonation();
+  }
+}
+async function submitDonation(d){
+  if(d!==donation||d.stage!=="confirm")return;
+  d.stage="pending";drawDonation();
+  const body=d.action==="add"?{key:d.secret,consent:true}:{receipt:d.secret};
+  d.secret="";
+  try{
+    const response=await fetch("donations/"+d.action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store"});
+    const result=await response.json();
+    if(d!==donation)return;
+    d.message=String(result.message||"Request completed.").slice(0,300);
+    d.receipt=typeof result.receipt==="string"?result.receipt.slice(0,80):"";
+  }catch(_){if(d!==donation)return;d.message="Could not complete the request.";}
+  if(d===donation){d.stage="done";drawDonation();}
 }

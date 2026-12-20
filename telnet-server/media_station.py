@@ -6,6 +6,8 @@ import io
 import os
 import re
 import sys
+import time
+from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlsplit, urljoin, unquote
 import aiohttp
@@ -16,6 +18,30 @@ _slots=asyncio.Semaphore(1) # one decoder fits the 512 MiB live container budget
 PDF_MAX=8*1024*1024
 IMAGE_MAX=4*1024*1024
 WORKER=str(Path(__file__).with_name('media_worker.py'))
+# Retain the already downloaded public PDF for its page-image reader. Bounded
+# shared LRU; no cookies, credentials, disk persistence or unlimited downloads.
+_pdf_cache=OrderedDict()
+_PDF_CACHE_BYTES=16*1024*1024
+_PDF_CACHE_TTL=600
+
+def remember_pdf(url,data):
+    if len(data)>PDF_MAX:return
+    _pdf_cache.pop(url,None)
+    _pdf_cache[url]=(time.monotonic(),data)
+    for key,(stamp,_) in list(_pdf_cache.items()):
+        if time.monotonic()-stamp>_PDF_CACHE_TTL:_pdf_cache.pop(key,None)
+    while len(_pdf_cache)>4 or sum(len(v[1]) for v in _pdf_cache.values())>_PDF_CACHE_BYTES:
+        _pdf_cache.popitem(last=False)
+
+async def pdf_bytes(url):
+    hit=_pdf_cache.get(url)
+    if hit and time.monotonic()-hit[0]<_PDF_CACHE_TTL:
+        _pdf_cache.move_to_end(url)
+        return hit[1],url
+    data,final=await download(url,'pdf')
+    remember_pdf(final,data)
+    return data,final
+
 
 async def download(url,kind):
     maximum=PDF_MAX if kind=='pdf' else IMAGE_MAX
@@ -113,7 +139,7 @@ async def read_pdf(url):
     if _slots.locked(): return []
     try:
         async with _slots:
-            data,final=await download(url,'pdf')
+            data,final=await pdf_bytes(url)
             raw=await run_worker(data,'pdf')
         text=raw.decode('utf-8','replace')
         pages=[]
@@ -130,21 +156,25 @@ async def read_pdf(url):
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
         return []
 
-async def picture(url,tiny=False,codec="jpeg",huge=False):
-    if _slots.locked(): return None
+async def picture(url,tiny=False,codec="jpeg",huge=False,detailed=False):
     try:
-        async with _slots:
-            page=re.fullmatch(r'pdf-page:(\d{1,2}):(https?://.+)',url)
-            if page:
-                number=int(page[1])
-                if not 1<=number<=40:return None
-                data,_=await download(page[2],'pdf')
-                data=await run_worker(data,'pdf-page-'+str(number))
-            else:
-                data,_=await download(url,'image')
-            kind='image-tiny' if tiny else ('image-huge' if huge else 'image')
-            return await run_worker(data,kind+('-'+codec if codec!='jpeg' else ''))
+        await asyncio.wait_for(_slots.acquire(),8)
+    except asyncio.TimeoutError:
+        return None
+    try:
+        page=re.fullmatch(r'pdf-page:(\d{1,2}):(https?://.+)',url)
+        if page:
+            number=int(page[1])
+            if not 1<=number<=40:return None
+            data,_=await pdf_bytes(page[2])
+            data=await run_worker(data,'pdf-page-'+str(number))
+        else:
+            data,_=await download(url,'image')
+        kind='image-tiny' if tiny else ('image-huge' if huge or ((page or detailed) and codec.startswith('robot')) else 'image')
+        return await run_worker(data,kind+('-'+codec if codec!='jpeg' else ''))
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError): return None
+    finally:_slots.release()
+
 
 async def tiny_picture(jpeg,codec="jpeg"):
     if _slots.locked():return None

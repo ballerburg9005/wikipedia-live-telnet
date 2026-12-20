@@ -92,6 +92,11 @@ class WikiService:
             result = await self._query(session, list="search", srsearch=query[:300], srlimit=10)
             return [item["title"] for item in result.get("query", {}).get("search", [])]
 
+    async def random(self):
+        async with self._session() as session:
+            result=await self._query(session,list="random",rnnamespace=0,rnlimit=1)
+            return [item["title"] for item in result.get("query",{}).get("random",[]) if item.get("title")]
+
     async def images(self, title):
         async with self._session() as session:
             data=await self._query(session,action="parse",page=title,redirects=1,prop="text",disableeditsection=1,disablelimitreport=1)

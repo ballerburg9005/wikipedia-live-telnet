@@ -313,7 +313,7 @@ class Demo:
                     raw = msg.data.encode("ascii", "replace")
                     # No Telnet IAC or arbitrary binary. Standard editing
                     # controls and ANSI arrows work through the fixed host.
-                    if any(c < 32 and c not in (1, 5, 8, 9, 10, 13, 21, 27) for c in raw):
+                    if any(c < 32 and c not in (1, 3, 5, 8, 9, 10, 13, 21, 27) for c in raw):
                         continue
                     now = time.monotonic()
                     tokens = min(2048.0, tokens + (now - previous) * 1024)

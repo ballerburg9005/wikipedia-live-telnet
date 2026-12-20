@@ -275,6 +275,7 @@ def chart_lines(meta,points,period,width,height):
         axis=fmt(hi-span*y/(height-1)) if tick else ""
         lines.append(axis[-lw:].rjust(lw)+("+" if tick else "|")+"".join(row))
     lines.extend(axis_rows(t0,t1,plotw,lw,period))
+    if period!="day" and meta.get("nic_interval")=="1h":lines.append("Last hourly bar per day (not official close)")
     lines.append("Yahoo Finance / may be delayed")
     if kind=="FUTURE":lines.append("Futures contract, not spot price")
     lines.append("UTC "+datetime.fromtimestamp(t1,timezone.utc).strftime("%Y-%m-%d %H:%M"))
@@ -406,6 +407,26 @@ def comparison_lines(a,b,period,width,height):
     lines.extend(axis_rows(first,last,plotw,lw,period))
     lines.extend(["A . / B , / * overlap. : ; last quote (no data).","Yahoo Finance / UTC / quoted currency changes."])
     return [x[:width] for x in lines]
+
+def observation_lines(data,period,width):
+    """Auditable provider values used in the high-resolution plot."""
+    lines=["MARKET OBSERVATIONS / Yahoo Finance",
+           "UTC timestamps label provider bars.","Dashed holds are not observations.",""]
+    normalized=comparison_series(*data,period,intraday=True) if len(data)==2 else []
+    for i,(meta,points) in enumerate(data):
+        symbol=str(meta.get("symbol","?"))
+        series=dict(normalized[i]) if normalized else {}
+        visible=period_points(meta,points,period,intraday=True)
+        if normalized:visible=[(t,v) for t,v in visible if t in series]
+        lines.extend([f"{symbol} / {meta.get('currency','')} / {meta.get('nic_interval','?')}",
+                      "Most recent first."])
+        for t,v in reversed(visible):
+            stamp=datetime.fromtimestamp(t,timezone.utc).strftime("%d.%m %H:%M")
+            change=f" {series[t]:+.2f}%" if t in series else ""
+            lines.append(f"{stamp} {v:.6g}{change}")
+        lines.extend(["","Historical series:",
+                      "https://finance.yahoo.com/quote/"+quote(symbol,safe="")+"/history/",""])
+    return lines
 
 def market_picture(data,period,size="full",codec="jpeg"):
     """Antialiased, labeled graph of genuine intraday or daily observations."""
@@ -703,17 +724,42 @@ async def aurora_watch():
     except (aiohttp.ClientError,asyncio.TimeoutError,ET.ParseError,ValueError):return []
 
 COMIC_FEED="https://www.smbc-comics.com/comic/rss"
+COMIC_FEEDS={
+    "smbc":("SMBC",COMIC_FEED),
+    "qwantz":("Dinosaur Comics","https://qwantz.com/rssfeed.php"),
+    "commitstrip":("CommitStrip","https://www.commitstrip.com/en/feed/"),
+    "exocomics":("Extra Ordinary","https://www.exocomics.com/index.xml"),
+    "bugmartini":("Bug Martini","https://www.bugmartini.com/feed/"),
+}
 _comic_cache={}
+def comic_key(query):
+    q=query.strip().lower()
+    return {"qwatz":"qwantz","dinosaur":"qwantz","dinosaur comics":"qwantz","extra ordinary":"exocomics","smbc latest":"smbc"}.get(q,q)
+
 async def comic_search(query):
-    # Curated public comic archive. Fetch only the requested published comic.
-    query=query.strip().lower()
-    if query in ("smbc","smbc latest"):
+    # Curated public comic archives, with the publisher's own images.
+    query=comic_key(query)
+    if query in COMIC_FEEDS:
         from knowledge import read_feed
-        items=await read_feed(COMIC_FEED)
+        name,feed=COMIC_FEEDS[query]
+        cached=_comic_cache.get(query)
+        if cached and time.monotonic()-cached[0]<600:return cached[1]
+        items=await read_feed(feed)
+        out=[]
         for item in items:
+            if not item.images:continue
             item.kind="comic";item.opened=True;item.snippet_only=False
-            item.text=(item.feed_body or item.text or "Comic image from the publisher feed.")+"\n\nSMBC / press i for the comic."
-        return items
+            if query=="qwantz":
+                def secure(url):
+                    p=urlsplit(url)
+                    return "https://"+url[7:] if p.scheme=="http" and p.hostname in ("www.qwantz.com","qwantz.com") else url
+                item.url=secure(item.url)
+                item.images=[(label,secure(url)) for label,url in item.images]
+            item.text=(item.feed_body or item.text or "Comic image from the publisher feed.")+"\n\n"+name+" / press i for the comic."
+            out.append(item)
+        if len(_comic_cache)>=48:_comic_cache.pop(next(iter(_comic_cache)))
+        _comic_cache[query]=(time.monotonic(),out)
+        return out
     if query and not query.isdigit() and query not in ("xkcd","latest"):return []
     number=int(query) if query.isdigit() and len(query)<=6 else 0
     if number==404:number=403

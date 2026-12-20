@@ -2,6 +2,20 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.6 — station navigation and capture
+
+- Draft cancellation via Escape/Ctrl+[/Ctrl+C or :cancel and explicit
+  publish confirmation, including attachments.
+- Raw market observations (o), native named-city weather forecasts, random
+  Wikipedia exploration, and direct p/n navigation between web results.
+- Retain public PDFs briefly in a bounded in-memory cache; send selected
+  PDF pages immediately on Enter, preserve page-menu position.
+- Private browser-local :donate mode (no external page form); only HTTPS
+  carries credentials. Add :packet line profile and packet-relay guide.
+- Publisher feeds for Qwantz, CommitStrip, Extra Ordinary, and Bug Martini.
+- Optional browser phosphor, scanline and local screen/image capture settings;
+  no extra command box or monitor buttons.
+
 ## 1.2.5 — caption accuracy and exchange-calendar charts
 
 - Read the real creator's timestamped chapter notes when public captions are

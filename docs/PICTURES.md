@@ -167,3 +167,9 @@ endpoint. Separate Bell 103 and V.21 extensions carry 300-baud text data.
 Voice mode and modem-data mode are distinct calls: SSTV is not inserted into
 an active modem carrier. Software loopback was tested; analogue reception
 on an ATA, phone or vintage modem still requires physical-device testing.
+
+For PDFs, the selected page is sent on Enter when graphics are enabled.
+Use f/t/g for explicit sizes; the page menu retains its selected row so
+other pages can be transmitted without reopening the document.
+The browser's optional Display & capture section downloads a completed
+received image as PNG, including actual demodulated SSTV pixels.

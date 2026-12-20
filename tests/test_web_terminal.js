@@ -123,3 +123,28 @@ test("CRT is the primary keyboard surface, with no secondary command field",()=>
   assert.match(html,/id="terminal-keyboard"[^>]*tabindex="-1"/);
   assert.match(html,/id="terminal"[^>]*tabindex="0"/);
 });
+test("capture and display preferences remain outside the monitor; board cancellation forwards control",()=>{
+  const fs=require("node:fs"),root=path.join(__dirname,"../tools/web_demo");
+  const html=fs.readFileSync(path.join(root,"index.html"),"utf8");
+  const js=fs.readFileSync(path.join(root,"app.js"),"utf8");
+  assert.match(html, /<details class="display-settings">/);
+  assert.match(html, /id="save-image"[^>]*disabled/);
+  assert.match(js, /event.ctrlKey&&event.key==="\["/);
+  assert.match(js, /Draft discarded\./);
+  assert.match(js, /transfer===uploadGeneration/);
+  assert.match(js, /"nic-screen.txt"/);
+});
+test("private terminal-only contribution marker survives split chunks and removes OSC bytes",()=>{
+  const fs=require("node:fs"),vm=require("node:vm"),root=path.join(__dirname,"../tools/web_demo");
+  const html=fs.readFileSync(path.join(root,"index.html"),"utf8");
+  const js=fs.readFileSync(path.join(root,"app.js"),"utf8");
+  assert.doesNotMatch(html,/id="donor-panel"|id="donor-key"/);
+  assert.match(js,/if \(!donation && !voiceBusy/);
+  const marker=js.slice(js.indexOf("const donationMarkers="),js.indexOf("function donationLine("));
+  const seen=[],writes=[];
+  const ctx=vm.createContext({controlTail:"",screen:{write:x=>writes.push(x)},beginDonation:x=>seen.push(x)});
+  vm.runInContext(marker,ctx);
+  ctx.routeOutput("prompt\x1b]NIC-DO");ctx.routeOutput("NATE:ADD\x07Wiki> ");
+  assert.deepEqual(seen,["add"]);assert.equal(writes.join(""),"promptWiki> ");
+  ctx.routeOutput("article ]NIC-DONATE:REMOVE");assert.deepEqual(seen,["add"]);
+});

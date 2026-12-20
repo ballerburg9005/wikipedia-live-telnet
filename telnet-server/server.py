@@ -17,7 +17,7 @@ import secrets
 import aiohttp
 from stations import ARCHIVE_TOPICS, LIBRARY_COLLECTIONS, library_search, catalog, archive_search, market_data, chart_lines, symbol_for, market_query, market_hint, quote_label, MARKET_MENU, MARKET_SYMBOLS
 from media_station import picture, frame_lines, preview_lines
-from stations import market_symbols, comparison_lines, market_picture
+from stations import market_symbols, comparison_lines, market_picture, observation_lines
 import board
 from datetime import datetime
 from urllib.parse import quote
@@ -66,7 +66,10 @@ def telnet_fix_newlines(text):
 
 # --------------------- I/O HELPER FUNCTIONS ---------------------
 
-async def read_line_custom(writer, reader, echo=True):
+class DraftCancelled(Exception):
+    pass
+
+async def read_line_custom(writer, reader, echo=True, cancellable=False):
     buffer = []
     while True:
         ch = await reader.read(1)
@@ -76,7 +79,12 @@ async def read_line_custom(writer, reader, echo=True):
             if echo:
                 writer.write("\r\n")
                 await writer.drain()
-            return "".join(buffer)
+            value="".join(buffer)
+            if cancellable and value.strip().casefold()==":cancel":
+                raise DraftCancelled()
+            return value
+        if cancellable and ch=="\x03":
+            raise DraftCancelled()
         if ch in ("\x08", "\x7f"):
             if buffer:
                 buffer.pop()
@@ -84,13 +92,17 @@ async def read_line_custom(writer, reader, echo=True):
                     writer.control("\b \b")
                     await writer.drain()
         elif ch == "\x1b":
-            # Ignore cursor keys while typing; bound the sequence read.
+            # Bare ESC cancels a draft, but cursor keys remain harmless.
             try:
-                next_ch = await asyncio.wait_for(reader.read(1), 0.5)
+                next_ch = await asyncio.wait_for(reader.read(1), 0.35)
                 if next_ch in ("[", "O"):
-                    await asyncio.wait_for(reader.read(1), 0.5)
+                    suffix=await asyncio.wait_for(reader.read(1),0.35)
+                    if cancellable and not suffix:raise DraftCancelled()
+                elif cancellable and next_ch not in ("A","B","C","D","H","F"):
+                    if next_ch:reader.pending=next_ch+reader.pending
+                    raise DraftCancelled()
             except asyncio.TimeoutError:
-                pass
+                if cancellable:raise DraftCancelled()
         elif ch.isprintable() and len(buffer) < 2048:
             buffer.append(ch)
             if echo:
@@ -887,8 +899,9 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
     direct = (query.strip().startswith(("https://","http://")) or mode in ("paper","fulltext","arxiv-id","pdf","doi")) and len(sources)==1
     selected=0
     opened={}
+    adjacent=False
     while True:
-        if not direct:
+        if not direct and not adjacent:
             labels=[("[paper] " if s.kind=="paper" else "[feed] " if s.kind=="feed" and s.snippet_only else "[excerpt] " if s.snippet_only else "")+s.title for s in sources]
             if hint: labels.insert(0,quote_label(hint,quote_data))
             selected=await select_option(labels,writer,reader,page_size,"Results",initial_index=selected)
@@ -896,6 +909,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
                 return True
             if selected is None:
                 return False
+        adjacent=False
         if hint and selected==0:
             if await show_market(writer,reader,hint,line_width,page_size): return True
             continue
@@ -907,12 +921,15 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
                 await writer.drain()
                 source=await conf["RESEARCH"].open_source(source)
             opened[source_index]=source
-        if await browse_source(conf,writer,reader,opened[source_index],line_width,page_size):
-            return True
-        if direct:
-            return False
+        result=await browse_source(conf,writer,reader,opened[source_index],line_width,page_size,siblings=len(sources)>1)
+        if result is True:return True
+        if result in ("previous-result","next-result"):
+            selected=(source_index+(1 if result=="next-result" else -1))%len(sources)+(1 if hint else 0)
+            adjacent=True
+            continue
+        if direct:return False
 
-async def browse_source(conf, writer, reader, source, width, page_size, depth=0):
+async def browse_source(conf, writer, reader, source, width, page_size, depth=0,siblings=False):
     from knowledge import paper_pmcid, pmc_figures
     pmcid=paper_pmcid(source)
     tried_figures=False
@@ -927,10 +944,11 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0)
         parts=header+[""]+body+["","Source URL:",source.url] if source.kind in ("feed","paper") or source.snippet_only else header+[source.url,""]+body
         lines=wrap_block_of_text(parts,width,writer.encoding)
         images=getattr(source,"images",[])
-        keys={}
+        keys={"p":"previous-result","n":"next-result"} if siblings else {}
         if images or (pmcid and not tried_figures):keys["i"]="image"
         if conf.get("AI_ACTIVATED"):keys["a"]="ai"
-        result=await paginate(lines,writer,reader,page_size,enter_label="links" if source.links else "back",state=state,extra_keys=keys,extra_hint=" ".join(k for k in ("i:pic" if "i" in keys else "", "a:AI" if "a" in keys else "") if k))
+        result=await paginate(lines,writer,reader,page_size,enter_label="links" if source.links else "back",state=state,extra_keys=keys,extra_hint=" ".join(k for k in ("p/n:result" if siblings else "", "i:pic" if "i" in keys else "", "a:AI" if "a" in keys else "") if k))
+        if result in ("previous-result","next-result"):return result
         if result=="ai":
             passage="\n".join(lines[state.get("page",0)*page_size:(state.get("page",0)+1)*page_size])
             if await show_ai_conversation_overlay(conf,writer,reader,source.text,state.get("page",0),str(uuid.uuid4()),width,page_size,article_title=source.title,article_url=source.url,article_passage=passage):return True
@@ -942,11 +960,17 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0)
                 images=source.images=await pmc_figures(pmcid)
             if not images:
                 writer.write("No accessible article figures. Try the full-text or PDF link.\r\n");await writer.drain();continue
-            choice=await select_option([label for label,_ in images],writer,reader,page_size,"Images", action_keys=("f","t","g") if writer.picture_mode!="off" else ())
-            if choice=="superquit": return True
-            if isinstance(choice,(int,tuple)):
-                action,idx=choice if isinstance(choice,tuple) else ("",choice)
+            pdf_pages=all(url.startswith("pdf-page:") for _,url in images)
+            image_index=state.get("image_index",0)
+            while True:
+                direct_pdf=pdf_pages and writer.picture_mode!="off"
+                choice=await select_option([label for label,_ in images],writer,reader,page_size,"PDF pages" if pdf_pages else "Images", initial_index=image_index, action_keys=("f","t","g") if writer.picture_mode!="off" else (), action_enter="send" if direct_pdf else "preview")
+                if choice=="superquit": return True
+                if not isinstance(choice,(int,tuple)):break
+                action,idx=choice if isinstance(choice,tuple) else ("f" if direct_pdf else "",choice)
+                image_index=state["image_index"]=idx
                 if await show_picture(writer,reader,images[idx][1],width,page_size,send=bool(action),tiny=action=="t",huge=action=="g",label=images[idx][0]): return True
+                if not pdf_pages:break
             continue
         if result is True:
             return True
@@ -989,15 +1013,16 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0)
 HOME_LINES=[
     NIC_BANNER,
     "----------------------------------",
-    "REFERENCE  Type any topic (Wikipedia)",
+    "REFERENCE  Wikipedia topic  :random",
     "DISPATCH   :brief  :news  :feeds  :wire",
     "SCIENCE    :science  :pubmed  :arxiv",
     "DOCUMENTS  :paper  :doi  :oa  :pdf",
     "LIBRARY    :library  :archive  :learn",
     "MARKETS    :market  :quotes",
+    "OBSERVATORY :weather  :solar  :aurora",
     "NETWORK    :web  :wiby  :ai  :pictures  :donate",
     "COMMUNITY  :board  :exchange  :comics  :asmr",
-    "CONSOLE    :term  :history  :morehelp  :quit",
+    "CONSOLE    :term  :packet  :history  :morehelp  :quit",
 ]
 LEARN_TOPICS=["AGI","Physics","Chemistry","Biology","Astronomy","Mathematics","Earth science","Computer science","Scientific method","Statistics","History of science"]
 
@@ -1256,17 +1281,17 @@ async def show_guestbook(writer, reader, line_width, page_size):
 
 # --------------------- TOP LEVEL WIKI SEARCH ---------------------
 
-async def top_level_wiki_search(conf, writer, reader, query, line_width, page_size, choose_result=False):
+async def top_level_wiki_search(conf, writer, reader, query, line_width, page_size, choose_result=False,random_article=False):
     if not writer or writer.is_closing():
         return False
     try:
-        writer.write(f"Searching for '{query}'...\r\n")
+        writer.write("Selecting a random article...\r\n" if random_article else f"Searching for '{query}'...\r\n")
         await writer.drain()
     except (BrokenPipeError, ConnectionError):
         return False
     wiki = WikiService(conf["LANG"])
     try:
-        results = await wiki.search(query)
+        results = await wiki.random() if random_article else await wiki.search(query)
     except (WikiError, asyncio.TimeoutError):
         writer.write("Wikipedia search temporarily unavailable. Please try again.\r\n")
         await writer.drain()
@@ -1350,7 +1375,7 @@ async def top_level_wiki_search(conf, writer, reader, query, line_width, page_si
 
 # --------------------- SELECT OPTION ---------------------
 
-async def select_option(options, writer, reader, page_size, prompt, previous_page=None, is_toc=False, initial_index=0, action_keys=()):
+async def select_option(options, writer, reader, page_size, prompt, previous_page=None, is_toc=False, initial_index=0, action_keys=(), action_enter="preview"):
     if not writer or writer.is_closing():
         return None
     selected = 0
@@ -1373,7 +1398,7 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
                 arrow = "-> " if i == sel_idx else "   "
                 writer.write(writer.truncate(f"{i}. {arrow}{display_options[i]}") + "\r\n")
             if action_keys:
-                writer.footer(f"Page {page_idx+1}/{total_pages} j/k f:send t:tiny g:huge Enter:preview q/w r h/l {digits}")
+                writer.footer(f"Page {page_idx+1}/{total_pages} j/k f:send t:tiny g:huge Enter:{action_enter} q/w r h/l {digits}")
             else:
                 writer.footer(f"Page {page_idx+1}/{total_pages} h/l:page j/k:select Enter:go q/w:exit r:redraw"
                               f"{' t:TOC' if is_toc else ''} {digits}")
@@ -1532,10 +1557,14 @@ async def show_market(writer,reader,query,width,page_size):
         valid=all(data)
         lines=(comparison_lines(*data,period,width,page_size) if len(data)==2 else chart_lines(*data[0],period,width,page_size)) if valid else ["Market data unavailable for "+", ".join(symbols),"Try another symbol or period."]
         keys={"d":"day","v":"week","7":"week","2":"fortnight","4":"month","6":"halfyear"}
+        if valid:keys["o"]="observations"
         if valid and writer.picture_mode!="off":keys.update({"f":"frame","t":"tiny","g":"huge"})
-        result=await paginate(lines,writer,reader,page_size,enter_label="back",extra_keys=keys,extra_hint="d:day 7:7d 2:14d 4:28d 6:6mo"+(" f/t/g:pic" if "f" in keys else ""))
+        result=await paginate(lines,writer,reader,page_size,enter_label="back",extra_keys=keys,extra_hint="d:day 7:7d 2:14d 4:28d 6:6mo"+(" o:data" if valid else "")+(" f/t/g:pic" if "f" in keys else ""))
         if result in ("day","week","fortnight","month","halfyear"):
             period=result;data=None;continue
+        if result=="observations":
+            if await paginate(wrap_block_of_text(observation_lines(data,period,width),width,writer.encoding),writer,reader,page_size,enter_label="back") is True:return True
+            continue
         if result in ("frame","tiny","huge"):
             codec=writer.picture_codec
             if codec=="robot36":codec={"frame":"robot36","tiny":"robot24","huge":"robot72"}[result]
@@ -1544,31 +1573,50 @@ async def show_market(writer,reader,query,width,page_size):
             continue
         return result is True
 
-async def show_comics(conf,writer,reader,query,width,page_size):
-    from stations import comic_search
-    term=query.strip().lower()
-    if not term:
-        selected=await select_option(["xkcd archive / latest", "SMBC / latest feed", "xkcd / random comic", "xkcd / enter comic number"],writer,reader,page_size,"Picture & comic archives")
+async def show_weather(writer,reader,query,width,page_size):
+    from weather_station import places,forecast
+    if not query:
+        writer.write("Location name (city, country): ");await writer.drain()
+        query=(await read_line_custom(writer,reader)).strip()
+    if not query:return False
+    writer.write("Locating weather station...\r\n");await writer.drain()
+    choices=await places(query)
+    if not choices:
+        writer.write("No matching place or geocoding unavailable.\r\n");await writer.drain();return False
+    selected=0
+    if len(choices)>1:
+        selected=await select_option([x.label for x in choices],writer,reader,page_size,"Weather locations")
         if not isinstance(selected,int):return selected=="superquit"
-        if selected==1:term="smbc"
-        elif selected==2:term="random"
-        elif selected==3:
+    writer.write("Retrieving forecast...\r\n");await writer.drain()
+    lines=await forecast(choices[selected])
+    if not lines:
+        writer.write("Forecast unavailable.\r\n");await writer.drain();return False
+    return await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back") is True
+
+async def show_comics(conf,writer,reader,query,width,page_size):
+    from stations import comic_search,comic_key,COMIC_FEEDS
+    term=comic_key(query)
+    if not term:
+        choices=[("xkcd archive / latest","xkcd")]+[(name+" / recent strips",k) for k,(name,_) in COMIC_FEEDS.items()]+[("xkcd / random comic","random"),("xkcd / enter comic number","number")]
+        selected=await select_option([x[0] for x in choices],writer,reader,page_size,"Picture & comic archives")
+        if not isinstance(selected,int):return selected=="superquit"
+        term=choices[selected][1]
+        if term=="number":
             writer.write("xkcd number: ");await writer.drain();term=(await read_line_custom(writer,reader)).strip()
             if not term.isdigit():return False
-        else:term="xkcd"
-    if term not in ("xkcd","latest","random","smbc") and not (term.isdigit() and len(term)<=6):
-        writer.write("Use :comics, :comics 123, :comics random or :comics smbc.\r\n");await writer.drain();return False
+    if term not in ("xkcd","latest","random",*COMIC_FEEDS) and not (term.isdigit() and len(term)<=6):
+        writer.write("Use :comics, :comics 123, :comics random or :comics qwantz.\r\n");await writer.drain();return False
     async def load(q):
         try:return await asyncio.wait_for(comic_search(q),10)
         except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError):return []
     # SMBC entries are a native publisher feed. Keep the last selected
     # comic and allow moving among the fetched strip list.
-    feed=term=="smbc";items=await load("smbc" if feed else "" if term in ("xkcd","latest","random") else term)
+    feed=term in COMIC_FEEDS;items=await load(term if feed else "" if term in ("xkcd","latest","random") else term)
     if not items:
         writer.write("Comic source unavailable.\r\n");await writer.drain();return False
     index=0
     if feed:
-        selection=await select_option([x.title for x in items],writer,reader,page_size,"SMBC / recent comics")
+        selection=await select_option([x.title for x in items],writer,reader,page_size,COMIC_FEEDS[term][0]+" / recent comics")
         if not isinstance(selection,int):return selection=="superquit"
         index=selection
     else:
@@ -1586,7 +1634,7 @@ async def show_comics(conf,writer,reader,query,width,page_size):
             extra_keys=keys,extra_hint="p/n:comic i:pic"+(" z:random" if not feed else "")+(" f/t/g:send" if "f" in keys else ""))
         if action in ("picture","frame","tiny","huge"):
             if source.images:
-                if await show_picture(writer,reader,source.images[0][1],width,page_size,send=action!="picture",tiny=action=="tiny",huge=action=="huge",label=source.title):return True
+                if await show_picture(writer,reader,source.images[0][1],width,page_size,send=action!="picture",tiny=action=="tiny",huge=action=="huge",label=source.title,detailed=True):return True
             continue
         if action not in ("previous","next","random"):return action is True
         if feed:
@@ -1708,7 +1756,7 @@ async def show_archive(conf,writer,reader,query,width,page_size):
                 if await browse_web(conf,writer,reader,source.url,width,page_size): return True
             elif await browse_source(conf,writer,reader,source,width,page_size): return True
 
-async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,label="",section="",huge=False):
+async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,label="",section="",huge=False,detailed=False):
     writer.finish_line()
     mode=writer.picture_mode
     if send and mode=="off":
@@ -1716,9 +1764,10 @@ async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,l
         await writer.drain();return False
     writer.write("Receiving reduced picture...\r\n"); await writer.drain()
     codec=writer.picture_codec
-    jpeg=await picture(url,tiny=tiny,**({"codec":codec} if codec!="jpeg" else {}),**({"huge":True} if huge else {}))
+    jpeg=await picture(url,tiny=tiny,**({"codec":codec} if codec!="jpeg" else {}),**({"huge":True} if huge else {}),**({"detailed":True} if detailed else {}))
     if not jpeg:
-        writer.write("Picture unavailable or too large.\r\n"); await writer.drain(); return False
+        message=["Picture unavailable.", "The source may have refused the file, the decoder may be busy, or the image exceeds its size limit.", "Enter or q to try another page."]
+        return await paginate(wrap_block_of_text(message,width,writer.encoding),writer,reader,page_size,enter_label="back") is True
     if not send:
         header=wrap_block_of_text(["PICTURE / MONO PREVIEW",*(["Section: "+section] if section else []),*([label] if label else [])],width,writer.encoding)
         note=wrap_block_of_text(["Transfer off. Enable :pictures companion at Wiki prompt." if mode=="off" else "Transfer: "+mode+" (f normal, t tiny, g huge)."],width)
@@ -1766,19 +1815,21 @@ async def show_brief(conf,writer,reader,width,page_size):
         elif await show_market(writer,reader,"",width,page_size): return True
 
 MORE_HELP={
-    "web":"Search websites or enter a URL. Enter opens links, i lists pictures, a asks about the document. :wiby searches small/retro sites; :news searches dispatches.",
+    "web":"Search websites or enter a URL. Enter opens links, p/n changes search result, i lists pictures, a asks about the document. :wiby searches small/retro sites; :news searches dispatches.",
     "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Arrow keys work where supported.",
     "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
-    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart.",
+    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart; o shows raw provider timestamped values.",
+    "weather":"Use :weather city, country for a seven-day forecast from Open-Meteo. The station uses your requested place, never an inferred precise address. :solar and :aurora provide space-weather data.",
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
     "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches; :outages, :incidents, :disasters, :solar, :aurora. Excerpts do not imply access to entire articles.",
     "pictures":"At login select none, companion or capture with jpeg/gif/pcx/robot36. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio.",
-    "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally and published with the post.",
+    "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally. Escape, Ctrl-C or :cancel discards any draft; publication requires final y confirmation.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
-    "donate":"Use :donate for the HTTPS contribution page. Only dedicated zero-credit OpenRouter inference keys are accepted; never paste credentials into Telnet.",
+    "donate":"Inside the HTTPS browser terminal, :donate opens private local key entry, :donate remove removes a contribution, :donate status checks availability. Only dedicated zero-credit OpenRouter inference keys are accepted. Raw Telnet must never carry credentials.",
+    "packet":"Use :packet for 40x16 ASCII line-mode with graphics disabled, or :packet 60x20. Number + Enter selects; q/w + Enter exits, h/l + Enter changes page. Use :term to restore normal settings. An AX.25/TNC gateway or TCP relay is required; the NIC does not transmit RF.",
     "asmr":"Use :asmr for Rapunzel ASMR recent videos, or :asmr followed by a title fragment. Enter checks public captions; i previews the thumbnail, f/t/g transmits, p/n changes video. When captions are inaccessible the source's timestamped chapter notes are shown if available, not invented dialogue.",
-    "comics":"Use :comics to choose xkcd or Saturday Morning Breakfast Cereal. :comics 123 jumps to an xkcd comic, p/n previous/next, z random, i preview, f/t/g transmit. :guestbook opens the older guestbook."
+    "comics":"Use :comics to choose xkcd, SMBC, Qwantz/Dinosaur Comics, CommitStrip, Extra Ordinary or Bug Martini. :comics 123 jumps to an xkcd comic, p/n previous/next, z random, i preview, f/t/g transmit. :guestbook opens the older guestbook."
 }
 
 async def show_morehelp(writer,reader,query,width,page_size):
@@ -1846,15 +1897,15 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
         now=asyncio.get_running_loop().time()
         if now-getattr(writer,"board_last_submit",-1000)<45:
             writer.write("Please wait before another submission.\r\n");await writer.drain();return
-        writer.write("Public board: "+key+" / spam check. No personal details.\r\nTitle: ");await writer.drain()
-        title=(await read_line_custom(writer,reader)).strip()
-        if not title:return
+        writer.write("Board: "+key+"\r\nEsc / Ctrl-C / :cancel to discard draft.\r\nTitle (empty cancels): ");await writer.drain()
+        title=(await read_line_custom(writer,reader,cancellable=True)).strip()
+        if not title:raise DraftCancelled()
         if exchange:
             fields=[]
             for prompt in ("Offering","Seeking in exchange","Proposed public meeting area or venue (no private address)","Details"):
                 writer.write(prompt+": ");await writer.drain()
-                value=(await read_line_custom(writer,reader)).strip()
-                if not value and prompt!="Details":return
+                value=(await read_line_custom(writer,reader,cancellable=True)).strip()
+                if not value and prompt!="Details":raise DraftCancelled()
                 fields.append(prompt+": "+value)
             body=" | ".join(fields)
             # Inspect the offered/wanted items, not innocent explanatory
@@ -1862,40 +1913,46 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
             if any(re.search(r"\b(?:firearms?|ammunition|explosives?|stolen goods|controlled substances?)\b",field,re.I) for field in fields[:2]):
                 writer.write("Only lawful ordinary goods may be exchanged.\r\n");await writer.drain();return
         else:
-            writer.write("Message (one line, Enter to submit; empty cancels): ");await writer.drain()
-            body=(await read_line_custom(writer,reader)).strip()
-            if not body:return
-        writer.board_last_submit=now
+            writer.write("Message (one line; empty cancels): ");await writer.drain()
+            body=(await read_line_custom(writer,reader,cancellable=True)).strip()
+            if not body:raise DraftCancelled()
+        # No model call or public write until the draft has been confirmed.
+        writer.write("Attach a picture? (y/N; base64 JPEG, max 12 KB): ");await writer.drain()
+        answer=(await read_line_custom(writer,reader,cancellable=True)).strip().lower()
+        jpeg=None
+        if answer=="y":
+            import base64,binascii
+            from media_station import uploaded_picture
+            writer.write("Paste base64 lines (64-128 characters), then blank line.\r\n");await writer.drain()
+            chunks=[];total=0;bad=False
+            for _ in range(260):
+                part=(await read_line_custom(writer,reader,echo=False,cancellable=True)).strip()
+                if not part:break
+                total+=len(part)
+                if total>16000 or not re.fullmatch(r"[A-Za-z0-9+/=]+",part):
+                    bad=True
+                if not bad:chunks.append(part)
+            else:bad=True
+            writer.write("Upload complete.\r\n");await writer.drain()
+            if bad:chunks=[]
+            try:
+                raw=base64.b64decode("".join(chunks),validate=True)
+                if raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9"):
+                    jpeg=await uploaded_picture(raw)
+            except (ValueError,binascii.Error):pass
+            if not jpeg:
+                writer.write("Invalid or oversized image; draft has no picture.\r\n");await writer.drain()
+        for line in wrap_block_of_text(["DRAFT / "+title,body,"Picture: "+("attached" if jpeg else "none")],width,writer.encoding):
+            writer.write(line+"\r\n")
+        writer.write("Publish this draft? (y/N): ");await writer.drain()
+        if (await read_line_custom(writer,reader,cancellable=True)).strip().lower() not in ("y","yes"):
+            raise DraftCancelled()
+        writer.board_last_submit=asyncio.get_running_loop().time()
         writer.write("Checking submission...\r\n");await writer.drain()
         verdict=await board.moderate(conf["RESEARCH"].config,title,body,exchange=exchange)
         if verdict in ("accept","unavailable"):
             if verdict=="unavailable":
                 writer.write("AI unavailable; basic spam checks passed.\r\n");await writer.drain()
-            writer.write("Attach a picture? (y/N; base64 JPEG, max 12 KB): ");await writer.drain()
-            answer=(await read_line_custom(writer,reader)).strip().lower()
-            jpeg=None
-            if answer=="y":
-                import base64,binascii
-                from media_station import uploaded_picture
-                writer.write("Paste base64 lines (64-128 characters), then blank line.\r\n");await writer.drain()
-                chunks=[];total=0;bad=False
-                for _ in range(260):
-                    part=(await read_line_custom(writer,reader,echo=False)).strip()
-                    if not part:break
-                    total+=len(part)
-                    if total>16000 or not re.fullmatch(r"[A-Za-z0-9+/=]+",part):
-                        bad=True
-                    if not bad:chunks.append(part)
-                else:bad=True
-                writer.write("Upload complete.\r\n");await writer.drain()
-                if bad:chunks=[]
-                try:
-                    raw=base64.b64decode("".join(chunks),validate=True)
-                    if raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9"):
-                        jpeg=await uploaded_picture(raw)
-                except (ValueError,binascii.Error):pass
-                if not jpeg:
-                    writer.write("Invalid or oversized image; posting text only.\r\n");await writer.drain()
             ok=await asyncio.to_thread(board.post,key,title,body,parent,jpeg)
             message=("Published with picture." if jpeg else "Published.") if ok else "Duplicate, board full or posting limit reached."
         elif verdict=="tone":message=board.RULE
@@ -1910,6 +1967,7 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
         if not isinstance(selected,int):return selected=="superquit"
         if selected==0:
             try:await write_post()
+            except DraftCancelled:writer.finish_line();writer.write("Draft discarded.\r\n");await writer.drain()
             except sqlite3.Error:writer.write("Board unavailable.\r\n");await writer.drain()
             continue
         row=posts[selected-1]
@@ -1933,6 +1991,7 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
         if action is True:return True
         if action=="reply":
             try:await write_post(row[0])
+            except DraftCancelled:writer.finish_line();writer.write("Draft discarded.\r\n");await writer.drain()
             except sqlite3.Error:writer.write("Board unavailable.\r\n");await writer.drain()
 
 async def run_shell(reader, writer):
@@ -2000,12 +2059,22 @@ async def run_shell(reader, writer):
                 elif c == ":donate":
                     from donations import get_vault
                     vault=get_vault()
-                    note="Donate a dedicated zero-dollar OpenRouter key at https://telnet.wiki.gd/ (HTTPS). Never paste a key into Telnet."
+                    sub=cmd.partition(" ")[2].strip().lower()
+                    if sub not in ("","remove","status"):
+                        writer.write("Use :donate, :donate remove or :donate status.\r\n");await writer.drain();continue
+                    note="Open https://telnet.wiki.gd/ and type :donate within its HTTPS terminal. Never paste an API key into raw Telnet."
                     if vault:
                         try:
                             info=vault.status();note+="\r\nAvailable contributions: "+str(info["available_keys"])+"; verified local free-request balance: "+str(info["remaining"])+"."
                         except (OSError,ValueError,sqlite3.Error):pass
-                    writer.write(note+"\r\n");await writer.drain()
+                    else:note="Contribution service is currently unavailable.\r\n"+note
+                    writer.write(note+"\r\n")
+                    # An application-only OSC control carries no credentials.
+                    # Terminal.write strips ESC/BEL from all retrieved content.
+                    # The HTTPS web client alone consumes this marker locally.
+                    if vault and writer.profile in ("ansi","ansi-redraw") and sub!="status":
+                        writer.control("\x1b]NIC-DONATE:"+("REMOVE" if sub=="remove" else "ADD")+"\x07")
+                    await writer.drain()
                 elif c == ":ai":
                     if not CONF["AI_ACTIVATED"]:
                         writer.write("[Research assistant not available]\r\n")
@@ -2015,6 +2084,10 @@ async def run_shell(reader, writer):
                         shell_mode="wiki"
                 elif c in (":market",":quotes",":maket"):
                     await show_market(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
+                elif c==":weather":
+                    await show_weather(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
+                elif c==":random":
+                    await top_level_wiki_search(CONF,writer,reader,"",article_width,page_size,random_article=True)
                 elif c==":library":
                     await show_library(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 elif c==":kiwix":
@@ -2094,6 +2167,18 @@ async def run_shell(reader, writer):
                     else:
                         writer.write("Usage: :find <Wikipedia query>\r\n")
                         await writer.drain()
+                elif c==":packet":
+                    spec=cmd.partition(" ")[2].strip()
+                    if spec and not re.fullmatch(r"(?:[4-8]\d)x(?:1[2-9]|2[0-4])",spec):
+                        writer.write("Use :packet or :packet 40x16 (40-89 cols, 12-24 rows). :term restores normal settings.\r\n");await writer.drain();continue
+                    cols,rows=map(int,(spec or "40x16").split("x"))
+                    writer.cols,writer.rows=cols,rows
+                    writer.profile="dumb";writer.line_mode=reader.line_mode=True
+                    writer.encoding=enc="ascii";reader.set_encoding("ascii")
+                    writer.picture_mode="off"
+                    article_width,page_size=writer.width,writer.body_rows
+                    writer.write("PACKET / ASCII line mode; graphics off.\r\nNumeric selection + Enter; q + Enter backs out.\r\n:term restores normal settings.\r\n")
+                    await writer.drain()
                 elif c == ":term":
                     enc, article_width, page_size = await configure_terminal(writer, reader, CONF)
                 elif c == ":wiki":

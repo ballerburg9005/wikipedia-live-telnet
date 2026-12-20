@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.5 — Network Information Center**
+**WIKI TELNET NIC 1.2.6 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -18,7 +18,9 @@ it was built for: display characters.
 ### Browser
 
 Choose the screen size, graphics channel and line speed before connecting.
-The defaults are **9600 baud** and **Robot36 SSTV**. Click **Connect**, then
+The defaults are **9600 baud** and **Robot36 SSTV**. Optional Display & capture
+settings below the screens change phosphor color, toggle scanlines, and save
+the current text or received image locally. Click **Connect**, then
 click or tap directly on the terminal screen and answer the arithmetic check.
 There is no separate command input box. Type an article name or a station
 command at `Wiki>`.
@@ -35,13 +37,14 @@ For an unfamiliar machine, including Windows 1.x Terminal, start with
 client, or `vt52` for a VT52. Append `-line` if keys are buffered until Enter.
 
 No account is needed for ordinary browsing. Telnet is plaintext: use the
-HTTPS web page for voluntary API-key contributions, never the Telnet prompt.
+HTTPS browser terminal's private `:donate` mode for voluntary API-key
+contributions. Never paste a key into raw native Telnet.
 
 ## Station directory
 
 | Try at the prompt | Station |
 | --- | --- |
-| `Osborne 1` | Wikipedia; any article or topic |
+| `Osborne 1`, `:random` | Wikipedia; any article or surprise article |
 | `:web quantum computing` | Search the web, or enter a public URL |
 | `:brief`, `:feeds`, `:wire` | News, curated feeds, research and network dispatches |
 | `:science quantum error correction` | Scientific literature, PubMed and open research |
@@ -49,10 +52,13 @@ HTTPS web page for voluntary API-key contributions, never the Telnet prompt.
 | `:doi 10.1371/journal.pone.0087974` | Find accessible paper versions |
 | `:pdf https://arxiv.org/pdf/1706.03762` | Read a public PDF; press i for page images |
 | `:learn AGI`, `:library`, `:archive Osborne` | Study, research collections and archives |
-| `:market BTC in EUR`, `:market BTC vs gold` | Market observations and comparative charts |
+| `:market BTC in EUR`, `:market BTC vs gold` | Market observations and comparative charts; o displays raw data |
+| `:weather Berlin`, `:solar`, `:aurora` | Local forecast and space-weather stations |
 | `:ai What is a Turing machine?` | Research assistant; press a inside a document for context |
 | `:board`, `:exchange` | Bulletin and classified exchange boards |
 | `:comics`, `:asmr` | Webcomics and an ASMR video still/text station |
+| `:packet` | [Packet-radio and low-speed line-mode profile](docs/PACKET_RADIO.md) |
+| `:donate` | In-terminal HTTPS-only free-key contribution mode |
 | `:help`, `:morehelp` | Command directory and detailed manual |
 
 **[Complete command reference and reading guide](docs/USER_GUIDE.md)**
@@ -66,6 +72,7 @@ HTTPS web page for voluntary API-key contributions, never the Telnet prompt.
 | Enter | Open selected item or take the displayed action |
 | q / w | Back / return to the prompt |
 | r | Redraw |
+| p / n | Previous/next search result within a web/feed reader |
 | i / a | Images / ask about the current document when available |
 
 The footer lists the keys available on each screen. On cursor-capable
@@ -81,7 +88,8 @@ On plain-text terminals, use `:history` or `:again`.
 
 The second monitor receives low-resolution illustrations, PDF pages, graphs
 and comic stills. In the web terminal, open `Osborne 1`, press i, select an
-illustration and press t, f or g. With Robot SSTV, the actual audio signal
+illustration and press t, f or g. On a PDF page list, Enter sends the
+selected page directly when a graphics channel is enabled. With Robot SSTV, the actual audio signal
 is transmitted and decoded progressively while text input pauses.
 
 | Key | Robot mode | Scan size | Transmission |
