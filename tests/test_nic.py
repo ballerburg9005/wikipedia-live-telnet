@@ -5,7 +5,7 @@ from PIL import Image
 from media_station import run_worker, frame_lines
 from picture_receiver import decode_frame_packet
 from rnet_proxy import FrameFilter
-from retrieval import Source,deduplicate,parse_lite
+from retrieval import Source,deduplicate,parse_lite,parse_wiby
 from source_index import parse_hn
 from terminal import Terminal
 from test_gateway import Wire,keyboard
@@ -45,6 +45,7 @@ class NicTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deduplicate([regular,irrelevant,preferred],"AI research")[0],preferred)
         self.assertNotIn(irrelevant,deduplicate([regular,irrelevant,preferred],"AI research"))
         self.assertEqual(parse_lite('<table><tr><td><a class="result-link" href="https://example.org/one">Example</a></td></tr><tr><td class="result-snippet">Details</td></tr></table>')[0].text,"Details")
+        self.assertEqual(parse_wiby('[{"Title":"Calculator &amp; repair","URL":"https://example.org/repair","Snippet":"Repair guide"}]')[0].title,"Calculator & repair")
         self.assertEqual(parse_hn('{"hits":[{"objectID":"123","title":"Osborne","url":"https://example.org/osborne"}]}')[0].links[0][1],"https://news.ycombinator.com/item?id=123")
     async def test_library_direct(self):
         with patch("stations.original_archive",new=AsyncMock(return_value=[])) as original:

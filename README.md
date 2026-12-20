@@ -96,7 +96,7 @@ extracted Unicode; older encodings get readable transliterations. Scanned
 PDFs have no OCR, and tables, figures and equations may be incomplete.
 
 News and web search combines multiple search providers, publisher-native
-feeds and a small relevant-source index with boosted matches. See source labels. Headline-only excerpts and related coverage are explicitly labeled.
+feeds, the Wiby small-web index and a small relevant-source index with boosted matches. See source labels. Headline-only excerpts and related coverage are explicitly labeled.
 The gateway does not bypass login, paywall or consent controls.
 
 The browser allows 45 minutes idle after login (four-hour maximum connection);

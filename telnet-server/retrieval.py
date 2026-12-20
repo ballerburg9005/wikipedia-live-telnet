@@ -170,6 +170,23 @@ def parse_lite(html):
         result.append(Source(a.get_text(" ",strip=True)[:300],url,snippet[:700],snippet_only=True))
     return result
 
+def parse_wiby(raw):
+    """The small-web index is particularly useful for text-era sites."""
+    from html import unescape
+    try: rows=json.loads(raw)
+    except ValueError:return []
+    if not isinstance(rows,list):return []
+    out=[]
+    for row in rows[:MAX_CANDIDATES]:
+        if not isinstance(row,dict):continue
+        url=row.get("URL","");title=unescape(str(row.get("Title","")))
+        if not title:continue
+        try:validate_url(url)
+        except (ValueError,TypeError):continue
+        text=unescape(str(row.get("Snippet","") or row.get("Description","")))
+        out.append(Source(title[:300],url,text[:1500] or title,snippet_only=True))
+    return out
+
 def extract_links(html, base):
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form", "noscript"]):
@@ -418,6 +435,7 @@ async def retrieve(query):
                 searches = [
                     search("https://html.duckduckgo.com/html/", parse_results, {"q":expanded,"kl":"us-en"}),
                     search("https://lite.duckduckgo.com/lite/", parse_lite, {"q":expanded,"kl":"us-en"}),
+                    search("https://wiby.me/json/",parse_wiby,{"q":expanded}),
                     search("https://www.bing.com/search", parse_bing, {"q":expanded,"setlang":"en-US","cc":"US"}),
                     search("https://www.bing.com/search", parse_feed, {"q":expanded,"format":"rss","setlang":"en-US","cc":"US"}),
                 ]

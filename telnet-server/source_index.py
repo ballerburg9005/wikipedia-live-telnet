@@ -32,7 +32,7 @@ async def indexed_sources():
                 raw,_=await fetch(session,url)
                 items=parse_feed(raw,url,limit=35)
                 items=[s for s in items if name!="METR" or (urlsplit(s.url).hostname=="metr.org" and urlsplit(s.url).path.startswith("/blog/"))]
-                for s in items:s.publisher=name;s.priority=5
+                for s in items:s.publisher=name;s.priority=10
                 if items:_cache[url]=(now,items)
                 elif url not in _cache:_cache[url]=(now-480,[])
             except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):
@@ -43,13 +43,13 @@ async def indexed_sources():
                 raw,final=await fetch(session,"https://lifearchitect.ai/asi/")
                 soup=BeautifulSoup(raw,"html.parser")
                 title=soup.title.get_text(" ",strip=True)
-                items=[Source(title,final,"Artificial superintelligence (ASI) indicators; AI development and AGI research.",publisher="LifeArchitect",snippet_only=True,priority=5)]
+                items=[Source(title,final,"Artificial superintelligence (ASI) indicators; AI development and AGI research.",publisher="LifeArchitect",snippet_only=True,priority=10)]
                 for a in soup.select("a[href]"):
                     url=urljoin(final,a["href"]);label=a.get_text(" ",strip=True)
                     if urlsplit(url).hostname!="lifearchitect.ai" or url in {x.url for x in items} or len(label)<14 or not urlsplit(url).path.strip("/") or urlsplit(url).path.startswith(("/wp-","/category/","/tag/")):continue
                     try:validate_url(url)
                     except ValueError:continue
-                    items.append(Source(label[:200],url,label[:500],publisher="LifeArchitect",snippet_only=True,priority=5))
+                    items.append(Source(label[:200],url,label[:500],publisher="LifeArchitect",snippet_only=True,priority=10))
                     if len(items)>=70:break
                 _cache["life-pages"]=(now,items)
             except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,AttributeError):
@@ -77,6 +77,6 @@ def parse_hn(raw):
         except (ValueError,TypeError):continue
         try:date=format_datetime(datetime.fromtimestamp(h.get("created_at_i",0),timezone.utc))
         except (ValueError,TypeError,OverflowError,OSError):date=""
-        excerpt=BeautifulSoup(h.get("story_text") or title,"html.parser").get_text(" ",strip=True)
-        out.append(Source(title[:300],url,excerpt[:1500],links=[("Hacker News discussion",thread)],publisher="Hacker News",published=date,snippet_only=True,kind="feed",priority=3))
+        excerpt=BeautifulSoup(h["story_text"],"html.parser").get_text(" ",strip=True) if h.get("story_text") else title
+        out.append(Source(title[:300],url,excerpt[:1500],links=[("Hacker News discussion",thread)],publisher=(urlsplit(url).hostname or "Hacker News") if url!=thread else "Hacker News",published=date,snippet_only=True,kind="feed",priority=2))
     return out
