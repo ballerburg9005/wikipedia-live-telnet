@@ -133,11 +133,11 @@ mode. The ordinary data-mode formats remain compact.
 
 The project demo is served directly at **[https://telnet.wiki.gd/](https://telnet.wiki.gd/)**.
 HTTP and the former `https://syburg.my.to/telnet/` address redirect there.
-The deployed bridge listens on `127.0.0.1:18786` with the exact HTTPS
+The deployed bridge listens on `127.0.0.1:18787` with the exact HTTPS
 origin `https://telnet.wiki.gd`; nginx proxies the root path and `/ws`
 with WebSocket upgrades. A dedicated automatically renewed Let's Encrypt
 certificate covers the hostname. The raw Telnet service remains on port 23.
-Keep the bridge loopback-only; do not expose port 18786 directly. The old
+Keep the bridge loopback-only; do not expose port 18787 directly. The old
 origin is retained only for cached clients on the legacy route.
 
 For public hosting, run the bridge on a separate loopback port, include
