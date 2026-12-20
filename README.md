@@ -235,7 +235,7 @@ GPLv3. Contributions and improvements welcome.
   `:exchange DE` aggregates the country's local and country boards.
   Post useful, professional announcements. AI checks the text before
   publication; if the provider is unavailable, the submission is not
-  published. The filter can make mistakes. Exchange ads indicate an offer,
+  published. The filter can make mistakes. The board does not require a human moderation queue. Exchange ads indicate an offer,
   wanted item and proposed public meeting place. Do not enter private
   addresses, personal identifiers or account information. No transactions
   or payments are processed by the service.

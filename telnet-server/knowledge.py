@@ -387,13 +387,31 @@ async def open_fulltext(pmcid):
                 continue
     return []
 
+def parse_life_posts(raw):
+    """LifeArchitect publishes a public WP REST index; RSS may return 403."""
+    result=[]
+    for row in json.loads(raw)[:25]:
+        url=row.get("link","")
+        if urlsplit(url).hostname!="lifearchitect.ai" or not valid_link("",url):continue
+        title=plain((row.get("title") or {}).get("rendered"),300)
+        if not title:continue
+        body=plain((row.get("content") or {}).get("rendered"),18000)
+        desc=plain((row.get("excerpt") or {}).get("rendered"),1500)
+        date=str(row.get("date_gmt") or "")[:19]
+        if date:date+="Z"
+        result.append(Source(title,url,desc or title,[("Open source URL",url)],published=date,snippet_only=True,publisher="LifeArchitect",publisher_url="https://lifearchitect.ai/",kind="feed",feed_body=body))
+    return result
+
 async def read_feed(url):
     try:
         validate_url(url)
         async with web_session() as session:
+            if urlsplit(url).hostname=="lifearchitect.ai" and urlsplit(url).path.rstrip("/") =="/feed":
+                raw,_=await fetch(session,"https://lifearchitect.ai/wp-json/wp/v2/posts",{"per_page":"20","_fields":"title,link,date_gmt,excerpt,content"})
+                return parse_life_posts(raw)
             data,final=await fetch(session,url)
         return parse_feed(data,base=final,limit=40)
-    except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
+    except (ValueError,aiohttp.ClientError,asyncio.TimeoutError,TypeError):
         return []
 
 TITLE_STOP = set("a an the and of to for in on at is has have with says said by from new about after before as its it that this how news reports report ceo".split())

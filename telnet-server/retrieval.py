@@ -587,5 +587,15 @@ async def retrieve_evidence(question, history=()):
         # material as this week's news. Keep future-clock tolerance small.
         now=datetime.now(timezone.utc)
         candidates=[source for source in candidates if (date:=publication_date(source.published)) and -0.5<=(now-date).total_seconds()/86400<=7]
-    ranked=deduplicate(candidates,query,news=fresh)
-    return ranked[:4]
+    ranked=deduplicate(candidates,query,news=fresh)[:4]
+    # Open a couple of selected headline results if the public publisher is
+    # reachable; don't spend a model call to resolve links or claim full text.
+    if fresh:
+        from knowledge import open_source
+        async def open_one(source):
+            try:return await asyncio.wait_for(open_source(source),8)
+            except (asyncio.TimeoutError,aiohttp.ClientError,ValueError):return source
+        pending=[i for i,source in enumerate(ranked) if source.snippet_only][:2]
+        opened=await asyncio.gather(*(open_one(ranked[i]) for i in pending))
+        for i,source in zip(pending,opened):ranked[i]=source
+    return ranked

@@ -29,8 +29,13 @@ async def indexed_sources():
         async def feed(session,name,url):
             if now-_cache.get(url,(0,[]))[0]<600:return
             try:
-                raw,_=await fetch(session,url)
-                items=parse_feed(raw,url,limit=35)
+                if name=="LifeArchitect":
+                    from knowledge import parse_life_posts
+                    raw,_=await fetch(session,"https://lifearchitect.ai/wp-json/wp/v2/posts",{"per_page":"20","_fields":"title,link,date_gmt,excerpt,content"})
+                    items=parse_life_posts(raw)
+                else:
+                    raw,_=await fetch(session,url)
+                    items=parse_feed(raw,url,limit=35)
                 items=[s for s in items if name!="METR" or (urlsplit(s.url).hostname=="metr.org" and urlsplit(s.url).path.startswith("/blog/"))]
                 for s in items:s.publisher=name;s.priority=10
                 if items:_cache[url]=(now,items)

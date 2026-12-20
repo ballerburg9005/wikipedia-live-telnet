@@ -15,6 +15,14 @@ class NewFeatures(unittest.TestCase):
         title,body=extract_text('<title>Retro</title>&lt;body&gt;&lt;p&gt;An actual paragraph of escaped HTML.&lt;/p&gt;&lt;/body&gt;')
         self.assertIn('actual paragraph',body);self.assertNotIn('<body',body)
         self.assertNotIn('<body',parse_wiby('[{"Title":"Retro","URL":"https://example.com","Snippet":"&lt;body&gt;content&lt;/body&gt;"}]')[0].text)
+    def test_lifearchitect_public_post_index(self):
+        from knowledge import parse_life_posts
+        import json
+        entry={"title":{"rendered":"Artificial intelligence update"},"link":"https://lifearchitect.ai/example/","date_gmt":"2026-12-19T13:00:00","excerpt":{"rendered":"<p>New report</p>"}}
+        result=parse_life_posts(json.dumps([entry]))
+        self.assertEqual(result[0].publisher,"LifeArchitect")
+        self.assertEqual(result[0].links[0][1],entry["link"])
+        self.assertTrue(result[0].published.endswith("Z"))
     def test_feed_original_link(self):
         source=parse_feed('<rss><channel><item><title>News</title><link>https://example.com/story</link></item></channel></rss>')[0]
         self.assertIn(("Open source URL","https://example.com/story"),source.links)

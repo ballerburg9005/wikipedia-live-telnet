@@ -31,3 +31,21 @@ carrier renegotiation. This cannot be done by sending WAV bytes into a Telnet
 socket. The web demo simulates that switch; the phone test extension does not
 yet automate a live Wikipedia session. Test equipment is required to verify
 whether a particular modem and ATA work together.
+
+## Optional isolated Docker lab
+
+Build the separately maintained Ubuntu/Asterisk voice lab (not part of
+the multiarch Telnet image):
+
+```sh
+docker build -t nic-sip-lab tools/sip
+```
+
+Generate WAVs as above. Make a private copy of `pjsip.conf.example` and
+replace the placeholder with a random password; keep the directory
+private. Use the example extension and RTP configurations. A host-network
+test container with the provided loopback-only transport uses local port
+5068; do not make that transport Internet-facing without a properly
+configured private network, access controls and hardware tests. Asterisk
+can authenticate a test softphone independently of the visitor's Telnet
+access check.

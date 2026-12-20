@@ -146,11 +146,11 @@ def make_messages(data, sources, instructions="", research_complete=False):
     messages.append({"role": "user", "content": f"Question: {question}\n\nArticle context:\n{evidence}\n\nRetrieved web sources:\n{source_text}"})
     return messages
 
-async def stream_model(cfg, messages, *, tools=None, tool_choice="auto"):
+async def stream_model(cfg, messages, *, tools=None, tool_choice="auto", stream=True):
     headers = {"Content-Type": "application/json", "HTTP-Referer": "https://github.com/ballerburg9005/wikipedia-live-telnet", "X-Title": "Research Terminal"}
     if cfg["API_KEY"]:
         headers["Authorization"] = "Bearer " + cfg["API_KEY"]
-    payload = {"model": cfg["MODEL_NAME"], "messages": messages, "stream": True, "max_tokens": 1600, "temperature": 0.2}
+    payload = {"model": cfg["MODEL_NAME"], "messages": messages, "stream": stream, "max_tokens": 1600, "temperature": 0.2}
     if cfg["MODEL_NAME"]=="nvidia/nemotron-3.5-lightning:free":
         payload["reasoning"]={"effort":"none","exclude":True}
     if tools:
@@ -168,6 +168,14 @@ async def stream_model(cfg, messages, *, tools=None, tool_choice="auto"):
                 raise RateLimitedError(response.headers.get("Retry-After"),provider_route=route)
             if response.status != 200:
                 raise ProviderError("AI provider unavailable.")
+            if not stream:
+                try:
+                    data=await response.json()
+                    content=data["choices"][0]["message"]["content"]
+                    if not isinstance(content,str) or not content.strip():raise ValueError("empty")
+                except (ValueError,TypeError,KeyError,IndexError,aiohttp.ClientError) as exc:raise ProviderError("Free model returned no usable answer.") from exc
+                yield content
+                return
             seen = False
             done = False
             calls = {}
@@ -289,7 +297,7 @@ async def plain_answer(config, data, sources, retry=False):
         cfg["MODEL_NAME"] = config.get("ANSWER_MODEL", config["MODEL_NAME"])
     messages = make_messages(data, sources, config["SYSTEM_TEXT"], research_complete=True)
     tokens = []
-    async for token in stream_model(cfg, messages,tools=None):
+    async for token in stream_model(cfg,messages,tools=None,stream=False):
         if not isinstance(token, str):
             raise ProviderError("AI returned an unexpected tool request.")
         tokens.append(token)
@@ -381,7 +389,7 @@ class ResearchService:
                 await emit("status", "Searching public sources...")
             if not anchored or external:
                 try:
-                    fetched=await asyncio.wait_for(retrieve_evidence(question,data.get("conversation",[])),18)
+                    fetched=await asyncio.wait_for(retrieve_evidence(question,data.get("conversation",[])),27)
                     sources.extend(s for s in fetched if s.url not in {x.url for x in sources})
                 except (asyncio.TimeoutError,aiohttp.ClientError):
                     pass
