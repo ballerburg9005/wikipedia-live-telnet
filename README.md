@@ -1,307 +1,193 @@
-https://github.com/user-attachments/assets/06e80101-9ac3-493f-93f4-ce9fd2995af7
+# Wikipedia Live Telnet
 
-The goal of this project is to make Wikipedia and general information from the Internet available via Wikipedia API plus an AI assistant who simply reads Wikipedia article or search results to answer queries. This is mainly interesting to people using vintage pre-DOS-era machines, like CP/M Osborne-1 or C64.
+**PUBLIC RESEARCH NETWORK**
 
-Unfortunately I don't actually own any such vintage machines, so I tried my best to optimize to code to baud rate constraints, screen sizes and encoding formats of the time.
+An Internet information service for vintage computers, homebrew terminals and
+modern Telnet clients. Inspired by the public-access information networks of
+the late 1970s and 1980s: explore encyclopedias, scientific papers, news,
+archives and markets from a text terminal, with optional AI assistance.
 
-Live Wikipedia is used, because the audience is expected to be very small, and free servers ship without enough space to save offline Wikipedia.
+All HTTP, TLS, API calls and model inference happen at the gateway. Your
+terminal only needs a Telnet connection or a serial-to-Telnet bridge.
+The network is fictional; its information comes from real public sources.
+There is no government affiliation or classified access.
 
-### State of development
+## Connect
 
-* Wikipedia browser: tested and working but alpha-ish in terms of actual vintage devices
-* AI assistant: Not tested a lot but seems to be usable. Using it to query scraped information from websites is a mixed bag though, because there is so much garbage text on websites, and no embedding model to filter. Also the agent now and then doesn't use search at all, needs some more tweaking with the prompt.
+- **[Live browser terminal + picture monitor](https://syburg.my.to/telnet/)** — no installation required.
+- **Direct Telnet:** `telnet telnet.wiki.gd` (port 23)
+- [Original project demonstration (older interface)](https://github.com/user-attachments/assets/06e80101-9ac3-493f-93f4-ce9fd2995af7)
 
-## hosted service
+Choose your actual screen dimensions and character set, answer the small
+arithmetic access check, then type a topic at `Wiki>`. The browser demo
+configures its own ANSI screen and picture channel; you only answer the
+access check.
 
-```
-telnet telnet.wiki.gd
-```
+> Telnet is not encrypted. Never enter passwords, private API keys or other
+> confidential information. The hosted service and external data sources are
+> provided on a best-effort basis.
 
-The service is guaranteed to work indefinitely, due to being hosted on Oracle Cloud Forever Free tier and AI assistant via free Openrouter.ai.
+## Terminal command guide
 
-## todo
+| Command | Station |
+| --- | --- |
+| `Osborne 1` | Wikipedia: search for any topic |
+| `:find Turing machine` | Choose from Wikipedia results |
+| `:web artificial intelligence` | Web search or read a public HTTP(S) URL |
+| `:brief`, `:news AGI` | Research dispatch board and news search |
+| `:feeds`, `:feed URL` | Curated science/news feeds or public RSS/Atom |
+| `:science quantum error correction` | Search scientific literature |
+| `:pubmed artefin` | PubMed citations, abstracts and accessible full text |
+| `:arxiv physics`, `:learn` | Preprints or introductory science topics |
+| `:paper 30853893` | Open a PMID, PMCID or arXiv record |
+| `:doi 10.1371/journal.pone.0087974` | Find open-access versions of a paper |
+| `:pdf https://arxiv.org/pdf/1706.03762` | Extract text from a public PDF |
+| `:market NVDA`, `:market BTC-USD`, `:market gold` | ASCII market chart |
+| `:quotes` | Choose a market symbol |
+| `:archive`, `:kiwix computer science` | Browse archive collections |
+| `:ai What is a Turing machine?` | Ask the research assistant |
+| `:image URL` | Monochrome image preview |
+| `:pictures companion` | Enable the separate picture channel |
+| `:history`, `:again` | Select or repeat a recent command |
+| `:term` | Reconfigure terminal |
+| `:home`, `:help`, `:guestbook`, `:quit` | Console controls |
 
-* navigation keys don't work instantly to interrupt while the client still receives text (maybe totally impossible with modern TCP buffer sizes and such)
+### Reading and navigation
 
-* in testing branch: guestbook, various other improvements, system_text in server.cfg was unused by accident, and auth token hardcoded to AAAAB3NzaC1yc2EAAAADAQABAAABAQDBg and not being read from config
+| Key | Action |
+| --- | --- |
+| `h` / `l` or Left / Right | Previous / next page |
+| `j` / `k` or Down / Up | Select links and menu entries |
+| Enter | Follow a selection, open link list or take the displayed action |
+| Number + Enter | Jump to a numbered page or menu entry |
+| `t` | Article contents |
+| `s`, then `d` / `f` | Find text in a Wikipedia article; next / previous match |
+| `i` | Article pictures, listed by section and caption |
+| `a` | Ask AI about the open article, web page or document |
+| `q` / `w` | Back one level / return to Wiki prompt |
+| `r` | Redraw the current screen |
 
-* needs observation: there was a bug that sometimes caused 60% CPU utilization idle, probably related to python/package versions
+The footer shows the keys that apply to the current screen. On character-mode
+ANSI and VT52 terminals, Up/Down recall command history, Tab completes
+commands, Left/Right edit, Ctrl-A/E jump to the ends, and Ctrl-U clears.
+Plain-text and line-mode terminals can use `:history` and `:again`.
+History is session-local (50 commands).
 
-* Superquit (w) does not work properly
-* ASCII mode displays unicode characters
-* no testing done on 40x16
-* the links seem to sometimes rarely be indentified wrong, such as [tex]t
-* implement proper communication between ollama and telnet server for clearing RAG-triggering message, instead of clear-screen escape sequence hack.
-* use embedding model and feed it full search results of 10 first results (currently 2k characters of first 3 results are fed to agent directly)
+### AI research assistant
 
+Press **a** while reading to ask about that document. Source [1] is the
+current document; follow-up questions remain anchored to it. Request
+outside research explicitly if needed. Or use `:ai question` from the
+console for an independent question.
 
-## general guide running
+Enter asks a follow-up, `b` opens the transcript, `s` opens cited sources,
+`q` goes back and `w` exits to Wiki. During generation, `c` cancels.
+Sessions are not written to disk. Free-model rate limits are expected;
+when the provider fails, labeled extracts from relevant sources remain
+available. Web and literature browsing do not consume model calls.
 
-Both scripts use the same cfg file. Make sure to customize it, at minimum as outlined in "run via docker".
+### Scientific and market data
 
-If you want to run without docker, then install the dependences mentioned in the Dockerfiles, pull your ollama model and simply run server.py and ollama_ai_server.py.
+Literature searches use PubMed, Europe PMC, arXiv and Crossref; results
+include identifiers, abstracts and available open-access full-text links.
+`:doi` finds legally accessible copies. Public PDFs are reflowed without AI
+to avoid modifying chemical notation or numerical values. UTF-8 preserves
+extracted Unicode; older encodings get readable transliterations. Scanned
+PDFs have no OCR, and tables, figures and equations may be incomplete.
 
-If you don't run the ollama-server then the AI agent will simply not be working.
+News and feed search attempts readable publisher pages and publisher-native
+feeds. Headline-only excerpts and related coverage are explicitly labeled.
+The gateway does not bypass login, paywall or consent controls.
 
-Make sure to change firewall to allow port 23 and ollama-server port (default:50000) if run on different machine.
+Market charts plot real available observations from Yahoo Finance's unofficial
+public chart endpoint, not model-generated prices. Press `d` for the latest
+session, `v` (or `7`) for seven trading sessions (seven UTC calendar days for
+crypto). Asterisks mark observations; dotted lines connect them. Prices may
+be delayed or incomplete; metals are futures, not spot prices. No trading.
 
-## run via docker
+Kiwix access uses its public catalog and hosted text search where available,
+with explicitly labeled live-project fallbacks for supported Wikimedia and
+Stack Exchange collections. No enormous offline ZIM download is required.
 
-### If you run telnet server and ollama-server on same machine:
-```
-docker run --name=ollama-server -h ollama-server --restart unless-stopped --gpus all -d -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg ballerburg9005/wikipedia-live-ollama-server:latest
-docker run --name=telnet-server -h telnet-server --link ollama-server --restart unless-stopped -d -p 23:23 -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg ballerburg9005/wikipedia-live-telnet-server:latest
-```
+## Retro terminal setup
 
-### If you run telnet-server ollama-server on different machine:
-**Change at minimum auth_token and ai_websocket_uri .**
-```
-Machine A> docker run --name=telnet-server --restart unless-stopped -d -p 23:23 -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg ballerburg9005/wikipedia-live-telnet-server:latest
-Machine B> docker run --name=ollama-server --restart unless-stopped -d -p 50000:50000 --gpus all -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg ballerburg9005/wikipedia-live-ollama-server:latest
-```
+Set the actual visible screen dimensions (40×16, 52×24, 80×24, etc.).
 
-### If you run ollama outside of docker container:
-**Change ollama_uri and make sure the model is already downloaded on ollama server.**
+| Profile | Use |
+| --- | --- |
+| `dumb` | Safest for unknown hardware: newline-only redraw, no cursor escapes |
+| `osborne` | Safe plain-text Osborne profile; negotiated ANSI/VT52 clients use the compatible protocol |
+| `vt52` | DEC VT52 cursor and erase controls |
+| `ansi` | VT100-compatible cursor and erase controls |
+| `ansi-redraw`, `vt52-redraw` | Disable targeted marker updates if a client has trouble with positioning |
 
-## build docker
+Append `-line` to a profile if your client sends input only after Enter
+(e.g. `dumb-line`). Select ASCII, Latin-1, CP437 or UTF-8 independently;
+ASCII is safest for an unknown vintage terminal.
 
-[Fairly old guilde how to do this for multi-architecture.](https://ballerburg.us.to/howto-multi-architecture-builds-in-docker/)
+The renderer is paginated, independent of scrollback, reserves room for
+wrapped navigation footers, normalizes CR-LF/CR-NUL and handles negotiated
+arrow sequences. Known cursor-capable terminals update only changed
+selection markers instead of resending the whole screen. Press `r` to
+recover an out-of-sync display or use a redraw profile.
 
-### With push to Dockerhub:
-```
-docker buildx build --platform linux/arm64,linux/amd64,linux/armhf --push -t ballerburg9005/wikipedia-live-telnet-server ./telnet-server
-docker buildx build --platform linux/arm64,linux/amd64 --push -t ballerburg9005/wikipedia-live-ollama-server ./ollama-server
-```
+## Pictures on a separate monitor
 
-### Without push to Dockerhub:
-```
-docker buildx build --platform linux/amd64 -t mylocalpkg/wikipedia-live-telnet-server ./telnet-server
-docker buildx build --platform linux/amd64 -t mylocalpkg/wikipedia-live-ollama-server ./ollama-server
-```
-#### With exporting and importing:
-##### Build Machine: 
-```
-docker save mylocalpkg/wikipedia-live-telnet-server | gzip > wikipedia-live-telnet-server.gz
-docker save mylocalpkg/wikipedia-live-ollama-server | gzip > wikipedia-live-ollama-server.gz
-```
-##### Server Machine:
-```
-Host  Machine: zcat wikipedia-live-telnet-server.gz | docker load
-Host  Machine: zcat wikipedia-live-ollama-server.gz | docker load
-```
+Ordinary clients show ASCII previews only. No unsolicited binary image
+data or audio is sent to a Telnet terminal.
 
+The **[live browser demo](https://syburg.my.to/telnet/)** has both screens
+built in. Connect, open `Osborne 1`, press `i`, choose a picture and press
+`f` or `t`. The real image appears on the second screen, and the reader
+returns to the same page.
 
-## demo output
+For your own Telnet client, run the companion on a modern PC or Raspberry Pi
+from the repository root:
 
-#### Terminal customizations and UI:
-```
-
-=======================================
-Telnet Live Wikipedia with AI assistant
-telnet.wiki.gd
-=======================================
-
-AI model: mistralai/mistral-7b-instruct:free
-Software wikipedia-live-telnet:
-https://github.com/ballerburg9005/wikipedia-live-telnet
-
-========Configure your terminal========
-Terminal size (cols x rows) [80x24]: 80x24
-Terminal type [dumb]: dumb
-Character set [ASCII]: ASCII
-
-Commands: :ai, :wiki, :guestbook, :help, :quit.
-Article wrapping: 78, page_size: 24
-
-Wiki> SOS
-```
-
-#### Paginated table of contents selection:
-```
-0. -> [Start]
-1.    History
-2.    Later developments
-3.    "Mayday" voice code
-4.    World War II suffix codes
-5.    Audio tone signals and automatic alarms
-6.    Historical SOS calls
-7.    See also
-8.    References
-9.    Further reading
-10.    External links
-
--- Page 1/1 -- (h/l=prev/next, j/k=chapter, t=exit-TOC, q(w)=exit): 
-```
-
-#### Link outline [] with <> for selection plus █search matches█:
-```
-SOS is a [█Morse code█] [distress signal] ( ▄ ▄ ▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄ ▄ ▄ ), used
-internationally, originally established for maritime use. In formal notation
-SOS is written with an overscore line (SOS), to indicate that the [█Morse code█]
-equivalents for the individual letters of "SOS" are transmitted as an unbroken
-sequence of three dots / three dashes / three dots, with no spaces between the
-letters. In [International █Morse Code█] three dots form the letter "S" and
-three dashes make the letter "O", so "S O S" became a common way to remember
-the order of the dots and dashes. IWB, VZE, 3B, and V7 form equivalent
-sequences, but traditionally SOS is the easiest to remember.
-
-SOS, when it was first agreed upon by the International Radio Telegraphic
-Convention in 1906, was merely a distinctive [█Morse code█] sequence and was
-initially not an abbreviation. Later a [backronym] was created for it in
-popular usage, and SOS became associated with mnemonic phrases such as "Save
-Our Souls" and "Save Our Ship". Moreover, due to its high-profile use in
-emergencies, the phrase "SOS" has entered general usage to informally indicate
-a crisis or the need for action.
-
-SOS originated in German government maritime radio regulations adopted
-effective 1 April 1905. It became a worldwide standard when it was included in
-the service regulations of the first International Radiotelegraph Convention
-signed on 3 November 1906, which became effective on 1 July 1908. In modern
-terminology, SOS is a Morse "procedural signal" or "prosign", used as a start-
-
--- Page 1/11 -- (h/l=prev/next, t=TOC, j/k=links, q(w)=exit, s/d/f=search, a=AI): 
+```sh
+python3 tools/rnet_proxy.py
+telnet 127.0.0.1 2323
 ```
 
-#### Paginated chatlog with AI agent on Wikpedia article (after token-by-token output):
-```
-You> what is Morse code?
+Open [http://127.0.0.1:2324](http://127.0.0.1:2324) in a browser on the
+second monitor. At the Wiki prompt, enable `:pictures companion`. In a
+picture preview, `f` sends the normal reduced JPEG; `t` sends a tiny version.
+The proxy verifies the transfer, extracts it from the text stream, displays
+the image and keeps the terminal readable. See [Picture protocol and SSTV](docs/PICTURES.md)
+for serial-bridge setups, capture logs and optional Robot36 audio.
 
-MULTIVAC> Morse code is a method of transmitting text information as a series
-of on-off tones, lights, or clicks that can be directly understood by a
-skilled listener without special equipment. It was invented by Samuel Morse
-and Alfred Vail in the 1830s and has been used for communication over long
-distances, particularly in situations where other means of communication are
-not available or practical.    In Morse code, each letter and number is
-represented by a unique sequence of short (dot) and long (dash) elements. For
-example, the letter "S" is represented by three dots, while the letter "O" is
-represented by three dashes. The sequence "SOS" is a well-known distress
-signal used internationally to indicate an urgent need for help, particularly
-in maritime contexts.
+## Self-host
 
-You> when did the SOS signal become international standard?
+One container. No Ollama service, GPU or AI WebSocket sidecar is required.
+The Wikipedia, search, feed and literature features work without an API key.
 
-MULTIVAC> The SOS signal became an international standard on 1 July 1908, when
-it was included in the service regulations of the first International
-Radiotelegraph Convention signed on 3 November 1906. The convention became
-effective on that date.
-
--- Page 1/1 -- (Enter/l/q=exit, h=prev):
-```
-## Development
-
-# use the "testing" branch for any PRs!
-
-If you change server.py use this at the end of your first query. I worked with Grok-3, o1 and o3-mini-high:
-```
-Lastly I must tell you, please please do not fuck up the navigation and pagination logic in this program, like replacing q with Enter etc randomly or dumping output instead of paginating: this is great great SHIT. It was crafted with great care, so that it displays on old CP/M machines correctly, which have no scrollback buffer and no UTF-8 etc. and like baud 3200 so we are doing precise updates of single characters often. I say this because previous AI easily fucked this up and I had to scold them hard for it and start over from scratch. Also in telnet you need to replace \n with \r\n so the lines break properly, remember that, it is mostly done already in the code. Also don't cut corners when answering, always answer full code with full functionality intact.
+```sh
+git clone https://github.com/ballerburg9005/wikipedia-live-telnet.git
+cd wikipedia-live-telnet
+# Optional: set OPENROUTER_API_KEY securely in the environment.
+docker compose up --build -d
+telnet 127.0.0.1 8023
 ```
 
-Crude simulation of 1200 baud:
-```
-stdbuf -o0 telnet telnet.wiki.gd | pv -qL 120
-```
+Set `TELNET_PORT=23` for the standard Telnet port. The local Compose
+deployment persists guestbook data in a named volume.
 
-Better crude simulation of 1200 baud:
-```
-#!/usr/bin/env python3
-import os
-import pty
-import asyncio
-import sys
-import tty
-import termios
-import signal
+See the **[operator and developer guide](docs/OPERATIONS.md)** for
+configuration, Docker Hub builds (AMD64, ARM64 and ARMv7), deployment and
+rollback, provider limits, browser-demo hosting, security and tests.
 
-# Delay per character in seconds (approx. 1200 baud)
-DELAY = 0.0083
+## Compatibility and project status
 
-async def forward_data(reader, writer):
-    """Read one byte at a time from reader, write to writer, then delay."""
-    while True:
-        data = await reader.read(1)
-        if not data:
-            break
-        writer.write(data)
-        writer.flush()
-        await asyncio.sleep(DELAY)
+The automated regression suite covers real local TCP Telnet connections,
+ANSI/VT52 screen models, Osborne safe mode, 40/52/80-column layouts,
+line-mode input, low-baud byte budgets, source fetching, AI fallback and
+picture frames. The container CI builds and smoke-tests AMD64, ARM64 and ARMv7.
+The live service has also been tested with actual source APIs and the
+separate companion receiver.
 
-async def main():
-    # Open a PTY pair: master_fd for parent, slave_fd for child.
-    master_fd, slave_fd = pty.openpty()
+These are **not full Windows 1.01, Osborne or physical modem emulations**.
+Real vintage device feedback is welcome. Please include client, terminal
+profile, dimensions, character set and a short reproduction when reporting
+a display issue.
 
-    pid = os.fork()
-    if pid == 0:
-        # Child process: make the slave the controlling terminal.
-        os.setsid()
-        os.dup2(slave_fd, 0)
-        os.dup2(slave_fd, 1)
-        os.dup2(slave_fd, 2)
-        os.close(master_fd)
-        os.close(slave_fd)
-        # Exec Telnet connecting to the remote host.
-        os.execvp("telnet", ["telnet", "localhost"])
-    else:
-        # Parent process: close the slave side.
-        os.close(slave_fd)
-
-        # Save original terminal settings and set sys.stdin to raw mode.
-        orig_settings = termios.tcgetattr(sys.stdin)
-        tty.setraw(sys.stdin.fileno())
-
-        loop = asyncio.get_running_loop()
-
-        # Wrap master file descriptor as binary file objects.
-        master_r = os.fdopen(master_fd, "rb", buffering=0)
-        master_w = os.fdopen(master_fd, "wb", buffering=0)
-
-        # Create asyncio StreamReaders for the master PTY and sys.stdin.
-        reader_master = asyncio.StreamReader()
-        protocol_master = asyncio.StreamReaderProtocol(reader_master)
-        await loop.connect_read_pipe(lambda: protocol_master, master_r)
-
-        reader_stdin = asyncio.StreamReader()
-        protocol_stdin = asyncio.StreamReaderProtocol(reader_stdin)
-        await loop.connect_read_pipe(lambda: protocol_stdin, sys.stdin)
-
-        # Define async tasks for bidirectional forwarding.
-        async def master_to_stdout():
-            while True:
-                data = await reader_master.read(1)
-                if not data:
-                    break
-                sys.stdout.buffer.write(data)
-                sys.stdout.buffer.flush()
-                await asyncio.sleep(DELAY)
-
-        async def stdin_to_master():
-            while True:
-                data = await reader_stdin.read(1)
-                if not data:
-                    break
-                master_w.write(data)
-                master_w.flush()
-                await asyncio.sleep(DELAY)
-
-        # Run both tasks concurrently.
-        await asyncio.gather(
-            master_to_stdout(),
-            stdin_to_master(),
-        )
-
-        # Restore original terminal settings.
-        termios.tcsetattr(sys.stdin, termios.TCSADRAIN, orig_settings)
-
-        # Wait for the child (telnet) process to exit.
-        os.waitpid(pid, 0)
-
-if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        # Ensure terminal settings are restored if interrupted.
-        termios.tcsetattr(sys.stdin, termios.TCSADRAIN, termios.tcgetattr(sys.stdin))
-        sys.exit(0)
-```
-
-## License
-GPLv3
+GPLv3. Contributions and improvements welcome.

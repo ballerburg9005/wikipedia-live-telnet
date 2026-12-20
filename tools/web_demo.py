@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Same-origin browser Telnet demo and verified JPEG side channel.
+
+The listener is loopback-only. Clients can never choose an upstream address.
+Use a TLS reverse proxy for public hosting. No traffic or pictures are stored.
+"""
+import argparse
+import asyncio
+from collections import Counter
+import ipaddress
+from pathlib import Path
+import time
+
+from aiohttp import WSMsgType, web
+import telnetlib3
+from rnet_proxy import FrameFilter
+
+ASSETS = Path(__file__).with_name("web_demo")
+MAX_SESSIONS = 4
+MAX_PER_IP = 2
+SESSION_TIME = 20 * 60
+IDLE_TIME = 180
+MAX_INPUT = 1024
+SETUP = (
+    (b"Terminal size", b"80x24\r\n"),
+    (b"Terminal type", b"ansi\r\n"),
+    (b"Character set", b"ASCII\r\n"),
+    (b"Wiki> ", b":pictures companion\r\n"),
+)
+
+
+class Setup:
+    """Respond only to the expected initial prompts, even across TCP chunks."""
+
+    def __init__(self, cols=80, rows=24):
+        self.steps = ((SETUP[0][0], f"{cols}x{rows}\r\n".encode()), *SETUP[1:])
+        self.step = 0
+        self.pending = b""
+
+    @property
+    def done(self):
+        return self.step == len(self.steps)
+
+    def feed(self, data):
+        if self.done:
+            return None
+        self.pending = (self.pending + data)[-4096:]
+        marker, reply = self.steps[self.step]
+        # Configuration prompts terminate in colon-space. The final shell
+        # prompt is already complete. Never answer the access question.
+        if self.step < 3:
+            start = self.pending.find(marker)
+            if start < 0 or b"]: " not in self.pending[start:]:
+                return None
+        elif marker not in self.pending:
+            return None
+        self.step += 1
+        self.pending = b""
+        return reply
+
+
+def client_key(request):
+    # Only trust forwarding headers on a local reverse-proxy connection.
+    peer = request.remote or "unknown"
+    try:
+        if ipaddress.ip_address(peer).is_loopback:
+            peer = request.headers.get("X-Real-IP", peer)
+        return str(ipaddress.ip_address(peer))
+    except ValueError:
+        return "unknown"
+
+
+class Demo:
+    def __init__(self, origins, upstream_port=23):
+        self.origins = set(origins)
+        self.upstream_port = upstream_port
+        self.active = 0
+        self.clients = Counter()
+
+    async def assets(self, request):
+        name = request.match_info.get("asset", "index.html")
+        if name not in ("index.html", "terminal.js", "app.js", "style.css"):
+            raise web.HTTPNotFound()
+        return web.FileResponse(ASSETS / name, headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        })
+
+    async def socket(self, request):
+        if request.headers.get("Origin") not in self.origins:
+            raise web.HTTPForbidden(text="Use the browser demo page.")
+        sizes = {"80x24": (80, 24), "52x24": (52, 24), "40x16": (40, 16)}
+        size = request.query.get("size", "80x24")
+        if size not in sizes:
+            raise web.HTTPBadRequest(text="Unsupported terminal size")
+        cols, rows = sizes[size]
+        key = client_key(request)
+        if self.active >= MAX_SESSIONS or self.clients[key] >= MAX_PER_IP:
+            raise web.HTTPTooManyRequests(text="Demo busy; try again later.")
+        self.active += 1
+        self.clients[key] += 1
+        ws = web.WebSocketResponse(max_msg_size=MAX_INPUT, heartbeat=25,
+                                   receive_timeout=IDLE_TIME)
+        writer = None
+        tasks = []
+        try:
+            await ws.prepare(request)
+            await ws.send_json({"type": "status", "text": "Dialing research network..."})
+            reader, writer = await asyncio.wait_for(telnetlib3.open_connection(
+                "127.0.0.1", self.upstream_port, encoding=False,
+                term="ANSI", cols=cols, rows=rows,
+                connect_minwait=0.1, connect_maxwait=2), 10)
+            setup, frames = Setup(cols, rows), FrameFilter()
+            await ws.send_json({"type": "status", "text": "Connected / answer access check"})
+
+            async def upstream():
+                while True:
+                    chunk = await reader.read(4096)
+                    if not chunk:
+                        break
+                    visible, pictures = frames.feed(chunk)
+                    if visible:
+                        await ws.send_json({"type": "output", "text": visible.decode("ascii", "replace")})
+                    for jpeg in pictures:
+                        await ws.send_bytes(jpeg)
+                    command = setup.feed(chunk)
+                    if command:
+                        writer.write(command)
+                        await writer.drain()
+                        if setup.done:
+                            await ws.send_json({"type": "status", "text": "Connected / picture channel enabled"})
+                if rest := frames.flush():
+                    await ws.send_json({"type": "output", "text": rest.decode("ascii", "replace")})
+
+            async def downstream():
+                tokens = 2048.0
+                previous = time.monotonic()
+                async for msg in ws:
+                    if msg.type != WSMsgType.TEXT:
+                        if msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                            break
+                        continue
+                    raw = msg.data.encode("ascii", "replace")
+                    # No Telnet IAC or arbitrary binary. Standard editing
+                    # controls and ANSI arrows work through the fixed host.
+                    if any(c < 32 and c not in (1, 5, 8, 9, 10, 13, 21, 27) for c in raw):
+                        continue
+                    now = time.monotonic()
+                    tokens = min(2048.0, tokens + (now - previous) * 1024)
+                    previous = now
+                    if len(raw) > tokens:
+                        await ws.close(code=1008, message=b"Input rate exceeded")
+                        break
+                    tokens -= len(raw)
+                    if setup.step < 3:
+                        continue
+                    writer.write(raw)
+                    await writer.drain()
+
+            tasks = [asyncio.create_task(upstream()), asyncio.create_task(downstream())]
+            done, _ = await asyncio.wait(tasks, timeout=SESSION_TIME,
+                                         return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        except (asyncio.TimeoutError, OSError, ConnectionError, ValueError):
+            if ws.prepared and not ws.closed:
+                await ws.send_json({"type": "status", "text": "Connection closed or timed out"})
+        finally:
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            if writer:
+                writer.close()
+            if ws.prepared and not ws.closed:
+                await ws.close()
+            self.active -= 1
+            self.clients[key] -= 1
+            if self.clients[key] <= 0:
+                del self.clients[key]
+        return ws
+
+    def app(self):
+        app = web.Application(client_max_size=MAX_INPUT)
+        app.add_routes([web.get("/", self.assets), web.get("/ws", self.socket),
+                        web.get("/{asset}", self.assets)])
+        return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8786)
+    parser.add_argument("--telnet-port", type=int, default=23,
+                        help="Fixed local gateway port")
+    parser.add_argument("--origin", action="append", default=[],
+                        help="Allowed browser origin; repeat for multiple origins")
+    args = parser.parse_args()
+    allowed = args.origin or [f"http://127.0.0.1:{args.port}",
+                              f"http://localhost:{args.port}"]
+    web.run_app(Demo(allowed, args.telnet_port).app(), host="127.0.0.1",
+                port=args.port, access_log=None)
+
+
+if __name__ == "__main__":
+    main()

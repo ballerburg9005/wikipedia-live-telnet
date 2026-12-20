@@ -1,28 +1,19 @@
-FROM python:3.9-slim
+FROM python:3.12-slim AS wheels
+WORKDIR /build
+# Build a wheel only when a target architecture (e.g. arm/v7) lacks one.
+COPY requirements.txt .
+RUN pip wheel --only-binary=:all: --no-cache-dir --wheel-dir /wheels -r requirements.txt || \
+    (apt-get update && apt-get install -y --no-install-recommends build-essential libjpeg-dev zlib1g-dev && \
+     pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt)
 
+FROM python:3.12-slim
 WORKDIR /app
-
-# Copy source files
-COPY server.py /app/server.py
-COPY server.cfg /app/server.cfg
-
-# Install required OS packages
-RUN apt-get update && apt-get install -y \
-    lynx \
-    openssl \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install Python packages
-RUN pip install --no-cache-dir \
-    telnetlib3==2.0.0 \
-    wikipedia==1.4.0 \
-    requests==2.31.0 \
-    websockets==10.3 \
-    beautifulsoup4==4.12.2 \
-    configparser
-
-# Expose default Telnet port
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt .
+COPY --from=wheels /wheels /wheels
+RUN pip install --no-cache-dir --no-index --find-links /wheels -r requirements.txt && rm -rf /wheels
+COPY server.py terminal.py wiki_service.py research.py retrieval.py knowledge.py console.py stations.py media_station.py media_worker.py server.cfg ./
+ENV PYTHONUNBUFFERED=1 GUESTBOOK_DB=/data/guestbook.db
+RUN mkdir -p /data
 EXPOSE 23
-
-# Run the server
 CMD ["python", "/app/server.py"]

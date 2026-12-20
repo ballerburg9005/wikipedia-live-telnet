@@ -1,0 +1,14 @@
+services:
+  telnet-server:
+    build: ./telnet-server
+    ports:
+      - "${TELNET_PORT:-8023}:23"
+    environment:
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      GUESTBOOK_DB: /data/guestbook.db
+    volumes:
+      - ./telnet-server/server.cfg:/app/server.cfg:ro
+      - guestbook:/data
+    restart: unless-stopped
+volumes:
+  guestbook:
