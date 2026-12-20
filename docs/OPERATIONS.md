@@ -26,6 +26,42 @@ Use a private copy of [server.cfg](../telnet-server/server.cfg) if you need
 to change settings. Never commit real keys or copy them into a build context.
 `OPENROUTER_API_KEY` in the environment takes precedence over the INI key.
 
+### Changing the key on telnet.wiki.gd (Syburg)
+
+The deployed Telnet container reads `/etc/wikipedia-telnet-server.cfg`,
+mounted read-only as `/app/server.cfg`. The host file is owned by root
+with mode `0600`. To update your OpenRouter key, edit the existing
+`api_key` entry under `[ai]` (do not create a duplicate section):
+
+```sh
+sudo nano /etc/wikipedia-telnet-server.cfg
+sudo chmod 600 /etc/wikipedia-telnet-server.cfg
+sudo docker restart telnet-server
+sudo docker logs --tail=20 telnet-server
+```
+
+Keep `model = openrouter/free` and use a `:free` synthesis route if the
+intention is free-model-only usage. The current deployment imposes a
+local ceiling of 1,000 model calls per rolling 24 hours and 20 per minute,
+shared by all sessions. The provider may enforce a lower account or
+model-specific limit. Raising the local ceiling cannot raise the
+provider quota. If the existing account is upgraded, its existing API
+key normally continues to work; no Telnet account or separate AI login
+is required. Restart only after editing, and never post the key in an
+issue or chat. The service loads its private config at startup.
+
+For a new Compose deployment using this same path:
+
+```sh
+sudo test -e /etc/wikipedia-telnet-server.cfg || sudo install -m 600 telnet-server/server.cfg /etc/wikipedia-telnet-server.cfg
+sudo nano /etc/wikipedia-telnet-server.cfg
+sudo TELNET_CONFIG=/etc/wikipedia-telnet-server.cfg TELNET_PORT=23 docker compose up --build -d
+```
+
+The `install` command is only for a new deployment; do not overwrite an
+existing configuration. Keep `TELNET_CONFIG` in the deployment environment
+for subsequent Compose updates.
+
 | Section | Setting | Purpose |
 | --- | --- | --- |
 | `[general]` | `port` | Internal TCP listener (23 in the container) |
@@ -37,8 +73,8 @@ to change settings. Never commit real keys or copy them into a build context.
 | `[ai]` | `model` | OpenAI-compatible model ID; default `openrouter/free` |
 | | `api_base` | OpenAI-compatible API base URL |
 | | `api_key` | Optional private config-file key |
-| | `answer_model` | Optional synthesis route; defaults to the free Gemma route when using the free router |
-| | `model_calls_per_day` | Rolling process-wide 24-hour budget (default 50) |
+| | `answer_model` | Optional synthesis route; defaults to the free NVIDIA Nemotron Lightning route when using the free router |
+| | `model_calls_per_day` | Rolling process-wide 24-hour budget (default 1,000; override with `AI_MODEL_CALLS_PER_DAY`) |
 | | `model_calls_per_minute` | Rolling minute budget (default 20) |
 
 Legacy `[ollama]` model, api_key and ollama_uri settings are read only for
@@ -60,7 +96,7 @@ docker run -d --name telnet-server --restart unless-stopped \
   --cap-drop ALL --cap-add SETUID --cap-add SETGID \
   --security-opt no-new-privileges \
   -p 23:23 \
-  -v /absolute/path/server.cfg:/app/server.cfg:ro \
+  -v /etc/wikipedia-telnet-server.cfg:/app/server.cfg:ro \
   -v wiki-guestbook:/data \
   -e OPENROUTER_API_KEY \
   wikipedia-live-telnet-server:local
@@ -123,9 +159,13 @@ python3 tools/web_demo.py --telnet-port 8023
 
 Open [http://127.0.0.1:8786](http://127.0.0.1:8786). The bridge binds
 exclusively to loopback. It configures ANSI/ASCII on the selected screen,
-leaves the real access check for the user, and enables companion mode once
-the Wiki prompt appears. It verifies JPEG frames using the same receiver
-as the local companion and relays only the decoded JPEG to the browser.
+leaves the real access check for the user, and negotiates the selected
+picture channel during login. It verifies JPEG/GIF/PCX and Robot frames.
+In Robot mode (the browser default), the bridge converts the checked
+raster to PCM and streams the signal in real time; the browser decodes
+that audio progressively. Text navigation is paused during transmission.
+The browser defaults to 9600 baud; direct Telnet users select their own
+terminal and graphics mode. See [the picture protocol](PICTURES.md).
 
 For public hosting, run the bridge on a separate loopback port, include
 your exact HTTPS origin with `--origin https://your-host.example`, and
@@ -228,7 +268,7 @@ modem or screen emulator). Osborne reference: [Osborne 1 Technical Manual
 | `telnet-server/research.py` | In-process model client, document context and source fallback |
 | `telnet-server/stations.py` | Archive search and market charts |
 | `telnet-server/media_station.py`, `media_worker.py` | Public image/PDF extraction and reduction |
-| `tools/rnet_proxy.py`, `picture_receiver.py` | Local picture companion, verified capture and optional Robot36 |
+| `tools/rnet_proxy.py`, `picture_receiver.py` | Local picture companion, verified capture and optional SSTV audio |
 | `tools/web_demo.py`, `tools/web_demo/` | Optional WebSocket bridge and browser client |
 | `tests/`, `.github/workflows/` | Regression tests and multi-platform container CI |
 

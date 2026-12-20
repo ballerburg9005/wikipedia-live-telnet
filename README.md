@@ -166,10 +166,12 @@ telnet 127.0.0.1 2323
 ```
 
 Open [http://127.0.0.1:2324](http://127.0.0.1:2324) in a browser on the
-second monitor. At the Wiki prompt, enable `:pictures companion`. In a
-picture preview, `f` sends the normal reduced JPEG; `t` sends a tiny version.
-The proxy verifies the transfer, extracts it from the text stream, displays
-the image and keeps the terminal readable. See [Picture protocol and SSTV](docs/PICTURES.md)
+second monitor. At the graphics login prompt, choose `companion jpeg` (or `companion robot36`
+for the SSTV picture channel). At the Wiki prompt, change the format using
+`:pictures companion [jpeg|gif|pcx|robot36]`. In the picture list or preview,
+`f`, `t`, and `g` send full, tiny, and huge images. The proxy verifies the transfer,
+extracts it from the text stream, displays the image and keeps the terminal
+readable. See [Picture protocol and SSTV](docs/PICTURES.md)
 for serial-bridge setups, capture logs and optional Robot36 audio.
 
 ## Self-host
@@ -186,7 +188,11 @@ telnet 127.0.0.1 8023
 ```
 
 Set `TELNET_PORT=23` for the standard Telnet port. The local Compose
-deployment persists guestbook data in a named volume.
+deployment persists guestbook and board data in a named volume. Set
+`TELNET_CONFIG` to the absolute path of a private configuration file to
+keep secrets outside the repository. The live instance at telnet.wiki.gd
+uses `/etc/wikipedia-telnet-server.cfg`; see the operator guide for key
+rotation and account-wide request limits.
 
 See the **[operator and developer guide](docs/OPERATIONS.md)** for
 configuration, Docker Hub builds (AMD64, ARM64 and ARMv7), deployment and

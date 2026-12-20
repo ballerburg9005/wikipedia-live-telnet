@@ -5,6 +5,25 @@ This supplements the automated screen-model regression suite. No physical
 machine or 86Box instance was used for these tests; the operating system
 and original firmware themselves ran in hardware emulators.
 
+## NIC 1.2.1 recheck (20 December 2026)
+
+- All 100 Python tests passed inside the deployed ARM64 image, including
+  the plain-text, Osborne safe-mode and VT52/ANSI screen regressions.
+  All nine browser/Robot receive tests also passed.
+- The original DEC VT100 firmware was rerun against the live 1.2.1 service:
+  login, table of contents, article paging, illustration selection and
+  return to the command prompt passed. The selection change used 24 bytes.
+- The Windows 1.01 PCjs test was attempted twice. In both attempts the
+  guest Terminal application remained at its own “There is no phone
+  number in the Phone Settings” confirmation dialog and sent no guest
+  serial input. The gateway did send its login prompt. This is an
+  inconclusive test-harness result, not a new successful guest test or
+  a reproduction of issue #2. The previous successful 1.1.1 test is
+  recorded below. Use `dumb` with ASCII and graphics `none` on Windows
+  1.x; use `dumb-line` if the client buffers keys until Enter.
+- Physical Windows-era machines, the 86Box reporter's exact setup,
+  and the Osborne 1 have not been retested.
+
 ## Results
 
 | Emulator / guest | Server settings | Live interaction |

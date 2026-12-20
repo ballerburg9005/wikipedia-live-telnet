@@ -74,8 +74,12 @@ BEGIN RNET-JPEG <decoded-JPEG-byte-count> <64-hex-SHA256>
 END RNET-JPEG
 ```
 
-This is a simple application-level transfer, not a real Telnet binary or
-SSTV negotiation option. The receiver bounds frames to 96,000 printable bytes (48,000 decoded bytes in huge mode), checks
+Other formats use the same structure with `GIF`, `PCX`, `R24`, `R36`
+or `R72` in place of `JPEG`; the Robot tags wrap a reduced GIF raster
+for a companion or voice bridge. The command-line capture extractor
+shown above is the JPEG extractor; the live companion accepts all the
+formats. This is a simple application-level transfer, not a real Telnet
+binary or SSTV negotiation option. The receiver bounds frames to 96,000 printable bytes (48,000 decoded bytes in huge mode), checks
 the decoded byte count, JPEG framing and SHA-256, and rejects malformed
 or incomplete pictures. The companion filters out only valid complete
 frames, preserving other text and normal Telnet control bytes.
@@ -85,10 +89,11 @@ break overhead. Even 3,000 JPEG bytes thus take roughly 34 seconds over
 a 1200-baud 8N1 serial link (120 characters per second); actual transfers
 vary in size. Choose tiny images or stay with ASCII previews on slow links.
 
-## Optional Robot36 SSTV
+## Optional local-companion SSTV
 
-Robot36 is generated locally on the companion, never injected into the live
-modem data connection. This allows a phone SSTV decoder, second computer,
+For a direct Telnet session, SSTV audio is generated locally on the companion,
+never injected into the live modem data connection. The browser voice-line
+mode described below is different: its bridge streams actual audio. This allows a phone SSTV decoder, second computer,
 or separate audio path to receive a 320×240 picture.
 
 ```sh
@@ -97,7 +102,9 @@ python3 tools/rnet_proxy.py --robot36
 ```
 
 When a picture arrives, the local monitor creates a WAV and exposes a
-**Play Robot36 audio** button. Place a phone running an SSTV decoder near
+play-audio control. Explicit `companion robot36` mode also creates the
+appropriate Robot24/36/72 WAV automatically for t/f/g; `--robot36` requests
+Robot36 audio for ordinary JPEG/GIF pictures. Place a phone running an SSTV decoder near
 the speaker or connect a separate audio input. Alternatively, convert a
 capture file offline:
 

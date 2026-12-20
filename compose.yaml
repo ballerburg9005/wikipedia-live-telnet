@@ -7,7 +7,7 @@ services:
       OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
       GUESTBOOK_DB: /data/guestbook.db
     volumes:
-      - ./telnet-server/server.cfg:/app/server.cfg:ro
+      - ${TELNET_CONFIG:-./telnet-server/server.cfg}:/app/server.cfg:ro
       - guestbook:/data
     restart: unless-stopped
 volumes:
