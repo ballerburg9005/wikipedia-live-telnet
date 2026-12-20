@@ -68,6 +68,7 @@ for subsequent Compose updates.
 | | `default_language` | Wikipedia language code |
 | | `welcome_message` | Connection greeting |
 | | `ai_activated` | Enable/disable the assistant |
+| | `session_idle_seconds` | Native idle timeout (default 3600 seconds) |
 | | `captcha_disabled` | Disable the simple access check for private deployments |
 | | `system_text` | Optional additional assistant instructions |
 | `[ai]` | `model` | OpenAI-compatible model ID; default `openrouter/free` |
@@ -199,7 +200,7 @@ hop but does not make a direct external Telnet session encrypted.
 ## Retrieval and model behaviour
 
 - The assistant is an integrated, read-only retrieval service. It can
-  request at most one follow-up research round (up to two read/search
+  request at most one follow-up research round (up to three read/search
   operations), with bounded source sizes, citations and validated output.
   Document conversations start with the open document and do not always
   conduct an outside search.
@@ -269,13 +270,15 @@ modem or screen emulator). Osborne reference: [Osborne 1 Technical Manual
 | `telnet-server/wiki_service.py` | Async MediaWiki pages and image lists |
 | `telnet-server/retrieval.py`, `knowledge.py` | Bounded web, RSS and scientific-literature retrieval |
 | `telnet-server/research.py` | In-process model client, document context and source fallback |
-| `telnet-server/stations.py` | Archive search and market charts |
+| `telnet-server/stations.py` | Archive search, comics and market charts |
+| `telnet-server/asmr_station.py` | Channel feed, caption previews and source chapters |
+| `telnet-server/board.py`, `donations.py` | Local boards and encrypted donor-key vault |
 | `telnet-server/media_station.py`, `media_worker.py` | Public image/PDF extraction and reduction |
 | `tools/rnet_proxy.py`, `picture_receiver.py` | Local picture companion, verified capture and optional SSTV audio |
 | `tools/web_demo.py`, `tools/web_demo/` | Optional WebSocket bridge and browser client |
 | `tests/`, `.github/workflows/` | Regression tests and multi-platform container CI |
 
-## NIC 1.2.1 additions
+## Boards and geographic hints
 
 The gateway persists board/Exchange posts and re-encoded attachments in
 `/data/board.db`. The usual data volume must survive container replacement.
@@ -295,7 +298,7 @@ deployment; the system does not automatically make paid model requests.
 The SIP voice line is an optional separate lab, not a component of the
 production Telnet gateway.
 
-## NIC 1.2.2 optional dial-in
+## Optional dial-in
 
 The [dial-in lab](../tools/sip/README.md) runs Asterisk and a separate
 resource-limited SpanDSP bridge on a private Docker network. Bell 103
@@ -305,7 +308,7 @@ lab on loopback or a trusted test network. Do not mount the AI key,
 guestbook database or Docker socket into the modem container.
 
 
-## NIC 1.2.3 service integrations
+## External data sources
 
 `CLOUDFLARE_RADAR_TOKEN` (Radar Read) and `RELIEFWEB_APPNAME` (approved appname)
 are optional. Without them the gateway reads public Georgia Tech IODA and
@@ -341,3 +344,20 @@ signalling addresses, correct local networks, NAT traversal, strong unique
 credentials, constrained dialplan, timeout and concurrent call limits. For
 public ingress add rate limiting and monitor abuse; do not allow anonymous
 registration or outbound calling. See the SIP lab manual.
+
+
+## Authorized caption files
+
+Caption retrieval uses the official YouTube public feed, publicly exposed
+caption tracks and the normal public transcript control. If YouTube declines
+a transcript request, the reader displays genuine timestamped creator chapter
+notes if available. Chapters are not subtitles. No sign-in bypass or
+video/audio downloading is attempted.
+
+For caption files you own or have permission to redistribute, set
+`ASMR_CAPTION_DIR=/asmr-captions` and mount an operator-controlled directory
+read-only at that path. Use the exact eleven-character video ID and a
+`.vtt` or `.srt` extension, e.g. `abcdefghijk.vtt`. Files must be regular
+files below 512 KiB; the reader displays up to 400 cues or 5,000 words.
+These files take precedence over public previews. Do not mount subscriber
+credentials, cookies, or arbitrary user uploads here.

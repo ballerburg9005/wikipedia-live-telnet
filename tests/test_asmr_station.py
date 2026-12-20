@@ -1,6 +1,8 @@
 import json
 import sys
 import unittest
+import tempfile
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 ROOT=Path(__file__).resolve().parents[1]
@@ -43,10 +45,39 @@ class ASMR(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a.caption_excerpt('{"events":[{"tStartMs":12000,"segs":[{"utf8":"[tap]"}]}]}'),["[00:12] [tap]"])
     async def test_unavailable_is_not_faked(self):
         with patch("asmr_station.captions",new=AsyncMock(return_value=("Captions unavailable.",[]))):
-            card=await a.video_card(VIDEO)
+            card=await a.video_card(a.Video(ID,"Quiet test","2026-12-20",("[00:00] Introduction",)))
+            empty=await a.video_card(VIDEO)
         self.assertIn("Captions unavailable.",card)
-        self.assertIn("(Station-generated text, not video dialogue.)",card)
+        self.assertIn("Source chapter notes (not spoken subtitles):",card)
+        self.assertIn("[00:00] Introduction",card)
+        self.assertIn("No accessible captions or publisher chapter notes.",empty)
+        self.assertNotIn("Station-generated"," ".join(card))
         self.assertIn(VIDEO.url,card)
+    def test_publisher_chapters(self):
+        self.assertEqual(a.publisher_chapters("Intro sentence.\n0:00 Introduction\n12:35 - Tapping\n03:99 Invalid\n1:04:12 Outro"),
+                         ("[0:00] Introduction","[12:35] Tapping","[1:04:12] Outro"))
+    def test_exposed_transcript_control(self):
+        control={"commandMetadata":{"webCommandMetadata":{"apiUrl":"/youtubei/v1/get_transcript"}},"getTranscriptEndpoint":{"params":"abc123=="}}
+        payload={"currentVideoEndpoint":{"watchEndpoint":{"videoId":ID}},"contents":{"videoDescriptionTranscriptSectionRenderer":{"button":control}}}
+        cfg={"INNERTUBE_API_KEY":"a"*32,"INNERTUBE_CONTEXT":{"client":{"clientName":"WEB","clientVersion":"2.20261220.00.00"}}}
+        html=lambda: "var ytInitialData = "+json.dumps(payload)+";ytcfg.set("+json.dumps(cfg)+");"
+        self.assertIsNotNone(a.exposed_transcript_request(html(),ID))
+        self.assertIsNone(a.exposed_transcript_request(html(),"zyxwvutsrqp"))
+        control["commandMetadata"]["webCommandMetadata"]["apiUrl"]="/other"
+        self.assertIsNone(a.exposed_transcript_request(html(),ID))
+        self.assertIsNone(a.exposed_transcript_request("<html>sign in</html>",ID))
+    async def test_authorized_operator_captions(self):
+        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{"ASMR_CAPTION_DIR":d}):
+            f=Path(d)/(ID+".srt")
+            f.write_text("1\n00:00:02,000 --> 00:00:04,000\nGenuine imported caption.\n",encoding="utf-8")
+            self.assertEqual(a.authorized_captions(VIDEO),["[00:02] Genuine imported caption."])
+            card=await a.video_card(VIDEO)
+            self.assertIn("Operator-supplied authorized captions:",card)
+            self.assertIn("[00:02] Genuine imported caption.",card)
+            f.unlink()
+            f.symlink_to(Path(d)/"other.srt")
+            (Path(d)/"other.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nWrong file\n")
+            self.assertEqual(a.authorized_captions(VIDEO),[])
     async def test_vintage_reader_thumbnail_and_back(self):
         wire=Wire();term=Terminal(wire,profile="osborne",cols=52,rows=24)
         term.picture_mode="companion"

@@ -121,7 +121,7 @@ path have been tested, but acoustic decoding on actual vintage hardware
 still needs real-device validation.
 
 
-## Browser voice-line picture channels (NIC 1.2.1)
+## Browser voice-line picture channels
 
 The web terminal defaults to 9600 baud, and Robot SSTV is its default
 graphics channel. The native Telnet login defaults to none unless the
@@ -163,6 +163,7 @@ also support picture transfer.
 
 The [optional SIP laboratory](../tools/sip/README.md) provides real
 8 kHz voice-band SSTV signals for a separately authenticated Asterisk
-endpoint. It is not a full hardware dial-in modem gateway. Digital
-signal tests verify scan timing and colors; analogue reception on an
-ATA, phone or vintage modem still requires physical-device testing.
+endpoint. Separate Bell 103 and V.21 extensions carry 300-baud text data.
+Voice mode and modem-data mode are distinct calls: SSTV is not inserted into
+an active modem carrier. Software loopback was tested; analogue reception
+on an ATA, phone or vintage modem still requires physical-device testing.

@@ -1,0 +1,68 @@
+# NIC changelog
+
+[README](../README.md) · [Test evidence](RETRO_TESTS.md)
+
+## 1.2.5 — caption accuracy and exchange-calendar charts
+
+- Read the real creator's timestamped chapter notes when public captions are
+  unavailable; clearly distinguish chapter notes from spoken dialogue.
+- Check normal public transcript controls where exposed, without authentication
+  bypass. Remove the invented ASMR fallback text.
+- Add operator-supplied authorized VTT/SRT captions.
+- Daily closing prices now connect across ordinary weekends and holidays;
+  intraday comparisons distinguish stale last quotes with dashed strokes.
+- Consolidated the command manual, graphics and SIP documentation, operator
+  guidance and the release acceptance checklist.
+
+## 1.2.4 — CRT keyboard and ASMR station
+
+- Type directly into the browser terminal. Removed the redundant command
+  input box and kept an invisible keyboard capture surface for touch devices.
+- Added the Rapunzel ASMR upload feed, actual thumbnails and caption previews
+  when accessible.
+- Native ARM64: 123 Python and 10 Node tests passed. Real desktop Chromium and
+  touch-input emulation passed login, direct typing and ASMR reading; graphics
+  reception passed. Recent upload fetch returned 15 videos.
+
+## 1.2.3 — data stations and high-quality comparison plots
+
+- Publisher publication dates move to the article header.
+- Native NOAA, AuroraWatch, Cloudflare Status, IODA and GDACS readers, with
+  optional Cloudflare Radar and ReliefWeb credentials.
+- Comparison charts retain actual timestamps and show gaps during market
+  closure. Reserved cyan/orange palette colors survive Robot36 compression;
+  x-axis dates use DD.MM.
+- Removed the redundant arrow/navigation button bar in the browser.
+- Optional HTTPS-only zero-credit OpenRouter contribution vault.
+- Authenticated SIP host bindings with NAT support and rate limits. Bell 103
+  software call passed login, access check and article selection through
+  2,645 G.711 RTP packets; outside-OCI and physical ATA testing pending.
+- 118 Python and 9 Node tests passed; the live feed tests and actual
+  two-color Robot36 chart demodulation passed.
+
+## 1.2.2 — document retrieval and dial-in
+
+- Open-access literature search and DOI lookup through multiple indexes.
+- Public RSS, Atom, JSON Feed, publisher feed discovery and source fallback.
+- Live 300-baud Bell 103/V.21 modem bridge using Asterisk and SpanDSP.
+- Aggregate metro boards, preserving legacy city posts; ordinary exchanges
+  bypass AI spam classification.
+- Market tick labels, multiple-period comparisons and actual high-quality
+  intraday plots.
+- xkcd archive by number and random, previous/next; SMBC feed.
+
+## 1.2.1 — two-display station
+
+- Default 9600-baud browser line; true Robot24/36/72 PCM demodulation and
+  input suspension during the audio signal.
+- Login graphics selection, GIF/PCX/JPEG and printable checksummed frames.
+- Regional boards and classified exchanges with optional re-encoded image
+  attachments; optional approximate IP geolocation suggestions.
+- Friendly command history, detailed help and low-byte cursor updates.
+- Separate voice SSTV lab.
+
+## Earlier compatibility work
+
+The historical Windows 1.01, DEC VT100 firmware and DOS Kermit emulation
+results are preserved in [RETRO_TESTS.md](RETRO_TESTS.md). They should not
+be mistaken for fresh physical-hardware verification.

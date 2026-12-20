@@ -1777,7 +1777,7 @@ MORE_HELP={
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally and published with the post.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
     "donate":"Use :donate for the HTTPS contribution page. Only dedicated zero-credit OpenRouter inference keys are accepted; never paste credentials into Telnet.",
-    "asmr":"Use :asmr for Rapunzel ASMR recent videos, or :asmr followed by a title fragment. Enter checks public captions; i previews the thumbnail, f/t/g transmits, p/n changes video. When captions are inaccessible an explicitly station-generated text interlude appears.",
+    "asmr":"Use :asmr for Rapunzel ASMR recent videos, or :asmr followed by a title fragment. Enter checks public captions; i previews the thumbnail, f/t/g transmits, p/n changes video. When captions are inaccessible the source's timestamped chapter notes are shown if available, not invented dialogue.",
     "comics":"Use :comics to choose xkcd or Saturday Morning Breakfast Cereal. :comics 123 jumps to an xkcd comic, p/n previous/next, z random, i preview, f/t/g transmit. :guestbook opens the older guestbook."
 }
 

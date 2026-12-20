@@ -5,6 +5,15 @@ channel. No PSTN trunk, public phone number, outbound calls, or anonymous
 SIP service is included. The Telnet server and its browser demo continue
 to run independently of this lab.
 
+## Connecting to the existing test lab
+
+Use the operator-issued SIP username and password with the server
+`telnet.wiki.gd:5068` (UDP). RTP uses 15000–15007 UDP. Choose G.711,
+register, then dial one of the extensions below. No anonymous or PSTN
+connection is provided. If you have not received credentials, contact the
+operator. A software loopback connection passed; external ATA and actual
+vintage modem compatibility remain unverified.
+
 ## Dial-in data, 300 baud
 
 The modem bridge uses SpanDSP's Bell 103 and V.21 FSK demodulator and

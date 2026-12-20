@@ -23,7 +23,7 @@ codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
 let uploadPrompt=false,outputTail="",uploading=false;
-const initial = "WIKI TELNET NIC 1.2.4\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nTap/click the terminal to type. Answer the access check, then type a topic or :help.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.5\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nTap/click the terminal to type. Answer the access check, then type a topic or :help.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);

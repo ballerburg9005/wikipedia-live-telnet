@@ -339,16 +339,42 @@ def comparison_series(a,b,period,intraday=False):
     return out
 
 def observation_segments(points,period,meta,intraday=False):
-    """Split at real missing intervals; never draw straight lines across gaps."""
+    """Split missing samples, but connect adjacent daily trading closes.
+
+    Daily close charts conventionally join successive sessions. Connect
+    ordinary weekends/long holiday weekends for exchange instruments,
+    not multi-day outages or missing intraday observations.
+    """
     cadence=300 if period=="day" else 3600 if intraday and meta.get("nic_interval")=="1h" else 86400
     # Yahoo observations sometimes shift by 30 minutes at the close or DST.
     # A missing hourly interval or closed day must still make a visible break.
-    max_gap=cadence*1.6
+    max_gap=(4*86400+3600 if cadence==86400 and is_session_instrument(meta) else cadence*1.6)
     segments=[]
     for item in points:
         if not segments or item[0]-segments[-1][-1][0]>max_gap:segments.append([])
         segments[-1].append(item)
     return segments
+
+def is_session_instrument(meta):
+    return str(meta.get("instrumentType","")).upper() in ("EQUITY","ETF","INDEX","FUTURE","MUTUALFUND","OPTION")
+
+def quote_holds(segments,meta,end):
+    """Last observed quote across session gaps; never synthesize trades.
+
+    Extend only session-based instruments, including the final closed interval.
+    Crypto interruptions remain actual gaps. A caller must style these as
+    stale/held quotes, distinctly from observations.
+    """
+    if not is_session_instrument(meta):
+        return []
+    holds=[]
+    for left,right in zip(segments,segments[1:]):
+        start,value=left[-1]
+        if right[0][0]>start:holds.append((start,right[0][0],value))
+    if segments:
+        start,value=segments[-1][-1]
+        if end>start:holds.append((start,end,value))
+    return holds
 
 def comparison_lines(a,b,period,width,height):
     series=comparison_series(a,b,period)
@@ -358,10 +384,17 @@ def comparison_lines(a,b,period,width,height):
     lo=min(v for points in series for _,v in points);hi=max(v for points in series for _,v in points)
     first,last=min(p[0][0] for p in series),max(p[-1][0] for p in series)
     grid=[[" "]*plotw for _ in range(h)]
+    def coord(t,v):
+        return round((t-first)*(plotw-1)/max(1,last-first)),round((hi-v)*(h-1)/(hi-lo)) if hi!=lo else h//2
     for instrument,points,ch,stroke in zip((a,b),series,"AB",".,"):
         for segment in observation_segments(points,period,instrument[0]):
-            coords=[(round((t-first)*(plotw-1)/max(1,last-first)),round((hi-v)*(h-1)/(hi-lo)) if hi!=lo else h//2) for t,v in segment]
-            grid_series(grid,coords,ch,stroke)
+            grid_series(grid,[coord(t,v) for t,v in segment],ch,stroke)
+    for instrument,points,mark in zip((a,b),series,":;"):
+        segments=observation_segments(points,period,instrument[0])
+        for start,end,value in quote_holds(segments,instrument[0],last):
+            x0,y=coord(start,value);x1,_=coord(end,value)
+            for x in range(x0+1,x1+1,2):
+                if grid[y][x]==" ":grid[y][x]=mark
     left=f"A {label(a)} {series[0][-1][1]:+.2f}%";right=f"B {label(b)} {series[1][-1][1]:+.2f}%"
     lines=[f"{label(a)} vs {label(b)}",f"Change from common start (%) / A:{len(series[0])} B:{len(series[1])} pts"]
     if len(left)+len(right)+2<=width:lines.append(left+" "*(width-len(left)-len(right))+right)
@@ -371,7 +404,7 @@ def comparison_lines(a,b,period,width,height):
         axis=f"{hi-(hi-lo)*y/(h-1):+.2f}" if tick else ""
         lines.append(axis[-lw:].rjust(lw)+("+" if tick else "|")+"".join(row))
     lines.extend(axis_rows(first,last,plotw,lw,period))
-    lines.extend(["A . / B , / * overlap. Gaps = no observations.","Yahoo Finance / UTC / quoted currency changes."])
+    lines.extend(["A . / B , / * overlap. : ; last quote (no data).","Yahoo Finance / UTC / quoted currency changes."])
     return [x[:width] for x in lines]
 
 def market_picture(data,period,size="full",codec="jpeg"):
@@ -409,7 +442,12 @@ def market_picture(data,period,size="full",codec="jpeg"):
     if tw(title,titlefont)>W-6*scale:title=" / ".join(symbols)
     draw.text((3*scale,1*scale),title,font=titlefont,fill="#eaf7ed")
     if w>=160:
-        summary=(str(data[0][0].get("currency",""))+" | "+str(len(series[0]))+" observations") if len(data)==1 else "Change (%) | actual observations"
+        daily=period=="halfyear"
+        holds=any(quote_holds(observation_segments(pts,period,d[0],True),d[0],last) for d,pts in zip(data,series))
+        if len(data)==1:
+            summary=str(data[0][0].get("currency",""))+" | "+str(len(series[0]))+(" daily closes" if daily else " observations")
+        else:
+            summary="Change (%) | "+("dashed: last quote" if holds else "daily closes" if daily else "actual observations")
         draw.text((3*scale,(15 if w>=300 else 10)*scale),summary,font=font,fill="#add8b5")
     for i,axis in enumerate(ylabels):
         y=y0+(y1-y0)*i/(ny-1);draw.line((x0,y,x1,y),fill="#354b3c",width=scale)
@@ -423,6 +461,24 @@ def market_picture(data,period,size="full",codec="jpeg"):
         if all(start>=b+scale or start+L<=a-scale for a,b in occupied):
             draw.text((start,y1+3*scale),label,font=font,fill="#dbe9df");occupied.append((start,start+L))
     draw.line((x0,y0,x0,y1,x1,y1),fill="#95b5a0",width=scale)
+    # Draw thin dashed holds first, using a distinct style for stale prices.
+    # No diagonal interpolation overnight or over the weekend.
+    from PIL import ImageColor
+    bg=ImageColor.getrgb("#101a16")
+    held_colors=[]
+    for idx,pts in enumerate(series):
+        c=ImageColor.getrgb(cols[idx])
+        held=tuple(round(a+(b-a)*.64) for a,b in zip(bg,c))
+        held_colors.append(held)
+        if len(series)!=2:continue
+        segments=observation_segments(pts,period,data[idx][0],intraday=True)
+        for start,end,value in quote_holds(segments,data[idx][0],last):
+            xa=x0+(x1-x0)*(start-first)/max(1,last-first)
+            xb=x0+(x1-x0)*(end-first)/max(1,last-first)
+            y=y0+(y1-y0)*(hi-value)/(hi-lo)
+            dash=max(2,3*scale if w>=160 else 2*scale)
+            for x in range(round(xa),round(xb),dash*2):
+                draw.line((x,y,min(x+dash,xb),y),fill=held,width=2*scale if w>=300 else scale)
     for idx,pts in enumerate(series):
         segments=observation_segments(pts,period,data[idx][0],intraday=True)
         for seg in segments:
@@ -451,7 +507,7 @@ def market_picture(data,period,size="full",codec="jpeg"):
     # can erase a sparse equity trace when the much longer crypto trace
     # dominates the histogram. This happened on a real BTC/NVDA Robot36 frame.
     base=[ImageColor.getrgb(c) for c in ["#101a16",*cols,"#354b3c","#95b5a0","#eaf7ed","#add8b5","#dbe9df"]]
-    colors=list(dict.fromkeys(base))
+    colors=list(dict.fromkeys(base+held_colors))
     bg=colors[0]
     for f in (.5,.25,.75,.125,.875,.375,.625):
         for color in base[1:]:

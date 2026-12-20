@@ -136,3 +136,25 @@ other Windows versions, Osborne hardware, or all modem configurations.
 - The separate loopback-only voice lab accepted a SIP digest-authenticated
   call and delivered PCMU RTP containing the expected 1900 Hz SSTV leader.
   This confirms actual voice transport, not analogue hardware decoding.
+
+## NIC 1.2.5 regression update (20 December 2026)
+
+- 127 Python tests and 10 JavaScript tests passed on the ARM64 candidate.
+- Regression tests cover real observation timestamps, cryptocurrency weekends,
+  dashed exchange last quotes, and continuity of six-month daily-close plots
+  across ordinary exchange weekends, while preserving longer missing periods.
+- Caption parser tests cover public caption metadata, transcript-control
+  validation, source chapter labels, bounded cue formatting and authorized
+  operator VTT/SRT files, including rejection of symlinks.
+- The previous 1.2.4 candidate passed real Chromium desktop and touch-mode
+  login, direct terminal input, ASMR selection and thumbnail reception.
+- Earlier authenticated Bell 103 software dial-in passed the NIC login,
+  access check and Wikipedia menu (2,645 RTP packets). Neither a physical
+  vintage modem/ATA call nor original Windows 1.x Terminal has been certified.
+- Live Yahoo Finance provider check: BTC-USD/NVDA 7-day comparison had
+  153 and 36 actual observations, respectively, and 5 held-price intervals.
+  The NVDA six-month chart had 127 observed daily closes in one continuous
+  trading-close trace. Both native 320×240 GIF graphics were visually checked.
+- The reported ASMR video `2IsTGiXHJhg` has 38 genuine creator chapter notes. YouTube refused
+  anonymous captions from the hosting IP; the notes appeared with caption
+  unavailability clearly marked. No generated dialogue remained.

@@ -107,7 +107,7 @@ class Graphs(unittest.TestCase):
             self.assertEqual(im.size,dim)
 
     def test_comparison_retains_crypto_weekend_and_does_not_bridge_market_closure(self):
-        from stations import comparison_series, observation_segments, market_picture
+        from stations import comparison_series, observation_segments, market_picture, quote_holds, comparison_lines
         from io import BytesIO
         from PIL import Image
         t=int(datetime(2026,12,14,tzinfo=timezone.utc).timestamp())
@@ -120,10 +120,29 @@ class Graphs(unittest.TestCase):
         self.assertEqual(aa[-1][0],points[-1][0])
         self.assertEqual(len(observation_segments(bb,"week",b[0],True)),5)
         self.assertEqual(len(observation_segments(aa,"week",a[0],True)),1)
+        holds=quote_holds(observation_segments(bb,"week",b[0],True),b[0],aa[-1][0])
+        self.assertEqual(len(holds),5)
+        self.assertEqual(holds[-1],(bb[-1][0],aa[-1][0],bb[-1][1]))
+        self.assertEqual(quote_holds(observation_segments(aa,"week",a[0],True),a[0],aa[-1][0]),[])
+        self.assertIn(";", "\n".join(comparison_lines(a,b,"week",78,24)))
         im=Image.open(BytesIO(market_picture([a,b],"week","frame","robot36"))).convert("RGB")
         pixels=list(im.getdata())
         self.assertGreater(sum(g>r+30 and b>r+30 for r,g,b in pixels),100)
         self.assertGreater(sum(r>g+30 and r>b+50 for r,g,b in pixels),100)
+
+    def test_six_month_daily_closes_connect_normal_weekends(self):
+        from stations import observation_segments, market_picture
+        from io import BytesIO
+        from PIL import Image
+        t=int(datetime(2026,6,22,tzinfo=timezone.utc).timestamp())
+        meta={"symbol":"NVDA","currency":"USD","instrumentType":"EQUITY","nic_interval":"1d"}
+        shares=[(t+i*86400,100+i/6+(i%11)) for i in range(180) if i%7<5]
+        self.assertEqual(len(observation_segments(shares,"halfyear",meta,True)),1)
+        # Missing an entire week must not produce an invented trend.
+        missing=[x for x in shares if not t+60*86400<=x[0]<=t+70*86400]
+        self.assertEqual(len(observation_segments(missing,"halfyear",meta,True)),2)
+        im=Image.open(BytesIO(market_picture([(meta,shares)],"halfyear","full","robot36")))
+        self.assertEqual(im.size,(320,240))
 
 class Comics(unittest.IsolatedAsyncioTestCase):
     async def test_xkcd_by_number_and_smbc_images(self):

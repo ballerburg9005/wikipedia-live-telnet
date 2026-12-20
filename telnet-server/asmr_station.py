@@ -1,17 +1,19 @@
 """A small, native text-mode ASMR station. No media downloading or inference.
 
 The official channel feed supplies titles, dates, and thumbnails. Only inspect
-caption tracks exposed to an unauthenticated, playable YouTube watch page. A
-short source-attributed preview is not a full transcript. Never try to bypass a
-sign-in/playability restriction or turn a description into fabricated captions.
+caption tracks and the independently exposed Show Transcript control on the
+normal public watch page. Never bypass sign-in, or turn a description into
+fabricated captions. Fall back to clearly attributed source chapters.
 """
 import asyncio
 import json
+import os
+import stat
 import re
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
 
 import aiohttp
 
@@ -22,7 +24,8 @@ CHANNEL_NAME = "Rapunzel ASMR"
 CHANNEL_URL = "https://www.youtube.com/@RapunzelASMR"
 FEED = "https://www.youtube.com/feeds/videos.xml?channel_id=" + CHANNEL_ID
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
-NS = {"atom": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
+NS = {"atom": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
+      "media": "http://search.yahoo.com/mrss/"}
 MAX_VIDEOS = 15
 CAPTION_WORDS = 25
 CACHE_TTL = 600
@@ -31,23 +34,12 @@ _caption_cache = {}
 _feed_lock = asyncio.Lock()
 _caption_slots = asyncio.Semaphore(2)
 
-# Original ambient text, not a quotation, transcript, or impersonation.
-INTERLUDE = (
-    "TTY ASMR / original station interlude",
-    "[soft key clicks]",
-    "...",
-    "[paper gently rustles]",
-    "[a quiet pause]",
-    "[two very light taps on the terminal]",
-    "...",
-    "[the cursor blinks]",
-)
-
 @dataclass(frozen=True)
 class Video:
     ident: str
     title: str
     published: str
+    chapters: tuple = ()
     @property
     def url(self):
         return "https://www.youtube.com/watch?v=" + self.ident
@@ -57,6 +49,21 @@ class Video:
 
 def clean_text(value, limit=200):
     return " ".join(str(value or "").split())[:limit]
+
+def publisher_chapters(description):
+    """Actual timestamped chapter labels from the channel's own feed."""
+    result = []
+    for line in description.splitlines()[:300]:
+        match = re.match(r"^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—]?\s+(\S.*)$",line)
+        if not match:
+            continue
+        stamp,label=match.groups()
+        if int(stamp.split(":")[-1]) >= 60:
+            continue
+        result.append("["+stamp+"] "+clean_text(label,140))
+        if len(result) >= 60:
+            break
+    return tuple(result)
 
 def parse_video_feed(raw):
     if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", raw, re.I):
@@ -72,7 +79,8 @@ def parse_video_feed(raw):
         if channel != CHANNEL_ID or not VIDEO_ID.fullmatch(ident) or not title or ident in seen:
             continue
         seen.add(ident)
-        result.append(Video(ident, title, published))
+        description=entry.findtext("media:group/media:description","",NS)
+        result.append(Video(ident, title, published, publisher_chapters(description)))
         if len(result) >= MAX_VIDEOS:
             break
     return tuple(result)
@@ -140,8 +148,8 @@ def exposed_caption_track(html, video_id):
     except (ValueError, TypeError, AttributeError, KeyError):
         return None, "Public caption metadata unavailable."
 
-def caption_excerpt(raw):
-    """Read a small timestamped preview from public XML, JSON3 or VTT."""
+def parse_cues(raw):
+    """Read timestamped cues from public XML, JSON3, VTT or SRT."""
     cues = []
     try:
         stripped = raw.lstrip("\ufeff \n\t\r")
@@ -149,10 +157,16 @@ def caption_excerpt(raw):
             for event in json.loads(stripped).get("events", [])[:150]:
                 cues.append((float(event.get("tStartMs", 0))/1000,
                              "".join(s.get("utf8", "") for s in event.get("segs", []))))
-        elif stripped.startswith("WEBVTT"):
-            for match in re.finditer(r"(?m)^(?:(\d+):)?(\d{2}):(\d{2})(?:\.\d+)?.*-->[^\n]*\n([^\n]+)", stripped):
-                h,m,s,caption = match.groups()
-                cues.append((int(h or 0)*3600+int(m)*60+int(s),re.sub(r"<[^>]*>","",caption)))
+        elif stripped.startswith("WEBVTT") or "-->" in stripped[:250]:
+            for block in re.split(r"\n\s*\n",stripped.replace("\r\n","\n"))[:5000]:
+                lines=block.splitlines()
+                for i,line in enumerate(lines):
+                    match=re.match(r"^(?:(\d+):)?(\d{2}):(\d{2})[.,]\d+\s*-->[^\n]*$",line)
+                    if match:
+                        h,m,sec=match.groups()
+                        text=" ".join(lines[i+1:])
+                        cues.append((int(h or 0)*3600+int(m)*60+int(sec),re.sub(r"<[^>]*>","",text)))
+                        break
         else:
             if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", stripped, re.I):
                 return []
@@ -163,7 +177,10 @@ def caption_excerpt(raw):
                     cues.append((second,"".join(e.itertext())))
     except (ValueError, TypeError, AttributeError, ET.ParseError):
         return []
-    lines, remaining, previous = [], CAPTION_WORDS, ""
+    return cues
+
+def format_cues(cues,words=CAPTION_WORDS,limit=8):
+    lines, remaining, previous = [], words, ""
     for seconds, value in cues:
         text = clean_text(value,400)
         if not text or text == previous or not 0 <= seconds < 86400:
@@ -175,9 +192,96 @@ def caption_excerpt(raw):
             second = int(seconds)
             lines.append(f"[{second//60:02d}:{second%60:02d}] " + preview)
             remaining -= min(remaining,len(words))
-        if remaining <= 0 or len(lines) >= 8:
+        if remaining <= 0 or len(lines) >= limit:
             break
     return lines
+
+def caption_excerpt(raw):
+    return format_cues(parse_cues(raw))
+
+def authorized_captions(video):
+    """Administrator-provided authorized .vtt/.srt; no arbitrary user paths."""
+    root=os.environ.get("ASMR_CAPTION_DIR")
+    if not root or not VIDEO_ID.fullmatch(video.ident):return []
+    for ext in (".vtt",".srt"):
+        try:
+            fd=os.open(os.path.join(root,video.ident+ext),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,"rb") as f:
+                info=os.fstat(f.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size>512*1024:continue
+                raw=f.read(512*1024+1)
+            if len(raw)>512*1024:continue
+            lines=format_cues(parse_cues(raw.decode("utf-8-sig","replace")),words=5000,limit=400)
+            if lines:return lines
+        except (OSError,ValueError):continue
+    return []
+
+def find_items(obj,key):
+    todo=[obj]
+    for _ in range(60000):
+        if not todo:break
+        x=todo.pop()
+        if isinstance(x,dict):
+            if key in x:yield x
+            todo.extend(reversed(list(x.values())))
+        elif isinstance(x,list):todo.extend(reversed(x))
+
+def exposed_transcript_request(html, video_id):
+    """Use only the separately exposed Show Transcript control."""
+    marker=re.search(r'(?:var |window\[")?ytInitialData(?:"\])?\s*=\s*',html)
+    if not marker:return None
+    try:
+        data=json.JSONDecoder().raw_decode(html[marker.end():])[0]
+        current=data.get("currentVideoEndpoint",{}).get("watchEndpoint",{}).get("videoId")
+        if current and current!=video_id:return None
+        section=next(find_items(data,"videoDescriptionTranscriptSectionRenderer"),None)
+        if not section:return None
+        parent=next(find_items(section["videoDescriptionTranscriptSectionRenderer"],"getTranscriptEndpoint"),None)
+        if not parent:return None
+        if parent.get("commandMetadata",{}).get("webCommandMetadata",{}).get("apiUrl")!="/youtubei/v1/get_transcript":return None
+        params=parent["getTranscriptEndpoint"].get("params","")
+        if not isinstance(params,str) or not re.fullmatch(r"[A-Za-z0-9_%+/=-]{1,2048}",params):return None
+        cfg={}
+        for match in list(re.finditer(r"ytcfg\.set\(",html))[:20]:
+            try:
+                payload=json.JSONDecoder().raw_decode(html[match.end():])[0]
+                if isinstance(payload,dict):cfg.update(payload)
+            except ValueError:pass
+        api_key=cfg.get("INNERTUBE_API_KEY","")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{20,80}",api_key):return None
+        client=cfg.get("INNERTUBE_CONTEXT",{}).get("client",{})
+        version=client.get("clientVersion","")
+        if client.get("clientName")!="WEB" or not re.fullmatch(r"[0-9.]{3,48}",version):return None
+        allowed={"clientName","clientVersion","hl","gl","visitorData","userAgent","osName","osVersion","platform","browserName","browserVersion","utcOffsetMinutes","timeZone","screenWidthPoints","screenHeightPoints","screenPixelDensity","originalUrl"}
+        context={"client":{k:v for k,v in client.items() if k in allowed and isinstance(v,(str,int,float,bool))}}
+        if len(json.dumps(context))>8000:return None
+        return api_key,params,context,version
+    except (ValueError,TypeError,AttributeError,KeyError):return None
+
+async def read_public_transcript(session,html,video):
+    request=exposed_transcript_request(html,video.ident)
+    if not request:return []
+    api_key,params,context,version=request
+    url="https://www.youtube.com/youtubei/v1/get_transcript?"+urlencode({"key":api_key,"prettyPrint":"false"})
+    headers={"Origin":"https://www.youtube.com","Referer":video.url,"X-Youtube-Client-Name":"1",
+             "X-Youtube-Client-Version":version,"Accept-Language":"en-US,en;q=0.9"}
+    try:
+        async with session.post(url,json={"context":context,"params":params},headers=headers,allow_redirects=False) as response:
+            if response.status!=200:return []
+            buf=bytearray()
+            async for chunk in response.content.iter_chunked(16384):
+                buf.extend(chunk)
+                if len(buf)>2*1024*1024:return []
+        data=json.loads(buf)
+        cues=[]
+        for item in find_items(data,"transcriptSegmentRenderer"):
+            segment=item["transcriptSegmentRenderer"]
+            snippet=segment.get("snippet",{})
+            text="".join(run.get("text","") for run in snippet.get("runs",[])) or snippet.get("simpleText","")
+            cues.append((float(segment.get("startMs",0))/1000,text))
+            if len(cues)>=150:break
+        return format_cues(cues)
+    except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,AttributeError,KeyError):return []
 
 async def captions(video):
     if not VIDEO_ID.fullmatch(video.ident):
@@ -198,6 +302,9 @@ async def captions(video):
                     result = (note, lines) if lines else ("Public captions did not return readable text.", [])
                 else:
                     result = (reason, [])
+                if not result[1]:
+                    transcript=await read_public_transcript(session,html,video)
+                    if transcript:result=("Public transcript preview (YouTube):",transcript)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError, KeyError):
             result = ("Public captions are currently unavailable.", [])
         if len(_caption_cache) >= 48:
@@ -206,15 +313,17 @@ async def captions(video):
         return result
 
 async def video_card(video):
-    note, lines = await captions(video)
+    supplied=await asyncio.to_thread(authorized_captions,video)
+    note, lines = ("Operator-supplied authorized captions:", supplied) if supplied else await captions(video)
     content = [video.title, CHANNEL_NAME]
     if video.published:
         content.append("Published: " + video.published[:10])
     content.extend(["", note, *lines, ""])
-    if lines:
+    if lines and not supplied:
         content.append("Short preview only; full video at source.")
-    else:
-        content.extend(INTERLUDE)
-        content.extend(["", "(Station-generated text, not video dialogue.)"])
+    elif not lines and video.chapters:
+        content.extend(["Source chapter notes (not spoken subtitles):",*video.chapters])
+    elif not lines:
+        content.append("No accessible captions or publisher chapter notes.")
     content.extend(["", "Source:", video.url])
     return content
