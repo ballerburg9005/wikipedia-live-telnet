@@ -49,3 +49,9 @@ test container with the provided loopback-only transport uses local port
 configured private network, access controls and hardware tests. Asterisk
 can authenticate a test softphone independently of the visitor's Telnet
 access check.
+
+The separate Syburg test deployment binds published SIP and RTP ports
+only to localhost. It has no telephone number, PSTN trunk, public access
+or live Wikipedia-to-modem transport. The authenticated lab smoke test
+`smoke.py` received G.711 PCMU packets and detected the 1900 Hz SSTV leader.
+It does not print the private SIP password.

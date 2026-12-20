@@ -1,0 +1,11 @@
+[modules]
+autoload=yes
+noload => chan_sip.so
+noload => chan_iax2.so
+noload => chan_skinny.so
+noload => chan_unistim.so
+noload => pbx_dundi.so
+noload => app_voicemail.so
+noload => app_voicemail_imap.so
+noload => app_voicemail_odbc.so
+noload => res_pjsip_transport_websocket.so

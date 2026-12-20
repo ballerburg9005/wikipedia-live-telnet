@@ -1,4 +1,4 @@
-# Picture channel and Robot36
+# Picture channel and Robot SSTV
 
 [Back to the user guide](../README.md) · [Operator guide](OPERATIONS.md)
 
@@ -42,6 +42,7 @@ press `i`, select the desired image, and choose one of:
 
 - `f` — normal reduced JPEG (up to 160×120 pixels, 12,000 bytes).
 - `t` — tiny reduced JPEG (up to 80×60 pixels, 3,000 bytes).
+- `g` — huge reduced JPEG (up to 320×240 pixels, 48,000 bytes).
 
 The latest verified picture appears on the companion monitor. You return
 automatically to the same text page. `:frame URL` and `:tinyframe URL` can
@@ -113,52 +114,48 @@ path have been tested, but acoustic decoding on actual vintage hardware
 still needs real-device validation.
 
 
-## Browser picture channels (NIC 1.1.1)
+## Browser voice-line picture channels (NIC 1.2.0)
 
-Choose the picture channel before connecting. Robot 36 is the browser default;
-J-92 / JPEG is available (J-92 is a station label, not a new codec). GIF uses actual indexed GIF,
-PCX uses an 8-bit palette and run-length encoding, and None removes the
-second monitor as well as enabling text-only transfer.
+The web terminal defaults to 9600 baud, and Robot SSTV is its default
+graphics channel. The native Telnet login defaults to none unless the
+client explicitly negotiates a graphics channel. Choose the channel at
+login or set `:pictures companion [jpeg|gif|pcx|robot36]`; `:pictures off`
+disables both frame transfers and the need for a graphics receiver.
 
-In Robot36 mode the browser bridge acts as the originating phone station:
+| Key | SSTV mode | Scan dimensions | Signal including VIS |
+| --- | --- | --- | --- |
+| t | Robot24 color | 160×120 | 24.91 s |
+| f | Robot36 color | 320×240 | 36.91 s |
+| g | Robot72 color | 320×240 | 72.91 s |
 
-1. It receives the internal checksummed RNET-R36 GIF from the Telnet gateway.
-2. It switches the simulated phone line from modem data to an analogue voice
-   signal, encoding Robot36 VIS and scan lines at the station.
-3. It streams the actual mono signed 16-bit, 24 kHz PCM in real time over the
-   WebSocket. The browser receives no raster in this mode. It plays the
-   arriving samples at the selected Sound gain and demodulates each scan
-   pair only after its samples arrive.
-4. Terminal output and navigation are suspended during the 36.91-second
-   transmission. Keystrokes during the voice signal are discarded rather
-   than queued; the previous page returns when modem data resumes.
+Full resolution and chroma depend on the reduced source picture. Robot72
+uses both color components on every line. The station sends a bounded
+GIF inside RNET-R24/R36/R72 checked frames to the browser bridge.
+The bridge converts that raster into phase-continuous 24 kHz, signed
+16-bit PCM, with mild noise applied to the signal itself. It **sends the
+PCM over the WebSocket in real time**. The browser does not receive or
+decode a copy of the raster; it demodulates each arriving scan line or
+line pair, while playing the tones through its speakers at low gain.
+Text input is suspended and the next page is held until the voice
+signal has finished; keystrokes during the voice interval are discarded.
+The gain slider affects only the speaker, not the digital receiver.
 
-This is a digital simulation of a phone voice path, not PCM squeezed
-through a 9600-baud data modem. The selected baud rate applies to terminal
-data; Robot36 scan timing is independent of it. A phone or separate SSTV
-receiver can listen to the browser speaker. Its success depends on acoustic
-conditions and audio buffering; the built-in receiver uses known scan timing,
-not a microphone or blind VIS detection.
+The ordinary Telnet version carries the printable GIF/JPEG/PCX raster
+frames. The local companion can produce the corresponding WAV. That is
+the normal way to connect a modified serial terminal or a second image
+display; the physical modem does not automatically pass voice SSTV.
 
-For a real physical dial-up setup, an external voice-capable gateway and
-appropriate modem/handset switching would be needed. An ordinary active
-data modem cannot carry simultaneous SSTV voice tones and modem data, and
-switching away from its carrier may disconnect it. The native Telnet
-companion remains available to transmit reduced picture data efficiently
-through an ordinary modem; it can generate its own separate SSTV audio.
+Native data formats remain JPEG, GIF, and PCX. J-92 is a station label,
+not a new codec. GIF uses actual indexed GIF, PCX uses an 8-bit palette
+and RLE. The None option disables the graphics monitor. Huge mode
+allows up to 320×240 picture pixels and 48,000 decoded bytes; actual
+dimensions depend on the source and compression. Press i on a public
+PDF to list page images; PubMed records with publicly accessible PMC
+articles can list figures. Market charts and bulletin-board attachments
+also support picture transfer.
 
-In the illustration list, choose with j/k (or arrows) and press f (full), t (tiny), or g (huge) directly. Huge mode allows up to
-320×240 pixels and 48,000 decoded bytes; actual dimensions depend on the source
-and the compression budget. Enter still previews. For a manually configured terminal:
-`:pictures companion gif`, `:pictures companion pcx`,
-`:pictures companion robot36`, or `:pictures off`.
-Both the browser and the local companion handle all four formats. Pillow is
-needed to display PCX in the local companion; Pillow and PySSTV generate WAV
-for its Robot36 channel. The native RNET-R36 payload remains a GIF raster;
-the browser station converts it to the separate audio stream before transfer.
-A modified vintage receiver can decode the printable base64 payload locally. A capture log can be decoded to the corresponding
-file extension using picture_receiver.py. Use the Line dropdown to simulate
-300, 1200, 2400, 9600 or 19200 baud. For data-mode pictures, this includes
-the printable frame overhead; Robot36 voice transmissions use their own fixed scan rate.
-PDFs expose page rasters via i (first 40 pages); publicly accessible PMC
-article records expose figures on demand.
+The [optional SIP laboratory](../tools/sip/README.md) provides real
+8 kHz voice-band SSTV signals for a separately authenticated Asterisk
+endpoint. It is not a full hardware dial-in modem gateway. Digital
+signal tests verify scan timing and colors; analogue reception on an
+ATA, phone or vintage modem still requires physical-device testing.

@@ -95,3 +95,25 @@ selected NIC profile, dimensions, character set, query, and last visible
 line. A photo or screenshot of the stuck display is especially useful.
 Full hardware tests are separate from CI; the report does not certify
 other Windows versions, Osborne hardware, or all modem configurations.
+
+## NIC 1.2.0 regression update (20 December 2026)
+
+- 100 Python automated tests passed on the Syburg arm64 candidate.
+- Nine JavaScript tests passed, including sample-by-sample Robot24,
+  Robot36 and Robot72 decoding and checks on signal timing and color.
+- Real network Telnet login, help/board menus, Wikipedia reader and
+  navigation passed on ANSI 80×24, VT52 40×16, Osborne 52×24 and dumb-line
+  40×16 profiles.
+- Tests use actual terminal wire profiles, deterministic emulator/parser
+  tests and provider integration. They do **not** substitute for running
+  original Windows 1.x Terminal or operating a physical Osborne computer.
+- Live TLS WebSocket at telnet.wiki.gd: Robot24 delivered 1,195,680 PCM
+  bytes (125 chunks) over 24.91 seconds; input during SSTV was discarded
+  and text navigation resumed after carrier restoration.
+- Live provider checks retrieved market data, Wiby and Internet Archive
+  records, Hacker News articles, METR entries and LifeArchitect posts.
+  A live AGI news question returned a cited answer from the configured
+  free AI route.
+- The separate loopback-only voice lab accepted a SIP digest-authenticated
+  call and delivered PCMU RTP containing the expected 1900 Hz SSTV leader.
+  This confirms actual voice transport, not analogue hardware decoding.

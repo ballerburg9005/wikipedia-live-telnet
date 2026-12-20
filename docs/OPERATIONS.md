@@ -124,21 +124,8 @@ python3 tools/web_demo.py --telnet-port 8023
 Open [http://127.0.0.1:8786](http://127.0.0.1:8786). The bridge binds
 exclusively to loopback. It configures ANSI/ASCII on the selected screen,
 leaves the real access check for the user, and enables companion mode once
-the Wiki prompt appears. It verifies all bounded picture frames using the
-same receiver as the local companion. In Robot36 mode the station generates
-a 24 kHz signed 16-bit mono audio stream, clocks its samples over the
-WebSocket for 36.91 seconds, and suspends the text and input channel until
-the voice transmission ends. The raster never reaches the browser in that
-mode. The ordinary data-mode formats remain compact.
-
-The project demo is served directly at **[https://telnet.wiki.gd/](https://telnet.wiki.gd/)**.
-HTTP and the former `https://syburg.my.to/telnet/` address redirect there.
-The deployed bridge listens on `127.0.0.1:18787` with the exact HTTPS
-origin `https://telnet.wiki.gd`; nginx proxies the root path and `/ws`
-with WebSocket upgrades. A dedicated automatically renewed Let's Encrypt
-certificate covers the hostname. The raw Telnet service remains on port 23.
-Keep the bridge loopback-only; do not expose port 18787 directly. The old
-origin is retained only for cached clients on the legacy route.
+the Wiki prompt appears. It verifies JPEG frames using the same receiver
+as the local companion and relays only the decoded JPEG to the browser.
 
 For public hosting, run the bridge on a separate loopback port, include
 your exact HTTPS origin with `--origin https://your-host.example`, and
@@ -242,6 +229,26 @@ modem or screen emulator). Osborne reference: [Osborne 1 Technical Manual
 | `telnet-server/stations.py` | Archive search and market charts |
 | `telnet-server/media_station.py`, `media_worker.py` | Public image/PDF extraction and reduction |
 | `tools/rnet_proxy.py`, `picture_receiver.py` | Local picture companion, verified capture and optional Robot36 |
-| `tools/sstv_tx.py` | Station-side Robot36 PCM encoder for the browser voice channel |
 | `tools/web_demo.py`, `tools/web_demo/` | Optional WebSocket bridge and browser client |
 | `tests/`, `.github/workflows/` | Regression tests and multi-platform container CI |
+
+## NIC 1.2.0 additions
+
+The gateway persists board/Exchange posts and re-encoded attachments in
+`/data/board.db`. The usual data volume must survive container replacement.
+AI checks prospective post text, not image pixels; images have no manual
+moderation queue. On a free provider outage text submission fails closed.
+Optional operator deletion/inspection is available through
+`tools/board_admin.py`. Never publish private information in board messages.
+
+An optional DB-IP City Lite MMDB at `/data/geo.mmdb` supplies approximate
+geographic board suggestions. Keep it up to date (CC BY 4.0, DB-IP attribution).
+Do not forward or store raw visitor addresses in the board. The web bridge
+passes only a coarse board preference to the gateway. Without the database,
+users may select a country or city manually.
+
+`AI_MODEL_CALLS_PER_DAY` sets the local request ceiling (upstream account
+limits still apply). Configure only free model routes if using a free
+deployment; the system does not automatically make paid model requests.
+The SIP voice line is an optional separate lab, not a component of the
+production Telnet gateway.
