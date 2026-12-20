@@ -6,3 +6,5 @@ beautifulsoup4==4.12.2
 Pillow==12.2.0
 
 maxminddb==2.8.2
+
+pycryptodome==3.23.0

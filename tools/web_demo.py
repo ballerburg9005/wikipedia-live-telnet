@@ -6,8 +6,10 @@ Use a TLS reverse proxy for public hosting. No traffic or pictures are stored.
 """
 import argparse
 import asyncio
-from collections import Counter
+from collections import Counter, deque
 import ipaddress
+import sqlite3
+import json
 import os
 import sys
 from pathlib import Path
@@ -17,6 +19,11 @@ from aiohttp import WSMsgType, web
 import telnetlib3
 from rnet_proxy import FrameFilter
 from sstv_tx import RATE, SAMPLES, sample_count, CHUNK_SAMPLES, encode_frame
+
+# Source checkout and installed Docker image both use the same vault.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'telnet-server'))
+sys.path.insert(0, '/app')
+import donations
 
 ASSETS = Path(__file__).with_name("web_demo")
 MAX_SESSIONS = 4
@@ -135,6 +142,7 @@ class Demo:
         self.upstream_port = upstream_port
         self.active = 0
         self.clients = Counter()
+        self.donation_attempts = deque(maxlen=32)
 
     async def assets(self, request):
         name = request.match_info.get("asset", "index.html")
@@ -146,6 +154,58 @@ class Demo:
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         })
+
+    def donation_json(self, payload, status=200):
+        return web.json_response(payload, status=status, headers={
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        })
+
+    async def donation_status(self, request):
+        vault = donations.get_vault()
+        if vault:
+            try: return self.donation_json({"enabled": True, **vault.status()})
+            except (OSError, sqlite3.Error): pass
+        return self.donation_json({"enabled": False})
+
+    async def donation_post(self, request):
+        origin = request.headers.get("Origin", "")
+        if origin not in self.origins or not origin.startswith("https://"):
+            return self.donation_json({"message": "Use the HTTPS NIC page."}, 403)
+        if request.content_type != "application/json":
+            return self.donation_json({"message": "Expected JSON."}, 415)
+        now = time.monotonic()
+        while self.donation_attempts and self.donation_attempts[0][0] < now-3600:
+            self.donation_attempts.popleft()
+        key = client_key(request)
+        if len(self.donation_attempts) >= 16 or sum(1 for t,k in self.donation_attempts if k == key and t > now-600) >= 3:
+            return self.donation_json({"message": "Please try again later."}, 429)
+        self.donation_attempts.append((now,key))
+        vault = donations.get_vault()
+        if not vault:
+            return self.donation_json({"message": "Donation vault unavailable."}, 503)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict): raise ValueError()
+        except (ValueError, TypeError, web.HTTPRequestEntityTooLarge):
+            return self.donation_json({"message": "Invalid request."}, 400)
+        try:
+            if request.path.endswith("/revoke"):
+                if not vault.revoke(body.get("receipt")):
+                    return self.donation_json({"message": "Receipt was not found. You can also revoke the key at OpenRouter."}, 404)
+                return self.donation_json({"message": "Contribution removed."})
+            if body.get("consent") is not True:
+                return self.donation_json({"message": "Explicit consent is required."}, 400)
+            token = body.get("key")
+            quota, remaining = await donations.check_key(token)
+            receipt = vault.add_verified(token, quota, remaining)
+            return self.donation_json({"message": "Contribution verified. Save this removal receipt:", "receipt": receipt})
+        except donations.RetryCheck as exc:
+            return self.donation_json({"message": str(exc)}, 503)
+        except donations.DonationError as exc:
+            return self.donation_json({"message": str(exc)}, 400)
+        except (OSError, sqlite3.Error, ValueError):
+            return self.donation_json({"message": "Donation service temporarily unavailable."}, 503)
 
     async def socket(self, request):
         if request.headers.get("Origin") not in self.origins:
@@ -297,6 +357,9 @@ class Demo:
     def app(self):
         app = web.Application(client_max_size=MAX_INPUT)
         app.add_routes([web.get("/", self.assets), web.get("/ws", self.socket),
+                        web.get("/donations/status", self.donation_status),
+                        web.post("/donations/add", self.donation_post),
+                        web.post("/donations/revoke", self.donation_post),
                         web.get("/{asset}", self.assets)])
         return app
 

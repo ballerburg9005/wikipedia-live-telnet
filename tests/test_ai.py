@@ -172,7 +172,7 @@ class AITests(unittest.IsolatedAsyncioTestCase):
             def __init__(self,**kwargs): pass
             async def __aenter__(self): return self
             async def __aexit__(self,*args): pass
-            def post(self,url,json,headers):
+            def post(self,url,json,headers,allow_redirects=False):
                 assert json["tools"] == ai.TOOLS
                 return Response()
         with patch.object(ai.aiohttp,"ClientSession",Session):

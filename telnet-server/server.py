@@ -995,7 +995,7 @@ HOME_LINES=[
     "DOCUMENTS  :paper  :doi  :oa  :pdf",
     "LIBRARY    :library  :archive  :learn",
     "MARKETS    :market  :quotes",
-    "NETWORK    :web  :wiby  :ai  :pictures",
+    "NETWORK    :web  :wiby  :ai  :pictures  :donate",
     "COMMUNITY  :board  :exchange  :comics",
     "CONSOLE    :term  :history  :morehelp  :quit",
 ]
@@ -1054,6 +1054,8 @@ async def show_ai_conversation_overlay(
             return True
         if not question:
             question=None; continue
+        if re.search(r"sk-or-v1-[0-9a-f]{24,}",question,re.I):
+            writer.write("Do not paste credentials over Telnet. Use the HTTPS NIC page.\r\n");await writer.drain();question=None;continue
         history.add(question)
         reply,canceled,superquit=await stream_ai_with_spinner_and_interrupts(conf,question,article_text,article_page,user_id,conversation,writer,reader,line_width,article_title=article_title,article_url=article_url,article_passage=article_passage)
         if superquit: return True
@@ -1726,13 +1728,14 @@ MORE_HELP={
     "web":"Search websites or enter a URL. Enter opens links, i lists pictures, a asks about the document. :wiby searches small/retro sites; :news searches dispatches.",
     "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Arrow keys work where supported.",
     "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
-    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. A comparison shows percentage change over common observations, in quoted currencies. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart.",
+    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart.",
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
-    "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches. Excerpts do not imply access to entire articles.",
+    "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches; :outages, :incidents, :disasters, :solar, :aurora. Excerpts do not imply access to entire articles.",
     "pictures":"At login select none, companion or capture with jpeg/gif/pcx/robot36. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio.",
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally and published with the post.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
+    "donate":"Use :donate for the HTTPS contribution page. Only dedicated zero-credit OpenRouter inference keys are accepted; never paste credentials into Telnet.",
     "comics":"Use :comics to choose xkcd or Saturday Morning Breakfast Cereal. :comics 123 jumps to an xkcd comic, p/n previous/next, z random, i preview, f/t/g transmit. :guestbook opens the older guestbook."
 }
 
@@ -1764,7 +1767,7 @@ async def show_learn(conf,writer,reader,topic,width,page_size):
         elif await browse_web(conf,writer,reader,query,width,page_size):return True
 
 async def show_situation(conf,writer,reader,width,page_size):
-    entries=[("Space sciences / NOAA bulletin",":spacealerts"),("Earthquakes / USGS latest",":feed https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.atom"),("Network incidents / Cloudflare status",":feed https://www.cloudflarestatus.com/api/v3/incidents.rss"),("AI capability research / METR",":feed https://metr.org/feed.xml"),("AI development indicators / LifeArchitect","https://lifearchitect.ai/asi/"),("Technology dispatch / HN",":feed https://news.ycombinator.com/rss"),("Radio and communications reference","amateur radio digital modes"),("Disaster updates / GDACS",":feed https://www.gdacs.org/xml/rss.xml"),("AuroraWatch UK",":aurora"),("Solar X-rays and Kp / NOAA",":solar")]
+    entries=[("Space sciences / NOAA bulletin",":spacealerts"),("Earthquakes / USGS latest",":feed https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.atom"),("Internet disruptions / Radar or IODA",":outages"),("AI capability research / METR",":feed https://metr.org/feed.xml"),("AI development indicators / LifeArchitect","https://lifearchitect.ai/asi/"),("Technology dispatch / HN",":feed https://news.ycombinator.com/rss"),("Radio and communications reference","amateur radio digital modes"),("Disaster updates / ReliefWeb or GDACS",":disasters"),("Cloudflare service incidents",":incidents"),("AuroraWatch UK",":aurora"),("Solar X-rays and Kp / NOAA",":solar")]
     selected=0
     while True:
         selected=await select_option([e[0] for e in entries],writer,reader,page_size,"Network wire / current sources",initial_index=selected)
@@ -1936,6 +1939,11 @@ async def run_shell(reader, writer):
                     cmd=entries[selected]
                 writer.write("Running: "+cmd+"\r\n")
                 await writer.drain()
+            # Never forward a mistakenly pasted credential to Wikipedia or
+            # model retrieval, nor retain it in session history.
+            if re.search(r"sk-or-v1-[0-9a-f]{24,}",cmd,re.I):
+                writer.write("Do not paste credentials over Telnet. Use https://telnet.wiki.gd/ to donate a dedicated key.\r\n")
+                await writer.drain();continue
             history.add(cmd)
             if cmd.startswith(":"):
                 parts = cmd.split()
@@ -1947,6 +1955,15 @@ async def run_shell(reader, writer):
                     except (BrokenPipeError, ConnectionError):
                         pass
                     break
+                elif c == ":donate":
+                    from donations import get_vault
+                    vault=get_vault()
+                    note="Donate a dedicated zero-dollar OpenRouter key at https://telnet.wiki.gd/ (HTTPS). Never paste a key into Telnet."
+                    if vault:
+                        try:
+                            info=vault.status();note+="\r\nAvailable contributions: "+str(info["available_keys"])+"; verified local free-request balance: "+str(info["remaining"])+"."
+                        except (OSError,ValueError,sqlite3.Error):pass
+                    writer.write(note+"\r\n");await writer.drain()
                 elif c == ":ai":
                     if not CONF["AI_ACTIVATED"]:
                         writer.write("[Research assistant not available]\r\n")
@@ -1974,7 +1991,7 @@ async def run_shell(reader, writer):
                         writer.write("Public JPEG/PNG/GIF/WebP URL: "); await writer.drain()
                         url=(await read_line_custom(writer,reader)).strip()
                     if url: await show_picture(writer,reader,url,article_width,page_size,send=c in (":frame",":tinyframe",":hugeframe"),tiny=c==":tinyframe",huge=c==":hugeframe")
-                elif c in (":aurora",":solar",":spacealerts"):
+                elif c in (":aurora",":solar",":spacealerts",":incidents",":outages",":disasters"):
                     await browse_web(CONF,writer,reader,c,article_width,page_size)
                 elif c==":brief":
                     await show_brief(CONF,writer,reader,article_width,page_size)
@@ -2081,9 +2098,15 @@ def main():
     async def serve():
         server = await telnetlib3.create_server(port=port, shell=shell, encoding=False, timeout=CONF["IDLE_SECONDS"])
         print(f"Telnet server running on port {port}")
+        from donations import get_vault,refresh_loop
+        vault=get_vault()
+        checks=asyncio.create_task(refresh_loop(vault)) if vault else None
         try:
             await asyncio.Future()
         finally:
+            if checks:
+                checks.cancel()
+                await asyncio.gather(checks,return_exceptions=True)
             server.close()
             await server.wait_closed()
     try:

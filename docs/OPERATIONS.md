@@ -303,3 +303,41 @@ and V.21 both use actual 300-baud full-duplex audio (8N1 by default).
 Keep the modem's AudioSocket ports private and keep the existing SIP
 lab on loopback or a trusted test network. Do not mount the AI key,
 guestbook database or Docker socket into the modem container.
+
+
+## NIC 1.2.3 service integrations
+
+`CLOUDFLARE_RADAR_TOKEN` (Radar Read) and `RELIEFWEB_APPNAME` (approved appname)
+are optional. Without them the gateway reads public Georgia Tech IODA and
+GDACS data. Cloudflare Status is distinct from global Internet outages.
+NOAA SWPC and AuroraWatch UK supply the space-weather station.
+
+### Optional donation vault
+
+Create a private separate directory (0700), master file (32 random bytes, 0400),
+and mount the master read-only. Mount the same private directory read-write
+into the gateway and HTTPS web demo. Set both containers' environment to
+`NIC_DONOR_DB=/donations/keys.sqlite3` and
+`NIC_DONOR_MASTER_FILE=/run/nic-donor-master`. Keep the DB and master outside
+source control, separate from other service data; protect or omit backups.
+If disabled, the donation panel is absent. Never accept keys via Telnet.
+The HTTPS proxy must restrict Origin and strip untrusted forwarding headers.
+The vault verifies exact $0 credit limit (including BYOK usage), current free
+quota, and expiry using the provider's metadata endpoint. Inference is limited
+to free routes. AES-GCM encrypts the stored credential; only a hash of the
+removal receipt is stored. Recheck every six hours, stop on revoked/changed
+keys or account cooldown, and honor individual provider quota. Each question
+uses a single key. Separate consenting account holders may contribute; never
+create accounts to evade rate limits. The operator must protect both the
+master and encrypted database; revocation at OpenRouter remains authoritative.
+
+### External authenticated SIP test
+
+SIP UDP 5068 and RTP UDP 15000–15007 may be opened in an attached OCI NSG
+for trusted test callers, preferably restricted by source CIDR. No AudioSocket
+port is exposed. With an OCI public IP mapped onto a private interface, bind
+the Docker ports to that interface and configure PJSIP external media and
+signalling addresses, correct local networks, NAT traversal, strong unique
+credentials, constrained dialplan, timeout and concurrent call limits. For
+public ingress add rate limiting and monitor abuse; do not allow anonymous
+registration or outbound calling. See the SIP lab manual.

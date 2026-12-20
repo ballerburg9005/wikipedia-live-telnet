@@ -1,9 +1,11 @@
 ; Isolated lab only. Use with an existing supported Asterisk installation.
-; Keep UDP 5060 and RTP restricted to a trusted LAN/VPN. No trunks or anonymous calls.
+; Keep UDP 5068 and RTP restricted to a trusted LAN/VPN. No trunks or anonymous calls.
 [transport-nic]
 type=transport
 protocol=udp
 bind=127.0.0.1:5068
+; NAT deployment: configure external_signaling_address, external_media_address,
+; external_signaling_port=5068, and local_net for the actual network.
 
 [2600]
 type=endpoint
@@ -12,6 +14,9 @@ context=nic-graphics
 disallow=all
 allow=ulaw,alaw
 direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
 auth=nic-auth
 aors=2600
 

@@ -23,7 +23,7 @@ codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
 let uploadPrompt=false,outputTail="",uploading=false;
-const initial = "WIKI TELNET NIC 1.2.2\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nAnswer the access check, then type a topic or :help.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.3\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nAnswer the access check, then type a topic or :help.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -225,3 +225,41 @@ terminal.addEventListener("paste", async event => {
   send(raw.replace(/[\r\n\x00-\x1f\x7f]/g," ").slice(0,768));
 });
 window.addEventListener("pagehide", () => { if (socket) socket.close(); if (imageURL) URL.revokeObjectURL(imageURL); });
+
+// Credentials travel only through the dedicated HTTPS JSON endpoints.
+if (location.protocol === "https:" && $("donor-panel")) {
+  async function donorStatus() {
+    try {
+      const response = await fetch("donations/status", {cache:"no-store"});
+      const data = await response.json();
+      $("donor-panel").hidden = !data.enabled;
+      if (data.enabled) $("donor-status").textContent = data.available_keys + " verified contributions · " + data.remaining + " locally available free requests";
+    } catch (_) { $("donor-panel").hidden = true; }
+  }
+  async function donorPost(endpoint, payload, form) {
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      const response = await fetch("donations/"+endpoint, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload), cache:"no-store"});
+      const data = await response.json();
+      $("donor-message").textContent = data.message + (data.receipt ? " " + data.receipt + " — save privately." : "");
+      await donorStatus();
+    } catch (_) { $("donor-message").textContent = "Could not complete the request."; }
+    finally {button.disabled = false;}
+  }
+  $("donor-add").addEventListener("submit", event => {
+    event.preventDefault();
+    const key = $("donor-key").value.trim();
+    $("donor-key").value = "";
+    const consent = $("donor-consent").checked;
+    $("donor-consent").checked = false;
+    donorPost("add", {key, consent}, event.currentTarget);
+  });
+  $("donor-revoke").addEventListener("submit", event => {
+    event.preventDefault();
+    const receipt = $("donor-receipt").value.trim();
+    $("donor-receipt").value = "";
+    donorPost("revoke", {receipt}, event.currentTarget);
+  });
+  donorStatus();
+}

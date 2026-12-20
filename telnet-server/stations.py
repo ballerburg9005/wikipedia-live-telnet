@@ -224,7 +224,7 @@ async def market_data(symbol,period):
 def time_ticks(first,last,count,period):
     """Evenly spaced time-axis ticks, with real UTC labels."""
     n=max(2,count)
-    fmt="%H:%M" if period=="day" else "%m-%d"
+    fmt="%H:%M" if period=="day" else "%d.%m"
     if first==last:return [(0.5,datetime.fromtimestamp(first,timezone.utc).strftime(fmt))]
     return [(i/(n-1),datetime.fromtimestamp(first+(last-first)*i/(n-1),timezone.utc).strftime(fmt)) for i in range(n)]
 
@@ -317,8 +317,9 @@ def period_points(meta,points,period,intraday=False):
     return [daily[d] for d in dates]
 
 def comparison_series(a,b,period,intraday=False):
-    # Compare only the shared timeline. No extrapolation across holidays
-    # or dissimilar trading sessions. HQ plots use actual shared hours.
+    # Anchor both series at the first shared time bucket, but retain each
+    # instrument's own samples and timestamps. Do not remove weekend crypto
+    # observations, synthesize equity values, or move equity times onto BTC.
     aa=period_points(*a,period,intraday=intraday);bb=period_points(*b,period,intraday=intraday)
     if period=="day":key=lambda t:t//300
     elif intraday and period!="halfyear" and a[0].get("nic_interval")=="1h" and b[0].get("nic_interval")=="1h":
@@ -326,8 +327,28 @@ def comparison_series(a,b,period,intraday=False):
     else:key=lambda t:datetime.fromtimestamp(t,timezone.utc).date()
     ad={key(t):(t,v) for t,v in aa};bd={key(t):(t,v) for t,v in bb}
     common=sorted(ad.keys()&bd.keys())
-    if len(common)<2 or not ad[common[0]][1] or not bd[common[0]][1]:return []
-    return [[(ad[k][0],100*(d[k][1]/d[common[0]][1]-1)) for k in common] for d in (ad,bd)]
+    if not common:return []
+    first=common[0]
+    anchors=[ad[first],bd[first]]
+    out=[]
+    for pts,(start,base) in zip((aa,bb),anchors):
+        if not base:return []
+        observed=[(t,100*(v/base-1)) for t,v in pts if t>=start]
+        if len(observed)<2:return []
+        out.append(observed)
+    return out
+
+def observation_segments(points,period,meta,intraday=False):
+    """Split at real missing intervals; never draw straight lines across gaps."""
+    cadence=300 if period=="day" else 3600 if intraday and meta.get("nic_interval")=="1h" else 86400
+    # Yahoo observations sometimes shift by 30 minutes at the close or DST.
+    # A missing hourly interval or closed day must still make a visible break.
+    max_gap=cadence*1.6
+    segments=[]
+    for item in points:
+        if not segments or item[0]-segments[-1][-1][0]>max_gap:segments.append([])
+        segments[-1].append(item)
+    return segments
 
 def comparison_lines(a,b,period,width,height):
     series=comparison_series(a,b,period)
@@ -335,13 +356,14 @@ def comparison_lines(a,b,period,width,height):
     label=lambda d:d[0].get("symbol","?")
     lw=min(8,width//2-1);plotw=max(3,width-lw-1);h=max(3,min(9,height-8))
     lo=min(v for points in series for _,v in points);hi=max(v for points in series for _,v in points)
-    first,last=series[0][0][0],series[0][-1][0]
+    first,last=min(p[0][0] for p in series),max(p[-1][0] for p in series)
     grid=[[" "]*plotw for _ in range(h)]
-    for points,ch,stroke in zip(series,"AB",".,"):
-        coords=[(round((t-first)*(plotw-1)/max(1,last-first)),round((hi-v)*(h-1)/(hi-lo)) if hi!=lo else h//2) for t,v in points]
-        grid_series(grid,coords,ch,stroke)
+    for instrument,points,ch,stroke in zip((a,b),series,"AB",".,"):
+        for segment in observation_segments(points,period,instrument[0]):
+            coords=[(round((t-first)*(plotw-1)/max(1,last-first)),round((hi-v)*(h-1)/(hi-lo)) if hi!=lo else h//2) for t,v in segment]
+            grid_series(grid,coords,ch,stroke)
     left=f"A {label(a)} {series[0][-1][1]:+.2f}%";right=f"B {label(b)} {series[1][-1][1]:+.2f}%"
-    lines=[f"{label(a)} vs {label(b)}",f"Change from common start (%) / {len(series[0])} pts"]
+    lines=[f"{label(a)} vs {label(b)}",f"Change from common start (%) / A:{len(series[0])} B:{len(series[1])} pts"]
     if len(left)+len(right)+2<=width:lines.append(left+" "*(width-len(left)-len(right))+right)
     else:lines.extend([left,right])
     for y,row in enumerate(grid):
@@ -349,7 +371,7 @@ def comparison_lines(a,b,period,width,height):
         axis=f"{hi-(hi-lo)*y/(h-1):+.2f}" if tick else ""
         lines.append(axis[-lw:].rjust(lw)+("+" if tick else "|")+"".join(row))
     lines.extend(axis_rows(first,last,plotw,lw,period))
-    lines.extend(["A . / B , / * overlap. Yahoo Finance","Quoted currency change; may be delayed."])
+    lines.extend(["A . / B , / * overlap. Gaps = no observations.","Yahoo Finance / UTC / quoted currency changes."])
     return [x[:width] for x in lines]
 
 def market_picture(data,period,size="full",codec="jpeg"):
@@ -364,7 +386,7 @@ def market_picture(data,period,size="full",codec="jpeg"):
     image=Image.new("RGB",(W,H),"#101a16");draw=ImageDraw.Draw(image)
     series=comparison_series(*data,period,intraday=True) if len(data)==2 else [period_points(*data[0],period,intraday=True)]
     if not series or not all(series):return None
-    cols=["#7ffb9c","#ffc969"];xs=[t for pts in series for t,v in pts];ys=[v for pts in series for t,v in pts]
+    cols=["#21dfff","#ff8638"] if len(data)==2 else ["#7ffb9c"];xs=[t for pts in series for t,v in pts];ys=[v for pts in series for t,v in pts]
     lo,hi=min(ys),max(ys);first,last=min(xs),max(xs)
     if lo==hi:lo-=max(abs(lo)*.01,.01);hi+=max(abs(hi)*.01,.01)
     font=ImageFont.load_default(size=(10 if w>=300 else 7 if w>=160 else 5)*scale)
@@ -387,7 +409,7 @@ def market_picture(data,period,size="full",codec="jpeg"):
     if tw(title,titlefont)>W-6*scale:title=" / ".join(symbols)
     draw.text((3*scale,1*scale),title,font=titlefont,fill="#eaf7ed")
     if w>=160:
-        summary=(str(data[0][0].get("currency",""))+" | "+str(len(series[0]))+" observations") if len(data)==1 else "Change (%) | shared observations"
+        summary=(str(data[0][0].get("currency",""))+" | "+str(len(series[0]))+" observations") if len(data)==1 else "Change (%) | actual observations"
         draw.text((3*scale,(15 if w>=300 else 10)*scale),summary,font=font,fill="#add8b5")
     for i,axis in enumerate(ylabels):
         y=y0+(y1-y0)*i/(ny-1);draw.line((x0,y,x1,y),fill="#354b3c",width=scale)
@@ -402,24 +424,47 @@ def market_picture(data,period,size="full",codec="jpeg"):
             draw.text((start,y1+3*scale),label,font=font,fill="#dbe9df");occupied.append((start,start+L))
     draw.line((x0,y0,x0,y1,x1,y1),fill="#95b5a0",width=scale)
     for idx,pts in enumerate(series):
-        coords=[(x0+(x1-x0)*(t-first)/max(1,last-first),y0+(y1-y0)*(hi-v)/(hi-lo)) for t,v in pts]
-        if len(coords)>1:draw.line(coords,fill=cols[idx],width=(2 if w>=300 else 1)*scale,joint="curve")
-        if len(coords)<25:
-            r=scale if w>=160 else 1
-            for x,y in coords:draw.ellipse((x-r,y-r,x+r,y+r),fill=cols[idx])
+        segments=observation_segments(pts,period,data[idx][0],intraday=True)
+        for seg in segments:
+            coords=[(x0+(x1-x0)*(t-first)/max(1,last-first),y0+(y1-y0)*(hi-v)/(hi-lo)) for t,v in seg]
+            # Robot36 chroma is sampled per 2x2 block. Saturated 3-4 pixel
+            # strokes retain their distinct colours after real PCM decoding.
+            stroke=(4 if w>=300 else 3 if w>=160 else 2) if len(series)==2 else (2 if w>=300 else 1)
+            if len(coords)>1:draw.line(coords,fill=cols[idx],width=stroke*scale,joint="curve")
+            if len(coords)==1 or len(pts)<25:
+                r=(2 if len(series)==2 else 1)*scale if w>=160 else 1
+                for x,y in coords:draw.ellipse((x-r,y-r,x+r,y+r),fill=cols[idx])
         if len(series)==2 and w>=160:
             txt=symbols[idx]
-            xx=3*scale if idx==0 else max(3*scale,W-tw(txt)-3*scale)
-            draw.text((xx,H-(13 if w>=300 else 9)*scale),txt,font=font,fill=cols[idx])
+            ly=H-(13 if w>=300 else 9)*scale
+            sw=8*scale
+            xx=3*scale if idx==0 else max(3*scale,W-tw(txt)-sw-7*scale)
+            draw.rectangle((xx,ly+2*scale,xx+sw,ly+6*scale),fill=cols[idx])
+            draw.text((xx+sw+3*scale,ly),txt,font=font,fill=cols[idx])
     image=image.resize((w,h),Image.Resampling.LANCZOS)
     limit=48000 # companion frame cap; preserve native graph resolution
     target=5000 if tiny else 12000 if not huge else limit
     # Keep axes and text sharp with an adaptive palette instead of shrinking
     # the plot. A complex graph can exceed the target but not the wire cap.
+    from PIL import ImageColor
+    # Reserve both trace colours before allocating antialias shades. Median-cut
+    # can erase a sparse equity trace when the much longer crypto trace
+    # dominates the histogram. This happened on a real BTC/NVDA Robot36 frame.
+    base=[ImageColor.getrgb(c) for c in ["#101a16",*cols,"#354b3c","#95b5a0","#eaf7ed","#add8b5","#dbe9df"]]
+    colors=list(dict.fromkeys(base))
+    bg=colors[0]
+    for f in (.5,.25,.75,.125,.875,.375,.625):
+        for color in base[1:]:
+            rgb=tuple(round(a+(b-a)*f) for a,b in zip(bg,color))
+            if rgb not in colors:colors.append(rgb)
     for quality in ((75,65,50,40) if codec=="jpeg" else (48,32,16,8)):
         out=BytesIO()
         if codec=="jpeg":image.save(out,format="JPEG",quality=quality,optimize=True)
-        else:image.quantize(colors=quality).save(out,format="PCX" if codec=="pcx" else "GIF")
+        else:
+            palette=Image.new("P",(1,1))
+            chosen=colors[:quality]
+            palette.putpalette([v for c in chosen for v in c]+list(bg)*(256-len(chosen)))
+            image.quantize(palette=palette,dither=Image.Dither.NONE).save(out,format="PCX" if codec=="pcx" else "GIF")
         payload=out.getvalue()
         if len(payload)<=target:return payload
     return payload if len(payload)<=limit else None
@@ -476,6 +521,97 @@ async def space_alerts():
         if msg:out.append(Source("SWPC | "+str(alert.get("issue_datetime",""))[:23]+" UTC","https://www.spaceweather.gov/products/alerts-watches-and-warnings",msg[:5000],kind="feed",opened=True))
     return out
 
+async def cloudflare_incidents():
+    """Official service status API, distinct from Radar's global outages."""
+    url="https://www.cloudflarestatus.com/api/v2/incidents.json"
+    try:
+        async with web_session() as session:raw,_=await fetch(session,url)
+        result=[]
+        for item in json.loads(raw).get("incidents",[])[:20]:
+            link=item.get("shortlink","")
+            try:validate_url(link)
+            except (ValueError,TypeError):continue
+            details=["Status: "+str(item.get("status","unknown")),
+                     "Impact: "+str(item.get("impact","unknown"))]
+            for update in item.get("incident_updates",[])[:8]:
+                text=str(update.get("body",""))[:1800]
+                stamp=str(update.get("created_at",""))
+                details.extend(["",stamp,str(update.get("status","")),text])
+            result.append(Source(str(item.get("name","Service incident"))[:160],link,"\n".join(details),[("Official incident",link)],published=str(item.get("created_at","")),publisher="Cloudflare Status",kind="feed",opened=True))
+        return result or [Source("Cloudflare Status","https://www.cloudflarestatus.com/","No recent incident records returned.",kind="feed",opened=True)]
+    except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError):return []
+
+async def network_outages():
+    """Optional authenticated Radar API, otherwise public IODA signals."""
+    import os
+    token=os.environ.get("CLOUDFLARE_RADAR_TOKEN","")
+    if token:
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=7),trust_env=False) as session:
+                async with session.get("https://api.cloudflare.com/client/v4/radar/annotations/outages",
+                    params={"limit":20,"dateRange":"7d","format":"json"},headers={"Authorization":"Bearer "+token},allow_redirects=False) as response:
+                    response.raise_for_status()
+                    payload=bytearray()
+                    async for chunk in response.content.iter_chunked(16384):
+                        payload.extend(chunk)
+                        if len(payload)>512*1024:raise ValueError("Radar response too large")
+            data=json.loads(payload)
+            if data.get("success"):
+                out=[]
+                for x in data.get("result",{}).get("annotations",[])[:20]:
+                    area=str(x.get("scope") or ", ".join(map(str,x.get("locations") or [])) or "Unknown area")
+                    info=x.get("outage") or {};start=str(x.get("startDate",""));end=x.get("endDate")
+                    text="Start UTC: "+start+"\nEnd UTC: "+str(end or "not reported")+"\nType: "+str(info.get("outageType") or x.get("eventType","unknown"))+"\nCause: "+str(info.get("outageCause") or "not reported")+"\n"+str(x.get("description") or "")
+                    links=[];url=x.get("linkedUrl") or ""
+                    try:validate_url(url);links=[("Radar linked report",url)]
+                    except (ValueError,TypeError):pass
+                    out.append(Source("Radar / "+area,"https://radar.cloudflare.com/outage-center",text,links,published=start,publisher="Cloudflare Radar",kind="feed",opened=True))
+                return out or [Source("Cloudflare Radar / no listed outages","https://radar.cloudflare.com/outage-center","The last seven-day query returned no outage annotations. This is not proof every connection is working.",kind="feed",opened=True)]
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError):pass
+    now=int(time.time())
+    try:
+        async with web_session() as session:
+            raw,_=await fetch(session,"https://api.ioda.inetintel.cc.gatech.edu/v2/outages/events",{"from":now-24*3600,"until":now,"limit":100})
+        records=json.loads(raw).get("data") or []
+        records=[x for x in records if isinstance(x,dict) and isinstance(x.get("start"),int) and x["start"]+max(0,x.get("duration") or 0)>=now-24*3600]
+        records.sort(key=lambda x:x["start"],reverse=True)
+        out=[]
+        for x in records[:20]:
+            start=datetime.fromtimestamp(x["start"],timezone.utc).isoformat()
+            url="https://ioda.inetintel.cc.gatech.edu/"
+            # IODA events are measurement signals, not necessarily independently confirmed outages.
+            text="Network: "+str(x.get("location_name") or x.get("location","unknown"))+"\nData source: "+str(x.get("datasource","unknown"))+"\nStart UTC: "+start+"\nMeasured duration: "+str(x.get("duration","unknown"))+" s\nAutomated Internet disruption signal; cause and extent are not independently confirmed."
+            out.append(Source("IODA / "+str(x.get("location_name") or x.get("location","unknown"))[:130],url,text,published=start,publisher="Georgia Tech IODA",kind="feed",opened=True))
+        if out:return out
+        return [Source("IODA / no new signals in returned sample","https://ioda.inetintel.cc.gatech.edu/","The bounded query did not return an overlapping event for the last 24 hours. Cloudflare service incidents are a separate feed.",[("Cloudflare service incidents",":incidents")],kind="feed",opened=True)]
+    except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError):return await cloudflare_incidents()
+
+async def disaster_updates():
+    """ReliefWeb needs an approved appname. Always offer a working native fallback."""
+    import os
+    from knowledge import read_feed,feed_text
+    appname=os.environ.get("RELIEFWEB_APPNAME","")
+    if appname:
+        try:
+            async with web_session() as session:
+                raw,_=await fetch(session,"https://api.reliefweb.int/v2/reports",{"appname":appname,"limit":"15","sort[]":"date.created:desc",
+                  "fields[include][]":["title","url","url_alias","date","body","source"]})
+            out=[]
+            for row in json.loads(raw).get("data",[])[:15]:
+                x=row.get("fields") or {};url=x.get("url_alias") or x.get("url","")
+                try:validate_url(url)
+                except (ValueError,TypeError):continue
+                body=BeautifulSoup(str(x.get("body") or ""),"html.parser").get_text("\n",strip=True)
+                date=x.get("date") or {}
+                out.append(Source(str(x.get("title","Report"))[:250],url,body[:18000] or "ReliefWeb report record.",[("ReliefWeb report",url)],published=str(date.get("original") or date.get("created") or ""),publisher="ReliefWeb",kind="feed",opened=True))
+            if out:return out
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError):pass
+    items=await read_feed("https://www.gdacs.org/xml/rss.xml")
+    # GDACS is a different dataset; never call these ReliefWeb reports.
+    for item in items:item.publisher="GDACS"
+    return [feed_text(x) if x.feed_body else x for x in items[:25]]
+
+
 async def solar_status():
     """Current GOES flare and planetary Kp reports, independent of AI."""
     async with web_session() as session:
@@ -484,9 +620,11 @@ async def solar_status():
             except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):return []
         kp,flare,history=await asyncio.gather(read("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"),read("https://services.swpc.noaa.gov/json/goes/primary/xray-flares-latest.json"),read("https://services.swpc.noaa.gov/json/goes/primary/xray-flares-7-day.json"))
     out=[]
+    if kp and isinstance(kp[-1],list) and len(kp[-1])>=2:
+        kp=[{"time_tag":kp[-1][0],"Kp":kp[-1][1]}]
     if kp and isinstance(kp[-1],dict):
         last=kp[-1]
-        out.append(Source("Geomagnetic activity / planetary Kp","https://www.swpc.noaa.gov/products/planetary-k-index","Kp: "+str(last.get("Kp","unknown"))+" / 9\nObservation UTC: "+str(last.get("time_tag",""))+"\nGlobal index; not a local aurora visibility prediction.",published=str(last.get("time_tag","")),kind="feed",opened=True))
+        out.append(Source("Geomagnetic activity / planetary Kp","https://www.swpc.noaa.gov/products/planetary-k-index","Kp: "+str(last.get("Kp","unknown"))+" / 9\nObservation UTC: "+str(last.get("time_tag",""))+"\nGlobal index; not a local aurora visibility prediction.",[("NOAA aurora forecast","https://www.swpc.noaa.gov/products/aurora-30-minute-forecast"),("AuroraWatch UK",":aurora")],published=str(last.get("time_tag","")),kind="feed",opened=True))
     if flare and isinstance(flare[-1],dict):
         last=flare[-1]
         body="Current X-ray class: "+str(last.get("current_class","unknown"))+"\nLatest detected flare peak: "+str(last.get("max_class","unknown"))+" at "+str(last.get("max_time",""))+"\n\nRecent recorded flare peaks (UTC):\n"

@@ -33,11 +33,11 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         points=[(int((first+timedelta(days=i)).timestamp()),100+i) for i in range(12) if (first+timedelta(days=i)).weekday()<5]
         text='\n'.join(chart_lines({'symbol':'NVDA','instrumentType':'EQUITY'},points,'week',78,20))
         self.assertIn('LAST 7 TRADING SESSIONS',text);self.assertIn('(7 pts)',text)
-        self.assertIn('12-10',text);self.assertIn('12-18',text)
+        self.assertIn('10.12',text);self.assertIn('18.12',text)
         points=[(int((first+timedelta(days=i)).timestamp()),100+i) for i in range(14)]
         text='\n'.join(chart_lines({'symbol':'BTC-USD','instrumentType':'CRYPTOCURRENCY'},points,'week',78,20))
         self.assertIn('7 CALENDAR DAYS',text);self.assertIn('(7 pts)',text)
-        self.assertIn('12-14',text);self.assertIn('12-20',text)
+        self.assertIn('14.12',text);self.assertIn('20.12',text)
     def test_pdf_reflow(self):
         body='Sinomed Pharmaceutical Co., Ltd.) and placed on a column in a ratio of 1:10 of\nsum-silica gel, and\nthen eluted with extraction gasoline.\n\nHPLC analysis\nAn HPLC analysis of the mixture of lactones from fraction 101 showed the\npresence of three main components, 11,13β-dihydrokaratanolide (2).\n\nCompound  Yield\n4         28 mg'
         actual=reflow_pdf_page(body)

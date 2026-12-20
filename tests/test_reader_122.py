@@ -99,12 +99,31 @@ class Graphs(unittest.TestCase):
         self.assertGreater(len(comparison_series(a,b,"week",intraday=True)[0]),7)
         plot="\n".join(comparison_lines(a,b,"week",78,24))
         self.assertIn("A BTC-EUR",plot);self.assertIn("B NVDA",plot);self.assertIn(".",plot);self.assertIn(",",plot)
-        self.assertIn("12-14",plot);self.assertIn("12-20",plot)
+        self.assertIn("14.12",plot);self.assertIn("20.12",plot)
         text=chart_lines(*a,"week",78,24)
         self.assertTrue(any(x.count("+")>=3 for x in text))
         for mode,size,dim in (("jpeg","full",(320,240)),("robot36","frame",(320,240)),("robot24","tiny",(160,120)),("robot72","huge",(320,240))):
             im=Image.open(BytesIO(market_picture([a,b],"week",size,mode)))
             self.assertEqual(im.size,dim)
+
+    def test_comparison_retains_crypto_weekend_and_does_not_bridge_market_closure(self):
+        from stations import comparison_series, observation_segments, market_picture
+        from io import BytesIO
+        from PIL import Image
+        t=int(datetime(2026,12,14,tzinfo=timezone.utc).timestamp())
+        points=[(t+i*3600,100+i/12+(i%6)/10) for i in range(7*24)]
+        shares=[(ts,90+(i%13)*.5+i/20) for i,(ts,v) in enumerate(points) if i//24<5 and 14<=i%24<=20]
+        a=({"symbol":"BTC-EUR","currency":"EUR","instrumentType":"CRYPTOCURRENCY","nic_interval":"1h"},points)
+        b=({"symbol":"NVDA","currency":"USD","instrumentType":"EQUITY","nic_interval":"1h"},shares)
+        aa,bb=comparison_series(a,b,"week",intraday=True)
+        self.assertEqual([x[0] for x in bb],[x[0] for x in shares])
+        self.assertEqual(aa[-1][0],points[-1][0])
+        self.assertEqual(len(observation_segments(bb,"week",b[0],True)),5)
+        self.assertEqual(len(observation_segments(aa,"week",a[0],True)),1)
+        im=Image.open(BytesIO(market_picture([a,b],"week","frame","robot36"))).convert("RGB")
+        pixels=list(im.getdata())
+        self.assertGreater(sum(g>r+30 and b>r+30 for r,g,b in pixels),100)
+        self.assertGreater(sum(r>g+30 and r>b+50 for r,g,b in pixels),100)
 
 class Comics(unittest.IsolatedAsyncioTestCase):
     async def test_xkcd_by_number_and_smbc_images(self):
@@ -125,5 +144,6 @@ class PublicationDates(unittest.TestCase):
         from retrieval import extract_published,dated_contents
         self.assertEqual(extract_published('<meta property="article:published_time" content="2026-12-19T10:00:00Z">'),"2026-12-19T10:00:00Z")
         self.assertEqual(extract_published('<meta property="article:modified_time" content="2026-12-20">'),"")
+        self.assertEqual(extract_published('<article><time datetime="2026-12-20">Updated</time></article>'),"")
         self.assertEqual(extract_published('<script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","datePublished":"2026-12-19"}]}</script>'),"2026-12-19")
         self.assertEqual(dated_contents(Source("Example","https://example.org","A paragraph.\nPublished: 2026-12-19")),("2026-12-19",["A paragraph."]))

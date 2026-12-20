@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>WIKI TELNET NIC 1.2.2</title>
+  <title>WIKI TELNET NIC 1.2.3</title>
   <meta name="description" content="Connect to Wikipedia Live Telnet in a retro terminal, with a separate live picture receiver.">
   <link rel="stylesheet" href="style.css">
   <script src="terminal.js" defer></script>
@@ -15,7 +15,7 @@
 <header>
   <div class="identity">
     <div class="network-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-    <div><h1>WIKI TELNET NIC 1.2.2</h1><p>Network Information Center · telnet.wiki.gd</p></div>
+    <div><h1>WIKI TELNET NIC 1.2.3</h1><p>Network Information Center · telnet.wiki.gd</p></div>
   </div>
   <a class="source" href="https://github.com/ballerburg9005/wikipedia-live-telnet">Source &amp; manual ↗</a>
 </header>
@@ -61,9 +61,27 @@
   <section class="guide">
     <div><h2>Explore the network</h2><p>Type any Wikipedia topic, or try a station command.</p><div class="examples"><code>:science quantum</code><code>:web AGI news</code><code>:market gold</code><code>:ai</code></div></div>
     <div><h2>Use your own terminal</h2><p>These screens are connected to the real gateway. A vintage or modern client can connect directly:</p><code class="connect-command">telnet telnet.wiki.gd</code></div>
-    <div><h2>SIP modem lab</h2><p>Private authenticated test line: UDP 5068; G.711; Bell 103 extension 103 or V.21 extension 21. Ask the operator for access. No public number yet.</p><a href="https://github.com/ballerburg9005/wikipedia-live-telnet/tree/main/tools/sip">Dial-in setup</a></div>
+    <div><h2>SIP modem lab</h2><p>Authenticated SIP: telnet.wiki.gd:5068 (UDP), G.711. Bell 103: 103; V.21: 21; SSTV test: 24, 36, 72. Ask the operator for credentials. No PSTN number.</p><a href="https://github.com/ballerburg9005/wikipedia-live-telnet/tree/main/tools/sip">Dial-in setup</a></div>
   </section>
+  <details id="donor-panel" hidden>
+    <summary>Contribute free research requests</summary>
+    <p id="donor-status"></p>
+    <p>Create a dedicated <a href="https://openrouter.ai/settings/keys" rel="noreferrer">OpenRouter inference key</a>, set its credit limit to exactly $0, enable counting BYOK usage toward that limit, and choose an expiry (or no expiry). Never contribute your main key. The NIC stores it encrypted and checks the provider's free allowance; the operator can access it. Only contribute your own key, and do not create accounts to evade rate limits.</p>
+    <form id="donor-add" autocomplete="off">
+      <label for="donor-key">Dedicated key</label>
+      <input id="donor-key" type="password" maxlength="80" autocomplete="off" required>
+      <label class="donor-consent"><input id="donor-consent" type="checkbox" required> I authorize the NIC to use this key for free research requests.</label>
+      <button type="submit">Contribute</button>
+    </form>
+    <form id="donor-revoke" autocomplete="off">
+      <label for="donor-receipt">Removal receipt</label>
+      <input id="donor-receipt" type="password" maxlength="43" autocomplete="off" required>
+      <button type="submit">Remove</button>
+    </form>
+    <p id="donor-message" role="status"></p>
+    <p>You can revoke the key at OpenRouter at any time. Never paste keys into Telnet.</p>
+  </details>
 </main>
-<footer>NIC 1.2.2 · Idle sessions expire after 45 minutes.</footer>
+<footer>NIC 1.2.3 · Idle sessions expire after 45 minutes.</footer>
 </body>
 </html>

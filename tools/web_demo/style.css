@@ -19,3 +19,6 @@ button{font:inherit;cursor:pointer;color:#d5ded5;border:1px solid #526258;paddin
 
 /* Separate graphics monitor, no overlapping controls. */
 .receiver{display:block}.receiver .hardware-heading{margin-bottom:11px}.receiver .terminal-base{margin:11px 3px 4px}#scan{width:100%;height:100%;position:absolute;object-fit:contain;image-rendering:pixelated;background:#12140e}#scan[hidden],#volume-control[hidden]{display:none}#volume{width:70px;min-width:55px;accent-color:#b1d2ae;padding:0}.buttons{align-items:center}.hardware-heading{flex-wrap:wrap}
+
+#donor-panel{border-top:1px solid var(--line);font-size:12px;padding:18px 0;color:var(--muted)}#donor-panel summary{cursor:pointer;color:var(--green)}#donor-panel form{display:grid;grid-template-columns:minmax(0,1fr) auto;max-width:620px;align-items:center;margin:14px 0}#donor-panel form>label:first-child{grid-column:1/-1}#donor-panel #donor-key,#donor-panel .donor-consent{grid-column:1/-1}#donor-panel .donor-consent{display:flex;align-items:flex-start;gap:8px}#donor-panel input[type=checkbox]{width:auto;margin:3px 0}#donor-panel a,.guide a{color:var(--green)}#donor-message{overflow-wrap:anywhere;color:var(--green)}
+

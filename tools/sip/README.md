@@ -86,9 +86,13 @@ and use restricted file permissions. An Asterisk container attached to
 `nic-dialin-lab` can resolve the modem service as `nic-modem`.
 Bind SIP and RTP only to the loopback interface or a trusted test LAN;
 an externally reachable PBX has materially different security requirements.
-The Syburg lab uses Docker's loopback-only published UDP 5068 and RTP
-15000–15007, and a private network for AudioSocket. No port is published
-from the modem container.
+The Syburg lab binds UDP 5068 and RTP 15000–15007 to the OCI instance's
+private interface and loopback. PJSIP advertises the mapped public address
+for external callers. The NSG must allow inbound UDP on those ports.
+Strong digest credentials are required, two voice calls maximum, with
+per-source SIP/RTP rate limiting at the host. No port is published from
+the modem container. Connect to `telnet.wiki.gd:5068` with G.711 and
+credentials issued by the operator. Restrict source CIDRs where practical.
 
 ## Testing
 
@@ -108,7 +112,7 @@ caller whose modem decodes the gateway's actual serial login and sends
 serial input back as audio. It takes a few minutes at 300 baud; use
 the actual local media interface routable from the Asterisk container
 (`--media-address`), not necessarily the SIP signalling loopback address.
-The live Bell 103 software call passed login, access check and the Osborne 1 Wikipedia menu through Asterisk G.711 (2,640 received RTP packets). The full-duplex DSP tests covered both Bell 103 and V.21; physical hardware remains untested. Both scripts read the private test SIP password from a mounted config;
+The live Bell 103 software call through the external-facing host binding passed login, access check and the Osborne 1 Wikipedia menu through Asterisk G.711 (2,645 received RTP packets). This was a local call to the host interface, not a call from outside OCI. The full-duplex DSP tests covered both Bell 103 and V.21; physical hardware remains untested. Both scripts read the private test SIP password from a mounted config;
 they do not print it.
 
 Protocol reference: [Asterisk AudioSocket](https://docs.asterisk.org/Configuration/Channel-Drivers/AudioSocket/).

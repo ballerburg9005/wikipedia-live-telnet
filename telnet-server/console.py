@@ -1,10 +1,11 @@
 """Session-local bounded history and a capability-gated command line editor."""
 import asyncio
+import re
 from wcwidth import wcswidth
 from terminal import printable
 
 COMMANDS = (":web",":news",":feed",":feeds",":pubmed",":science",":papers",":arxiv",":paper",":learn",
-            ":market",":quotes",":archive",":library",":kiwix",":brief",":image",":pictures",":frame",":tinyframe",":hugeframe",":pdf",":doi",":oa",":find",":wiki",":ai",":home",":history",":again",":term",":guestbook",":board",":exchange",":wire",":solar",":aurora",":spacealerts",":situation",":wiby",":comics",":morehelp",":help",":quit")
+            ":market",":quotes",":archive",":library",":kiwix",":brief",":image",":pictures",":frame",":tinyframe",":hugeframe",":pdf",":doi",":oa",":find",":wiki",":ai",":donate",":home",":history",":again",":term",":guestbook",":board",":exchange",":wire",":solar",":aurora",":spacealerts",":outages",":incidents",":disasters",":situation",":wiby",":comics",":morehelp",":help",":quit")
 
 class History:
     def __init__(self, limit=50):
@@ -13,7 +14,7 @@ class History:
 
     def add(self, value):
         value=value.strip()
-        if not value or value.lower() in (":history",":again"):
+        if not value or re.search(r"sk-or-v1-[0-9a-f]{24,}",value,re.I) or value.lower() in (":history",":again"):
             return
         if self.entries and self.entries[-1]==value:
             return

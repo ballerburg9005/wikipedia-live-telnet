@@ -1,6 +1,6 @@
 # Wikipedia Live Telnet
 
-**WIKI TELNET NIC 1.2.2**
+**WIKI TELNET NIC 1.2.3**
 
 An Internet information service for vintage computers, homebrew terminals and
 modern Telnet clients. Inspired by the academic information networks of
@@ -257,6 +257,23 @@ GPLv3. Contributions and improvements welcome.
   Missing data falls back to manually selecting a country or area.
 - [SIP voice-line lab](tools/sip/README.md): authentic SSTV WAV files and
   authenticated local test extensions for actual voice hardware. The separate 1.2.2 modem bridge supports 300-baud data.
+
+## NIC 1.2.3
+
+- Publication dates are placed above articles when the publisher actually provides one.
+- `:wire` includes `:outages` (IODA, or Cloudflare Radar with a configured API token),
+  `:incidents` (Cloudflare service status), `:disasters` (GDACS, or ReliefWeb
+  with approved appname), `:solar` (NOAA), `:aurora` (AuroraWatch UK) and
+  `:spacealerts`. Automated measurements are not confirmed outages.
+- Comparison charts retain each instrument's actual timestamps, leave gaps on
+  closed sessions, and distinguish the series in color. Date ticks use DD.MM.
+- The web terminal accepts keyboard input without the redundant navigation bar.
+- Optional voluntary free-inference contributions via the HTTPS browser page.
+  `:donate` provides instructions. Only dedicated zero-credit inference keys
+  are eligible. No credential entry over Telnet; no paid-model fallback.
+- Authenticated SIP test endpoint: `telnet.wiki.gd:5068` (UDP/G.711),
+  103 Bell 103, 21 V.21, 24/36/72 SSTV. Ask the operator for access.
+  No public telephone number. See the [dial-in lab](tools/sip/README.md).
 
 ## NIC 1.2.2 retrieval and dial-in
 

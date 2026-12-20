@@ -133,21 +133,22 @@ def extract_text(html, query="", max_chars=4000):
         result=BeautifulSoup(unescape(result),"html.parser").get_text(" ",strip=True)
     return title[:300],result[:max_chars]
 
+def normalize_publication_value(value):
+    if not isinstance(value,str):return ""
+    value=re.sub(r"\s+"," ",value).strip()[:100]
+    if publication_date(value):return value
+    for fmt in ("%B %d, %Y","%b %d, %Y","%d %B %Y","%d %b %Y"):
+        try:return datetime.strptime(value,fmt).date().isoformat()
+        except ValueError:pass
+    return ""
+
 def extract_published(html):
     """Publication metadata only: never invent a date or use Last-Modified."""
     soup=BeautifulSoup(html,"html.parser")
-    def clean(value):
-        if not isinstance(value,str):return ""
-        value=re.sub(r"\s+"," ",value).strip()[:100]
-        if publication_date(value):return value
-        for fmt in ("%B %d, %Y","%b %d, %Y","%d %B %Y","%d %b %Y"):
-            try:return datetime.strptime(value,fmt).date().isoformat()
-            except ValueError:pass
-        return ""
     fields={"article:published_time","og:published_time","datepublished","pubdate","publishdate","publication_date","dc.date.issued","parsely-pub-date","sailthru.date","citation_publication_date","citation_date"}
     for m in soup.find_all("meta"):
         name=str(m.get("property") or m.get("name") or m.get("itemprop") or "").lower()
-        if name in fields and (date:=clean(m.get("content"))):return date
+        if name in fields and (date:=normalize_publication_value(m.get("content"))):return date
     # Prefer article JSON-LD. Avoid dates from recommendations and comment lists.
     def find(obj,depth=0):
         if depth>5:return ""
@@ -158,7 +159,7 @@ def extract_published(html):
             typ=obj.get("@type",[])
             typ=[typ] if isinstance(typ,str) else typ
             if isinstance(typ,list) and any(str(x).lower().endswith(("article","blogposting","report","posting","newsarticle")) for x in typ):
-                if date:=clean(obj.get("datePublished")):return date
+                if date:=normalize_publication_value(obj.get("datePublished")):return date
             if "@graph" in obj:return find(obj["@graph"],depth+1)
         return ""
     for tag in soup.select('script[type="application/ld+json"]')[:20]:
@@ -167,12 +168,12 @@ def extract_published(html):
         try:
             if date:=find(json.loads(raw)):return date
         except (ValueError,TypeError):pass
-    for tag in soup.select('[itemprop="datePublished"], time.published, time.entry-date, time[pubdate], article time[datetime]')[:15]:
-        if date:=clean(tag.get("datetime") or tag.get("content") or tag.get_text(" ",strip=True)):return date
+    for tag in soup.select('[itemprop="datePublished"], time.published, time.entry-date, time[pubdate]')[:15]:
+        if date:=normalize_publication_value(tag.get("datetime") or tag.get("content") or tag.get_text(" ",strip=True)):return date
     # Explicit visible publication label, including dates late in articles.
     for node in soup.select("article, main")[:2] or [soup]:
         for match in re.finditer(r"(?im)^(?:published(?: on)?|publication date|posted(?: on)?)[ :]+([^\r\n]{4,80})$",node.get_text("\n",strip=True)):
-            if date:=clean(match.group(1).strip()):return date
+            if date:=normalize_publication_value(match.group(1).strip()):return date
     return ""
 
 def dated_contents(source):
@@ -182,9 +183,12 @@ def dated_contents(source):
     kept=[]
     for line in lines:
         match=re.fullmatch(r"\s*(?:Published(?: on)?|Publication date)\s*:\s*(.+)",line,re.I)
-        if match and (publication_date(match[1]) or match[1]==date or re.fullmatch(r"\d{4}(?:-\d{1,2})?",match[1])):
-            if not date:date=match[1]
-            continue
+        if match:
+            value=normalize_publication_value(match[1]) or (match[1] if re.fullmatch(r"\d{4}(?:-\d{1,2})?",match[1]) else "")
+            if value:
+                if not date:date=value
+                a,b=publication_date(date),publication_date(value)
+                if value==date or (a and b and a.date()==b.date()):continue
         kept.append(line)
     return date,kept
 
