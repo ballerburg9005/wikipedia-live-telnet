@@ -1762,8 +1762,10 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
             if not body:return
         writer.board_last_submit=now
         writer.write("Checking submission...\r\n");await writer.drain()
-        verdict=await board.moderate(conf["RESEARCH"].config,title,body)
-        if verdict=="accept":
+        verdict=await board.moderate(conf["RESEARCH"].config,title,body,exchange=exchange)
+        if verdict in ("accept","unavailable"):
+            if verdict=="unavailable":
+                writer.write("AI unavailable; basic tone checks passed.\r\n");await writer.drain()
             writer.write("Attach a picture? (y/N; base64 JPEG, max 12 KB): ");await writer.drain()
             answer=(await read_line_custom(writer,reader)).strip().lower()
             jpeg=None

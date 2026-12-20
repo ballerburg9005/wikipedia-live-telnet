@@ -114,7 +114,7 @@ path have been tested, but acoustic decoding on actual vintage hardware
 still needs real-device validation.
 
 
-## Browser voice-line picture channels (NIC 1.2.0)
+## Browser voice-line picture channels (NIC 1.2.1)
 
 The web terminal defaults to 9600 baud, and Robot SSTV is its default
 graphics channel. The native Telnet login defaults to none unless the

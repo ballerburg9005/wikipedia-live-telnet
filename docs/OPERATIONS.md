@@ -232,12 +232,12 @@ modem or screen emulator). Osborne reference: [Osborne 1 Technical Manual
 | `tools/web_demo.py`, `tools/web_demo/` | Optional WebSocket bridge and browser client |
 | `tests/`, `.github/workflows/` | Regression tests and multi-platform container CI |
 
-## NIC 1.2.0 additions
+## NIC 1.2.1 additions
 
 The gateway persists board/Exchange posts and re-encoded attachments in
 `/data/board.db`. The usual data volume must survive container replacement.
 AI checks prospective post text, not image pixels; images have no manual
-moderation queue. On a free provider outage text submission fails closed.
+moderation queue. On a free provider outage local tone checks continue to apply.
 Optional operator deletion/inspection is available through
 `tools/board_admin.py`. Never publish private information in board messages.
 

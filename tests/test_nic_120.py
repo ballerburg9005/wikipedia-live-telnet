@@ -49,6 +49,7 @@ class NewFeatures(unittest.TestCase):
             self.assertFalse(board.precheck("hiiii!!!","hiiii!!! I just want to say hello"))
             self.assertFalse(board.precheck("spam offer","Buy this amazing shit for money now"))
             self.assertTrue(board.precheck("Radio test","A helpful report on radio conditions."))
+            self.assertFalse(board.precheck("Contact details","Please contact me at someone@example.com about the offer."))
     def test_modes(self):
         for mode,(w,h,line,*_) in MODES.items():
             pcm=encode_rgb(bytes([20,140,200])*(w*h),mode=mode,noise=0)

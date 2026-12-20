@@ -1,6 +1,6 @@
 # Wikipedia Live Telnet
 
-**WIKI TELNET NIC 1.2.0**
+**WIKI TELNET NIC 1.2.1**
 
 An Internet information service for vintage computers, homebrew terminals and
 modern Telnet clients. Inspired by the academic information networks of
@@ -212,7 +212,7 @@ reporting a display issue.
 
 GPLv3. Contributions and improvements welcome.
 
-## NIC 1.2.0 stations
+## NIC 1.2.1 stations
 
 - The web terminal opens at **9600 baud** (8N1), adjustable before connecting.
 - In the Robot picture channel, `t` selects Robot24 (~24 seconds), `f`
@@ -234,8 +234,7 @@ GPLv3. Contributions and improvements welcome.
   views. For example `:exchange DE:berlin` is a local classified board;
   `:exchange DE` aggregates the country's local and country boards.
   Post useful, professional announcements. AI checks the text before
-  publication; if the provider is unavailable, the submission is not
-  published. The filter can make mistakes. The board does not require a human moderation queue. Exchange ads indicate an offer,
+  publication; if the provider is unavailable, basic local tone checks are used. The filter can make mistakes. The board does not require a human moderation queue. Exchange ads indicate an offer,
   wanted item and proposed public meeting place. Do not enter private
   addresses, personal identifiers or account information. No transactions
   or payments are processed by the service.
