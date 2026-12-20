@@ -5,11 +5,11 @@ import os
 import re
 import time
 import xml.etree.ElementTree as ET
-from urllib.parse import urlsplit, parse_qs, quote, urljoin
+from urllib.parse import urlsplit, parse_qs, quote, urljoin, unquote
 from dataclasses import replace
 from bs4 import BeautifulSoup
 import aiohttp
-from retrieval import Source, fetch, web_session, validate_url, parse_feed, extract_text, extract_links, generic_page, parse_results, parse_bing, parse_lite
+from retrieval import Source, fetch, web_session, validate_url, parse_feed, extract_text, extract_links, generic_page, parse_results, parse_bing, parse_lite, feed_content
 
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 ARXIV = "https://export.arxiv.org/api/query"
@@ -59,10 +59,15 @@ def valid_link(label, url):
 def route_query(query):
     """Recognize native databases and explicitly supported public record URLs."""
     q = query.strip()
-    m = re.match(r"^:(pubmed|papers|science|arxiv|paper|feed|news|pdf|doi)(?:\s+(.*))?$", q, re.I)
+    m = re.match(r"^:(pubmed|papers|science|arxiv|paper|feed|news|pdf|doi|oa)(?:\s+(.*))?$", q, re.I)
     if m:
         mode = m[1].lower()
-        return ("science" if mode == "papers" else mode, (m[2] or "").strip())
+        term=(m[2] or "").strip()
+        if mode in ("oa","paper") and normalize_doi(term):
+            return "doi",normalize_doi(term)
+        return ("science" if mode == "papers" else mode,term)
+    if normalize_doi(q):
+        return "doi",normalize_doi(q)
     if q.startswith(("https://", "http://")):
         try:
             p = urlsplit(q)
@@ -264,6 +269,29 @@ async def crossref_search(session, query, limit=5):
         result.append(Source(title,url,body,[("Open publisher / DOI",url),("Look for openly available copies",":doi "+str(x.get("DOI","")))],published=date,kind="paper"))
     return result
 
+async def openalex_search(session,query,limit=6):
+    params={"search":query[:260],"filter":"is_oa:true","per-page":str(limit),
+            "select":"id,doi,title,publication_year,best_oa_location,open_access"}
+    if os.environ.get("OPENALEX_API_KEY"):params["api_key"]=os.environ["OPENALEX_API_KEY"]
+    raw,_=await fetch(session,"https://api.openalex.org/works",params)
+    out=[]
+    for item in (json.loads(raw).get("results") or [])[:limit]:
+        if not (item.get("open_access") or {}).get("is_oa"):continue
+        title=plain(item.get("title"),300);url=item.get("doi") or item.get("id")
+        if not title or not valid_link("",url):continue
+        loc=item.get("best_oa_location") or {};links=[]
+        if loc.get("is_oa"):
+            for label,key in (("Read open PDF","pdf_url"),("Open repository","landing_page_url")):
+                u=loc.get(key)
+                if valid_link(label,u) and urlsplit(u).hostname!="doi.org":
+                    links.append((label,":pdf "+u if key=="pdf_url" else u))
+        doi=normalize_doi(item.get("doi") or "")
+        if doi:links.append(("Find all open copies",":doi "+doi))
+        if not links:continue
+        date=str(item.get("publication_year") or "")
+        out.append(Source(title,url,"OpenAlex open access index.\nPublished: "+date+"\nDOI: "+doi+"\nSelect an available copy.",links,published=date,kind="paper"))
+    return out
+
 async def science_search(mode, query):
     async def bounded(coro):
         try:
@@ -293,7 +321,11 @@ async def science_search(mode, query):
         if mode=="arxiv":
             return await bounded(arxiv_search(session,query))
         # Multi-index science search, interleave to expose diverse sources.
-        groups=await asyncio.gather(bounded(epmc_search(session,query,limit=6)),bounded(arxiv_search(session,query,limit=5)),bounded(crossref_search(session,query,limit=5)))
+        if mode=="oa":
+            groups=await asyncio.gather(bounded(epmc_search(session,"OPEN_ACCESS:Y AND ("+query[:260]+")",limit=6)),
+                bounded(arxiv_search(session,query,limit=5)),bounded(openalex_search(session,query,limit=6)))
+        else:
+            groups=await asyncio.gather(bounded(epmc_search(session,query,limit=6)),bounded(arxiv_search(session,query,limit=5)),bounded(crossref_search(session,query,limit=5)))
         result, seen = [], set()
         for i in range(max(map(len,groups),default=0)):
             for group in groups:
@@ -410,7 +442,26 @@ async def read_feed(url):
                 raw,_=await fetch(session,"https://lifearchitect.ai/wp-json/wp/v2/posts",{"per_page":"20","_fields":"title,link,date_gmt,excerpt,content"})
                 return parse_life_posts(raw)
             data,final=await fetch(session,url)
-        return parse_feed(data,base=final,limit=40)
+            items=parse_feed(data,base=final,limit=40)
+            if items:return items
+            # A user can supply a publisher homepage rather than knowing its
+            # RSS URL. Only advertised public feed links are followed.
+            soup=BeautifulSoup(data,"html.parser")
+            urls=[]
+            for tag in soup.select('link[rel="alternate"][href]')[:20]:
+                if not any(t in tag.get("type","").lower() for t in ("rss","atom","feed+json")):continue
+                target=urljoin(final,tag["href"])
+                try:validate_url(target)
+                except (ValueError,TypeError):continue
+                if target not in urls:urls.append(target)
+            async def load(target):
+                try:
+                    raw,base=await fetch(session,target)
+                    return parse_feed(raw,base,limit=30)
+                except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):return []
+            groups=await asyncio.gather(*(load(x) for x in urls[:3]))
+            seen=set()
+            return [x for group in groups for x in group if not (x.url in seen or seen.add(x.url))][:40]
     except (ValueError,aiohttp.ClientError,asyncio.TimeoutError,TypeError):
         return []
 
@@ -438,19 +489,25 @@ async def article_page(session, item, original_title=None):
         title,body=await asyncio.to_thread(extract_text,raw,"",18000)
         if generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<40 or body.strip().casefold()==title.strip().casefold():
             return None
-        if original_title and urlsplit(item.url).hostname!=urlsplit(final).hostname and not title_match(original_title,title or item.title):
-            return None
+        if original_title:
+            # Search results may redirect to a homepage, generic login or
+            # another article even on the same host. Require a matching title
+            # or article text before labeling the page as the original.
+            if not title_match(original_title,title or item.title):
+                if urlsplit(final).path.rstrip("/") in ("","/login","/subscribe","/search") or not title_match(original_title,body[:220]):
+                    return None
         if re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
             return None
         links=await asyncio.to_thread(extract_links,raw,final)
+        links=[(l,u) for l,u in item.links if u!=final]+[(l,u) for l,u in links if u!=final and all(u!=old for _,old in item.links)]
         from media_station import image_links
-        images=await asyncio.to_thread(image_links,raw,final)
+        images=list(item.images)+[(l,u) for l,u in await asyncio.to_thread(image_links,raw,final) if all(u!=old for _,old in item.images)]
         return replace(item,title=title or item.title,url=final,text=body,links=links,images=images,snippet_only=False,opened=True)
     except (ValueError, aiohttp.ClientError, asyncio.TimeoutError):
         return None
 
 def feed_text(item):
-    return replace(item,links=[("Open publisher URL",item.url)]+[(l,u) for l,u in item.links if u!=item.url],text="Publisher-provided feed text (may be an excerpt):\n\n"+item.feed_body,
+    return replace(item,links=[("Open publisher URL",item.url)]+[(l,u) for l,u in item.links if u!=item.url],text="Publisher-provided feed text (may be an excerpt):\n\n"+(item.feed_body or item.text or "Publisher feed supplies a picture."),
                    snippet_only=False,opened=True)
 
 async def open_source(source):
@@ -467,16 +524,21 @@ async def open_source(source):
         source.links=[("Open original URL",origin.url)]+[(l,u) for l,u in source.links if u!=origin.url]
         # Direct feed/publisher links first. Do not attempt to bypass a
         # Google consent wall; use publisher-native discovery instead.
-        if urlsplit(origin.url).hostname!="news.google.com":
-            if origin.feed_body and len(origin.feed_body)>200:
-                return feed_text(origin)
-            source.text="Source page could not be opened.\n\n"+source.text
+        if len(origin.feed_body)>200 or origin.images:
+            return feed_text(origin)
+        # Native RSS, HN, and ordinary web search excerpts can also have
+        # broken publisher links; use the same bounded alternate discovery.
+        if origin.kind != "feed" and not origin.publisher_url:
             source.links.append(("Try archived snapshot",":archive "+origin.url))
+            source.text="Source page could not be opened.\n\n"+source.text
             return source
+        if not origin.publisher_url and urlsplit(origin.url).hostname!="news.google.com":
+            p=urlsplit(origin.url)
+            origin=replace(origin,publisher_url=f"{p.scheme}://{p.netloc}/")
         async def publisher_feed():
             try:
                 validate_url(origin.publisher_url)
-                root,final=await fetch(session,origin.publisher_url)
+                root,final=await asyncio.wait_for(fetch(session,origin.publisher_url),4)
                 soup=BeautifulSoup(root,"html.parser")
                 feeds=[urljoin(final,x.get("href","")) for x in soup.select('link[rel="alternate"][type*="rss"],link[rel="alternate"][type*="atom"]')][:3]
                 feeds += [urljoin(origin.publisher_url,"/feed/")]
@@ -487,7 +549,7 @@ async def open_source(source):
                         targets.append(Source(title,urljoin(final,a["href"]),"",snippet_only=True,kind="feed"))
                 async def load(url):
                     try:
-                        raw,final=await fetch(session,url)
+                        raw,final=await asyncio.wait_for(fetch(session,url),4)
                         return [s for s in parse_feed(raw,base=final,limit=40) if title_match(origin.title,s.title)]
                     except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
                         return []
@@ -525,15 +587,17 @@ async def open_source(source):
             search_publisher("https://lite.duckduckgo.com/lite/",parse_lite),
             search_publisher("https://www.bing.com/search",parse_bing))
         publisher_host=urlsplit(origin.publisher_url).hostname or ""
-        candidates=native + web + lite + bing + alternates + compact
+        linked=[Source(label,url,"",kind="feed",snippet_only=True) for label,url in origin.links
+                if url!=origin.url and title_match(origin.title,label) and valid_link(label,url)]
+        candidates=linked + native + web + lite + bing + alternates + compact
         seen=set()
         candidates=[s for s in candidates if not (s.url in seen or seen.add(s.url))]
         def original_publisher(s):
             host=urlsplit(s.url).hostname or ""
             return bool(publisher_host) and (host.removeprefix("www.") == publisher_host.removeprefix("www."))
         candidates.sort(key=lambda s:(not original_publisher(s),-len(title_words(origin.title)&title_words(s.title))))
-        results=await asyncio.gather(*(article_page(session,s,origin.title) for s in candidates[:4]))
-        for item,page in zip(candidates[:4],results):
+        results=await asyncio.gather(*(article_page(session,s,origin.title) for s in candidates[:6]))
+        for item,page in zip(candidates[:6],results):
             if page is None and item.feed_body and len(item.feed_body)>200:
                 page=feed_text(item)
             if page:
@@ -543,49 +607,83 @@ async def open_source(source):
                 return page
         # No pretending the exact story was fetched; offer concrete links.
         source.text="Publisher article could not be opened.\n\n"+source.text
+        if urlsplit(origin.url).hostname!="news.google.com":
+            source.links.append(("Try archived snapshot",":archive "+origin.url))
         source.links.extend(("Related coverage: "+s.title,s.url) for s in candidates[:8] if s.url!=origin.url)
         if origin.publisher_url and valid_link("",origin.publisher_url):
             source.links.append(("Publisher homepage (not article)",origin.publisher_url))
         return source
 
+def normalize_doi(value):
+    doi = unquote(value.strip())
+    doi = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", doi, flags=re.I)
+    return doi if re.fullmatch(r'10\.\d{4,9}/[^\s"<>]{1,260}',doi) else ""
+
 async def doi_lookup(doi):
-    """Open repository records, not paywall circumvention. DOI need not be biomedical."""
-    doi=doi.strip().removeprefix('https://doi.org/')
-    if not re.fullmatch(r'10\.\d{4,9}/[^\s"<>]{1,260}',doi): return []
+    """Parallel, explicitly open-access paper discovery; never bypass access controls."""
+    doi=normalize_doi(doi)
+    if not doi:return []
+    canonical="https://doi.org/"+quote(doi,safe="/")
     async with web_session() as session:
-        try:
+        async def bounded(coro):
+            try:return await asyncio.wait_for(coro,9)
+            except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,KeyError,TypeError,AttributeError):return None
+        async def epmc():
             records=await epmc_search(session,'DOI:"'+doi+'"',limit=4)
-            # No recursion when following this record's DOI links.
-            for s in records:
-                s.links=[(l,u) for l,u in s.links if not u.startswith(':doi ') and urlsplit(u).hostname!='doi.org']
-            if records and any("fullTextXML" in u for s in records for _,u in s.links): return records
-        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError): records=[]
-        try:
-            params={'select':'id,doi,title,best_oa_location,open_access,locations'}
-            if os.environ.get('OPENALEX_API_KEY'): params['api_key']=os.environ['OPENALEX_API_KEY']
-            raw,_=await fetch(session,'https://api.openalex.org/works/https://doi.org/'+quote(doi,safe='/'),params)
-            item=json.loads(raw);links=[];seen=set()
-            for loc in [item.get('best_oa_location') or {},*(item.get('locations') or [])[:20]]:
-                if not loc.get('is_oa'): continue
-                for kind,k in [('PDF','pdf_url'),('repository page','landing_page_url')]:
-                    u=loc.get(k)
-                    if not u or u in seen or urlsplit(u).hostname=='doi.org':continue
-                    link=valid_link('Open access '+kind,u)
-                    if link:
-                        seen.add(u);links.append((link[0],':pdf '+u if kind=='PDF' else u))
-            if links:
-                return records+[Source(plain(item.get('title'),300) or doi,'https://doi.org/'+quote(doi,safe='/'),'OpenAlex indexed open-access locations. Select a link to read the publicly available copy. Versions may differ from the publisher record.',links[:10],kind='paper')]
-        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,KeyError,TypeError): pass
-        try:
-            raw,_=await fetch(session,CROSSREF+'/'+quote(doi,safe='/'))
-            item=json.loads(raw)['message'];title=plain((item.get('title') or [doi])[0],300)
-            links=[]
-            # Crossref links do not necessarily denote open access, so only
-            # show an explicit publisher link and allow the user to try it.
-            for l in item.get('link',[])[:8]:
-                if l.get('content-type')=='application/pdf':
-                    link=valid_link('Try publisher PDF (access may be restricted)',l.get('URL',''))
-                    if link: links.append((link[0],':pdf '+link[1]))
-            text='DOI: '+doi+'\nCrossref record. No open repository copy confirmed. Publisher may require access.\n\n'+plain(item.get('abstract'),12000)
-            return records+[Source(title,'https://doi.org/'+quote(doi,safe='/'),text,links,kind='paper')]
-        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,KeyError): return records
+            for record in records:
+                record.links=[(l,u) for l,u in record.links if not u.startswith(":doi ") and urlsplit(u).hostname!="doi.org"]
+            return records
+        async def get_json(url,params=None):
+            raw,_=await fetch(session,url,params)
+            return json.loads(raw)
+        async def alex():
+            params={"select":"id,doi,title,best_oa_location,open_access,locations"}
+            if os.environ.get("OPENALEX_API_KEY"):params["api_key"]=os.environ["OPENALEX_API_KEY"]
+            return await get_json("https://api.openalex.org/works/"+canonical,params)
+        async def semantic():
+            await paced("semantic-scholar",1.1)
+            return await get_json("https://api.semanticscholar.org/graph/v1/paper/DOI:"+quote(doi,safe="/"),{"fields":"title,openAccessPdf,isOpenAccess,year"})
+        async def unpaywall():
+            email=os.environ.get("UNPAYWALL_EMAIL","").strip()
+            if not email:return None
+            return await get_json("https://api.unpaywall.org/v2/"+quote(doi,safe="/"),{"email":email})
+        records,oa,ss,up,cr=await asyncio.gather(
+            bounded(epmc()),bounded(alex()),bounded(semantic()),bounded(unpaywall()),
+            bounded(get_json(CROSSREF+"/"+quote(doi,safe="/"))))
+    records=records or [];oa=oa or {};ss=ss or {};up=up or {};cr=(cr or {}).get("message") or {}
+    title=plain(oa.get("title") or ss.get("title") or up.get("title") or (cr.get("title") or [""])[0] or (records[0].title if records else doi),300)
+    open_links=[];other_links=[];seen=set()
+    def add(label,url,pdf=False,confirmed=True):
+        if not url or url in seen or not valid_link(label,url) or urlsplit(url).hostname in ("doi.org","dx.doi.org"):return
+        seen.add(url)
+        (open_links if confirmed else other_links).append((label,":pdf "+url if pdf else url))
+    # Europe PMC's explicit open content is preferred; other biomedical
+    # full-text entries remain labeled publisher links.
+    for record in records:
+        for label,url in record.links:
+            if "fullTextXML" in url:
+                add("Read Europe PMC open full text",url)
+    for loc in [oa.get("best_oa_location") or {},*(oa.get("locations") or [])[:20]]:
+        if not isinstance(loc,dict) or not loc.get("is_oa"):continue
+        add("Open PDF / OpenAlex",loc.get("pdf_url"),True)
+        add("Open repository / OpenAlex",loc.get("landing_page_url"))
+    if ss.get("isOpenAccess") or (ss.get("openAccessPdf") or {}).get("status") in ("GOLD","GREEN","HYBRID","BRONZE"):
+        add("Open PDF / Semantic Scholar",(ss.get("openAccessPdf") or {}).get("url"),True)
+    for loc in [up.get("best_oa_location") or {},*(up.get("oa_locations") or [])[:20]]:
+        if not isinstance(loc,dict):continue
+        add("Open PDF / Unpaywall",loc.get("url_for_pdf"),True)
+        add("Open repository / Unpaywall",loc.get("url_for_landing_page") or loc.get("url"))
+    for entry in cr.get("link",[])[:8]:
+        if entry.get("content-type")=="application/pdf":
+            add("Try publisher PDF (access may be restricted)",entry.get("URL"),True,False)
+    if not (records or oa or ss or up or cr):return []
+    abstract=plain(cr.get("abstract"),10000)
+    if not abstract and records:
+        abstract=records[0].text
+    text="DOI: "+doi+"\n"+("Open-access locations found. Repository versions may differ from the publisher record." if open_links else "No open repository copy confirmed. Publisher access may be restricted.")
+    if abstract:text+="\n\n"+abstract
+    # One clear entry with readable copies first, then metadata and publisher.
+    url=((cr.get("resource") or {}).get("primary") or {}).get("URL")
+    add("Try publisher page (access may be restricted)",url,False,False)
+    links=open_links[:12]+other_links[:5]
+    return [Source(title,canonical,text,links,kind="paper")]+records[:3]

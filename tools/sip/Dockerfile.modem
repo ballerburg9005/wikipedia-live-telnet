@@ -1,0 +1,7 @@
+FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends libspandsp2 && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir telnetlib3==2.6.1
+WORKDIR /app
+COPY modem.py dialin.py /app/
+USER 65534:65534
+ENTRYPOINT ["python","-u","/app/dialin.py"]

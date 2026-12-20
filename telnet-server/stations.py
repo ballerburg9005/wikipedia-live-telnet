@@ -189,7 +189,7 @@ _locks={}
 async def market_data(symbol,period):
     if not symbol_for(symbol) or period not in ('week','day','fortnight','month','halfyear'):
         return None
-    key=(symbol,"day" if period=="day" else "history")
+    key=(symbol,"day" if period=="day" else "long" if period=="halfyear" else "short")
     if key in _cache and time.monotonic()-_cache[key][0]<120:
         return _cache[key][1]
     # One queue for all market requests avoids stampedes and abuse.
@@ -199,15 +199,17 @@ async def market_data(symbol,period):
             return _cache[key][1]
         try:
             async with web_session() as session:
-                # Request sufficient daily history for seven trading sessions,
-                # even across weekends and holidays.
+                # Short ranges use actual intraday observations for the image
+                # chart; the text chart can still show daily closes efficiently.
                 url='https://query1.finance.yahoo.com/v8/finance/chart/'+quote(symbol,safe='')
-                params={'range':'6mo' if period!='day' else '1d','interval':'1d' if period!='day' else '30m'}
+                params=({'range':'1d','interval':'5m'} if period=='day' else
+                        {'range':'6mo','interval':'1d'} if period=='halfyear' else
+                        {'range':'1mo','interval':'1h'})
                 try:raw,_=await fetch(session,url,params)
                 except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):
                     raw,_=await fetch(session,url.replace("query1.finance","query2.finance"),params)
             result=json.loads(raw)['chart']['result'][0]
-            meta=result['meta']; ts=result.get('timestamp',[]); closes=result['indicators']['quote'][0]['close']
+            meta=dict(result['meta']);meta['nic_interval']=params['interval']; ts=result.get('timestamp',[]); closes=result['indicators']['quote'][0]['close']
             points=[(int(t),float(v)) for t,v in zip(ts,closes) if isinstance(v,(int,float)) and math.isfinite(v)]
             if not points:
                 return None
@@ -219,52 +221,63 @@ async def market_data(symbol,period):
         except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError,IndexError):
             return None
 
-def chart_lines(meta,points,period,width,height):
-    """ASCII only, actual data points on a compact range-scaled chart."""
-    width=max(18,width); height=max(3,min(9,height-8))
-    points=sorted(points)
-    if not points:
-        return ["No market observations available."]
-    kind=str(meta.get('instrumentType','')).upper()
-    crypto=kind=='CRYPTOCURRENCY'
-    points=period_points(meta,points,period)
-    currency=str(meta.get('currency',''))[:8]
-    symbol=str(meta.get('symbol',''))[:16]
-    label=str(meta.get('shortName') or meta.get('longName') or symbol)
-    fmt=lambda x: f'{x:.2f}' if abs(x)>=1 else f'{x:.5g}'
-    first,last=points[0][1],points[-1][1]
-    lo,hi=min(v for _,v in points),max(v for _,v in points)
-    span=hi-lo
-    # Scale labels at both extremes; reserve the remaining columns for plot.
-    lw=min(max(len(fmt(lo)),len(fmt(hi)),5),width//2-1)
-    plotw=max(3,width-lw-2)
-    grid=[[' ']*plotw for _ in range(height)]
-    coordinates=[]
-    for t,v in points:
-        x=round((t-points[0][0])*(plotw-1)/max(1,points[-1][0]-points[0][0])); y=round((hi-v)*(height-1)/span) if span else height//2
-        coordinates.append((x,y))
-    # Join actual observations with dotted guide segments; * marks data.
-    for (x0,y0),(x1,y1) in zip(coordinates,coordinates[1:]):
+def time_ticks(first,last,count,period):
+    """Evenly spaced time-axis ticks, with real UTC labels."""
+    n=max(2,count)
+    fmt="%H:%M" if period=="day" else "%m-%d"
+    if first==last:return [(0.5,datetime.fromtimestamp(first,timezone.utc).strftime(fmt))]
+    return [(i/(n-1),datetime.fromtimestamp(first+(last-first)*i/(n-1),timezone.utc).strftime(fmt)) for i in range(n)]
+
+def axis_rows(first,last,plotw,lw,period):
+    ticks=time_ticks(first,last,min(7,max(2,plotw//8)),period)
+    axis=["-"]*plotw;labels=[" "]*plotw
+    taken=[]
+    for frac,label in sorted(ticks,key=lambda x: (x[0] not in (0,1),x[0])):
+        x=round(frac*(plotw-1));axis[x]="+" if x else "-"
+        start=max(0,min(plotw-len(label),x-len(label)//2))
+        if len(label)>plotw or any(start < b+1 and start+len(label)>a-1 for a,b in taken):continue
+        labels[start:start+len(label)]=label;taken.append((start,start+len(label)-1))
+    return [" "*lw+"+"+"".join(axis)," "*(lw+1)+"".join(labels).rstrip()]
+
+def grid_series(grid,coords,point,stroke):
+    def put(x,y,ch):
+        old=grid[y][x]
+        if old==" " or old in (point,stroke):
+            grid[y][x]=ch
+        elif old!=ch:grid[y][x]="*"
+    for (x0,y0),(x1,y1) in zip(coords,coords[1:]):
         steps=max(abs(x1-x0),abs(y1-y0),1)
         for k in range(1,steps):
-            x=round(x0+(x1-x0)*k/steps);y=round(y0+(y1-y0)*k/steps)
-            grid[y][x]='.'
-    for x,y in coordinates: grid[y][x]='*'
-    lines=[f'{symbol} | {label}'[:width],({'week': '7 CALENDAR DAYS' if crypto else 'LAST 7 TRADING SESSIONS','day':'LATEST DAY / UTC' if crypto else 'LATEST SESSION / UTC','fortnight':'LAST 14 CALENDAR DAYS','month':'LAST 28 CALENDAR DAYS','halfyear':'LAST 6 MONTHS'}[period]),f'Last {fmt(last)} {currency}'[:width]]
-    if first:
-        lines.append(f'Period {100*(last/first-1):+.2f}% ({len(points)} pts)'[:width])
-    else:
-        lines.append(f'{len(points)} observations')
-    for i,row in enumerate(grid):
-        axis=fmt(hi) if i==0 else fmt(lo) if i==height-1 else ''
-        lines.append(axis[-lw:].rjust(lw)+'|'+''.join(row))
-    lines.append(' '*lw+'+'+'-'*plotw)
-    fmtdate='%m-%d' if period!='day' else '%H:%M'
-    a=datetime.fromtimestamp(points[0][0],timezone.utc).strftime(fmtdate); b=datetime.fromtimestamp(points[-1][0],timezone.utc).strftime(fmtdate)
-    lines.append((a+' '*max(1,width-len(a)-len(b))+b)[:width])
-    lines.append('Yahoo Finance / may be delayed')
-    if kind=='FUTURE': lines.append('Futures contract, not spot price')
-    lines.append('UTC '+datetime.fromtimestamp(points[-1][0],timezone.utc).strftime('%Y-%m-%d %H:%M'))
+            put(round(x0+(x1-x0)*k/steps),round(y0+(y1-y0)*k/steps),stroke)
+    for x,y in coords:put(x,y,point)
+
+def chart_lines(meta,points,period,width,height):
+    """Low-byte text chart: daily marks and connected segments, labeled axes."""
+    width=max(18,width);height=max(3,min(9,height-8))
+    points=period_points(meta,points,period)
+    if not points:return ["No market observations available."]
+    kind=str(meta.get("instrumentType","")).upper();crypto=kind=="CRYPTOCURRENCY"
+    currency=str(meta.get("currency",""))[:8];symbol=str(meta.get("symbol",""))[:16]
+    label=str(meta.get("shortName") or meta.get("longName") or symbol)
+    fmt=lambda x:f"{x:.2f}" if abs(x)>=1 else f"{x:.5g}"
+    first,last=points[0][1],points[-1][1]
+    lo,hi=min(v for _,v in points),max(v for _,v in points);span=hi-lo
+    lw=min(max(len(fmt(lo)),len(fmt(hi)),5),width//2-1)
+    plotw=max(3,width-lw-1)
+    grid=[[" "]*plotw for _ in range(height)]
+    t0,t1=points[0][0],points[-1][0]
+    coords=[(round((t-t0)*(plotw-1)/max(1,t1-t0)),round((hi-v)*(height-1)/span) if span else height//2) for t,v in points]
+    grid_series(grid,coords,"*",".")
+    lines=[f"{symbol} | {label}",{"week":"7 CALENDAR DAYS" if crypto else "LAST 7 TRADING SESSIONS","day":"LATEST DAY / UTC" if crypto else "LATEST SESSION / UTC","fortnight":"LAST 14 CALENDAR DAYS","month":"LAST 28 CALENDAR DAYS","halfyear":"LAST 6 MONTHS"}[period],f"Last {fmt(last)} {currency}"]
+    lines.append(f"Period {100*(last/first-1):+.2f}% ({len(points)} pts)" if first else f"{len(points)} observations")
+    for y,row in enumerate(grid):
+        tick=y in (0,height//2,height-1)
+        axis=fmt(hi-span*y/(height-1)) if tick else ""
+        lines.append(axis[-lw:].rjust(lw)+("+" if tick else "|")+"".join(row))
+    lines.extend(axis_rows(t0,t1,plotw,lw,period))
+    lines.append("Yahoo Finance / may be delayed")
+    if kind=="FUTURE":lines.append("Futures contract, not spot price")
+    lines.append("UTC "+datetime.fromtimestamp(t1,timezone.utc).strftime("%Y-%m-%d %H:%M"))
     return [x[:width] for x in lines]
 
 def market_symbols(query):
@@ -283,24 +296,33 @@ def market_symbols(query):
         out.append(symbol)
     return list(dict.fromkeys(out))
 
-def period_points(meta,points,period):
+def period_points(meta,points,period,intraday=False):
     points=sorted(points)
     if not points or period=="day":return points
     daily={datetime.fromtimestamp(t,timezone.utc).date():(t,v) for t,v in points}
     latest=max(daily)
     if period=="week" and meta.get("instrumentType")!="CRYPTOCURRENCY":
-        return [daily[d] for d in sorted(daily)[-7:]]
-    if period=="halfyear":
+        dates=sorted(daily)[-7:]
+    elif period=="halfyear":
         from calendar import monthrange
         month=(latest.month-7)%12+1;year=latest.year-(latest.month<=6)
         cutoff=latest.replace(year=year,month=month,day=min(latest.day,monthrange(year,month)[1]))
-    else:cutoff=latest-timedelta(days={"week":6,"fortnight":13,"month":27}[period])
-    return [daily[d] for d in sorted(daily) if d>=cutoff]
+        dates=[d for d in sorted(daily) if d>=cutoff]
+    else:
+        cutoff=latest-timedelta(days={"week":6,"fortnight":13,"month":27}[period])
+        dates=[d for d in sorted(daily) if d>=cutoff]
+    if intraday:
+        selected=set(dates)
+        return [(t,v) for t,v in points if datetime.fromtimestamp(t,timezone.utc).date() in selected]
+    return [daily[d] for d in dates]
 
-def comparison_series(a,b,period):
-    # Compare only the shared timeline. No extrapolation across holidays.
-    aa=period_points(*a,period);bb=period_points(*b,period)
-    if period=="day": key=lambda t:t//1800
+def comparison_series(a,b,period,intraday=False):
+    # Compare only the shared timeline. No extrapolation across holidays
+    # or dissimilar trading sessions. HQ plots use actual shared hours.
+    aa=period_points(*a,period,intraday=intraday);bb=period_points(*b,period,intraday=intraday)
+    if period=="day":key=lambda t:t//300
+    elif intraday and period!="halfyear" and a[0].get("nic_interval")=="1h" and b[0].get("nic_interval")=="1h":
+        key=lambda t:t//3600
     else:key=lambda t:datetime.fromtimestamp(t,timezone.utc).date()
     ad={key(t):(t,v) for t,v in aa};bd={key(t):(t,v) for t,v in bb}
     common=sorted(ad.keys()&bd.keys())
@@ -311,46 +333,96 @@ def comparison_lines(a,b,period,width,height):
     series=comparison_series(a,b,period)
     if not series:return ["No overlapping market observations for this period."]
     label=lambda d:d[0].get("symbol","?")
-    plotw=max(10,width-10);h=max(3,min(10,height-7))
+    lw=min(8,width//2-1);plotw=max(3,width-lw-1);h=max(3,min(9,height-8))
     lo=min(v for points in series for _,v in points);hi=max(v for points in series for _,v in points)
     first,last=series[0][0][0],series[0][-1][0]
     grid=[[" "]*plotw for _ in range(h)]
-    for points,ch in zip(series,"AB"):
-        for t,v in points:
-            x=round((t-first)*(plotw-1)/max(1,last-first));y=round((hi-v)*(h-1)/(hi-lo)) if hi!=lo else h//2
-            grid[y][x]=ch if grid[y][x]==" " else "*"
-    return [f"{label(a)} vs {label(b)}",f"Change from common start (%) / {len(series[0])} pts",
-            f"A {label(a)} {series[0][-1][1]:+.2f}%  B {label(b)} {series[1][-1][1]:+.2f}%"]+[
-        (f"{hi:+.2f}" if y==0 else f"{lo:+.2f}" if y==h-1 else "").rjust(8)+"|"+''.join(row) for y,row in enumerate(grid)
-    ]+[" "*8+"+"+"-"*plotw,
-        datetime.fromtimestamp(first,timezone.utc).strftime("%m-%d")+" to "+datetime.fromtimestamp(last,timezone.utc).strftime("%m-%d")+" UTC",
-        "A/B = observations; * = overlap. Yahoo Finance / delayed.",
-        "Percentage change in quoted currency, not currency-adjusted."]
+    for points,ch,stroke in zip(series,"AB",".,"):
+        coords=[(round((t-first)*(plotw-1)/max(1,last-first)),round((hi-v)*(h-1)/(hi-lo)) if hi!=lo else h//2) for t,v in points]
+        grid_series(grid,coords,ch,stroke)
+    left=f"A {label(a)} {series[0][-1][1]:+.2f}%";right=f"B {label(b)} {series[1][-1][1]:+.2f}%"
+    lines=[f"{label(a)} vs {label(b)}",f"Change from common start (%) / {len(series[0])} pts"]
+    if len(left)+len(right)+2<=width:lines.append(left+" "*(width-len(left)-len(right))+right)
+    else:lines.extend([left,right])
+    for y,row in enumerate(grid):
+        tick=y in (0,h//2,h-1)
+        axis=f"{hi-(hi-lo)*y/(h-1):+.2f}" if tick else ""
+        lines.append(axis[-lw:].rjust(lw)+("+" if tick else "|")+"".join(row))
+    lines.extend(axis_rows(first,last,plotw,lw,period))
+    lines.extend(["A . / B , / * overlap. Yahoo Finance","Quoted currency change; may be delayed."])
+    return [x[:width] for x in lines]
 
 def market_picture(data,period,size="full",codec="jpeg"):
-    """Build a bounded raster locally from recorded observations, not the web."""
-    from PIL import Image,ImageDraw
+    """Antialiased, labeled graph of genuine intraday or daily observations."""
+    from PIL import Image,ImageDraw,ImageFont
     from io import BytesIO
-    w,h=(80,60) if size=="tiny" else (320,240) if size=="huge" else (160,120)
-    image=Image.new("RGB",(w,h),"#101a16");draw=ImageDraw.Draw(image)
-    series=comparison_series(*data,period) if len(data)==2 else [period_points(*data[0],period)]
+    tiny=size=="tiny";huge=size=="huge"
+    # Robot36 has a native 320x240 scan. Use it for the full graph rather
+    # than upscaling an already tiny 160x120 text-like bitmap.
+    w,h=(160,120) if tiny and codec=="robot24" else (80,60) if tiny else (320,240)
+    scale=2;W,H=w*scale,h*scale
+    image=Image.new("RGB",(W,H),"#101a16");draw=ImageDraw.Draw(image)
+    series=comparison_series(*data,period,intraday=True) if len(data)==2 else [period_points(*data[0],period,intraday=True)]
     if not series or not all(series):return None
     cols=["#7ffb9c","#ffc969"];xs=[t for pts in series for t,v in pts];ys=[v for pts in series for t,v in pts]
     lo,hi=min(ys),max(ys);first,last=min(xs),max(xs)
-    x0,y0=4,18 if w>=160 else 12; x1,y1=w-5,h-16 if w>=160 else h-9
-    for i in range(5):
-        y=y0+(y1-y0)*i//4;draw.line((x0,y,x1,y),fill="#354b3c")
+    if lo==hi:lo-=max(abs(lo)*.01,.01);hi+=max(abs(hi)*.01,.01)
+    font=ImageFont.load_default(size=(10 if w>=300 else 7 if w>=160 else 5)*scale)
+    titlefont=ImageFont.load_default(size=(12 if w>=300 else 8 if w>=160 else 6)*scale)
+    def tw(text,f=font):return draw.textlength(text,font=f)
+    def compact(value):
+        if len(data)==2:return f"{value:+.1f}%"
+        if abs(value)>=10000:return f"{value/1000:.2f}k"
+        if abs(value)>=100:return f"{value:.0f}"
+        if abs(value)>=1:return f"{value:.2f}"
+        return f"{value:.3g}"
+    ny=5 if w>=300 else 3
+    ylabels=[compact(hi-(hi-lo)*i/(ny-1)) for i in range(ny)]
+    margin=round(max(tw(x) for x in ylabels))+5*scale
+    x0=max(15*scale,margin);x1=W-5*scale
+    y0=(29 if w>=300 else 21 if w>=160 else 11)*scale
+    y1=H-((28 if len(data)==2 else 20) if w>=300 else (23 if len(data)==2 else 13) if w>=160 else 8)*scale
+    symbols=[str(x[0].get("symbol","?")) for x in data]
+    title=symbols[0] if len(symbols)==1 else " vs ".join(symbols)
+    if tw(title,titlefont)>W-6*scale:title=" / ".join(symbols)
+    draw.text((3*scale,1*scale),title,font=titlefont,fill="#eaf7ed")
+    if w>=160:
+        summary=(str(data[0][0].get("currency",""))+" | "+str(len(series[0]))+" observations") if len(data)==1 else "Change (%) | shared observations"
+        draw.text((3*scale,(15 if w>=300 else 10)*scale),summary,font=font,fill="#add8b5")
+    for i,axis in enumerate(ylabels):
+        y=y0+(y1-y0)*i/(ny-1);draw.line((x0,y,x1,y),fill="#354b3c",width=scale)
+        draw.line((x0-2*scale,y,x0,y),fill="#95b5a0",width=scale)
+        draw.text((x0-4*scale-tw(axis),max(0,y-(5 if w>=300 else 3)*scale)),axis,font=font,fill="#dbe9df")
+    ticks=time_ticks(first,last,5 if w>=300 else 3 if w>=160 else 2,period)
+    occupied=[]
+    for frac,label in sorted(ticks,key=lambda x:(x[0] not in (0,1),x[0])):
+        x=x0+(x1-x0)*frac;draw.line((x,y0,x,y1+2*scale),fill="#354b3c",width=scale)
+        L=tw(label);start=max(1*scale,min(W-L-1*scale,x-L/2))
+        if all(start>=b+scale or start+L<=a-scale for a,b in occupied):
+            draw.text((start,y1+3*scale),label,font=font,fill="#dbe9df");occupied.append((start,start+L))
+    draw.line((x0,y0,x0,y1,x1,y1),fill="#95b5a0",width=scale)
     for idx,pts in enumerate(series):
-        coords=[(x0+(x1-x0)*(t-first)/max(1,last-first),y0+(y1-y0)*(hi-v)/(hi-lo or 1)) for t,v in pts]
-        if len(coords)>1:draw.line(coords,fill=cols[idx],width=2 if w>=160 else 1)
-        for x,y in coords:draw.point((x,y),fill=cols[idx])
-    sym=[str(x[0].get("symbol","?")) for x in data]
-    draw.text((3,1),(" vs ".join(sym)+(" / %" if len(sym)>1 else ""))[:w//6],fill=cols[0])
-    draw.text((3,h-14 if w>=160 else h-9),f"{lo:.2f} .. {hi:.2f}"[:w//6],fill="white")
-    out=BytesIO()
-    if codec=="jpeg":image.save(out,format="JPEG",quality=65,optimize=True)
-    else:image.quantize(colors=16 if size=="tiny" else 64).save(out,format="PCX" if codec=="pcx" else "GIF")
-    return out.getvalue()
+        coords=[(x0+(x1-x0)*(t-first)/max(1,last-first),y0+(y1-y0)*(hi-v)/(hi-lo)) for t,v in pts]
+        if len(coords)>1:draw.line(coords,fill=cols[idx],width=(2 if w>=300 else 1)*scale,joint="curve")
+        if len(coords)<25:
+            r=scale if w>=160 else 1
+            for x,y in coords:draw.ellipse((x-r,y-r,x+r,y+r),fill=cols[idx])
+        if len(series)==2 and w>=160:
+            txt=symbols[idx]
+            xx=3*scale if idx==0 else max(3*scale,W-tw(txt)-3*scale)
+            draw.text((xx,H-(13 if w>=300 else 9)*scale),txt,font=font,fill=cols[idx])
+    image=image.resize((w,h),Image.Resampling.LANCZOS)
+    limit=48000 # companion frame cap; preserve native graph resolution
+    target=5000 if tiny else 12000 if not huge else limit
+    # Keep axes and text sharp with an adaptive palette instead of shrinking
+    # the plot. A complex graph can exceed the target but not the wire cap.
+    for quality in ((75,65,50,40) if codec=="jpeg" else (48,32,16,8)):
+        out=BytesIO()
+        if codec=="jpeg":image.save(out,format="JPEG",quality=quality,optimize=True)
+        else:image.quantize(colors=quality).save(out,format="PCX" if codec=="pcx" else "GIF")
+        payload=out.getvalue()
+        if len(payload)<=target:return payload
+    return payload if len(payload)<=limit else None
 
 async def internet_archive(query):
     from retrieval import extract_text,parse_wiby
@@ -404,11 +476,34 @@ async def space_alerts():
         if msg:out.append(Source("SWPC | "+str(alert.get("issue_datetime",""))[:23]+" UTC","https://www.spaceweather.gov/products/alerts-watches-and-warnings",msg[:5000],kind="feed",opened=True))
     return out
 
+COMIC_FEED="https://www.smbc-comics.com/comic/rss"
+_comic_cache={}
 async def comic_search(query):
-    # Curated low-bandwidth image channel, not an unrestricted image upload board.
+    # Curated public comic archive. Fetch only the requested published comic.
+    query=query.strip().lower()
+    if query in ("smbc","smbc latest"):
+        from knowledge import read_feed
+        items=await read_feed(COMIC_FEED)
+        for item in items:
+            item.kind="comic";item.opened=True;item.snippet_only=False
+            item.text=(item.feed_body or item.text or "Comic image from the publisher feed.")+"\n\nSMBC / press i for the comic."
+        return items
+    if query and not query.isdigit() and query not in ("xkcd","latest"):return []
+    number=int(query) if query.isdigit() and len(query)<=6 else 0
+    if number==404:number=403
+    key=number
+    cached=_comic_cache.get(key)
+    if cached and time.monotonic()-cached[0]<600:return cached[1]
     async with web_session() as session:
-        url="https://xkcd.com/"+(query+"/" if query.isdigit() and int(query)>0 else "")+"info.0.json"
+        url="https://xkcd.com/"+(str(number)+"/" if number>0 else "")+"info.0.json"
         raw,_=await fetch(session,url)
     item=json.loads(raw);img=item.get("img","");validate_url(img)
     title=str(item.get("safe_title") or item.get("title","Comic"))
-    return [Source("xkcd / "+title,"https://xkcd.com/"+str(item.get("num",""))+"/",str(item.get("alt",""))[:700],kind="comic",opened=True,images=[(title,img)])]
+    num=int(item.get("num",0));alt=str(item.get("alt",""))[:1000]
+    transcript=str(item.get("transcript") or "").strip()[:3500]
+    body="xkcd #"+str(num)+"\n\n"+alt
+    if transcript:body+="\n\nTranscript:\n"+transcript
+    out=[Source("xkcd / "+title,"https://xkcd.com/"+str(num)+"/",body,kind="comic",opened=True,images=[(title,img)])]
+    if len(_comic_cache)>=48:_comic_cache.pop(next(iter(_comic_cache)))
+    _comic_cache[key]=(time.monotonic(),out)
+    return out

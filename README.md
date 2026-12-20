@@ -1,6 +1,6 @@
 # Wikipedia Live Telnet
 
-**WIKI TELNET NIC 1.2.1**
+**WIKI TELNET NIC 1.2.2**
 
 An Internet information service for vintage computers, homebrew terminals and
 modern Telnet clients. Inspired by the academic information networks of
@@ -39,7 +39,7 @@ access check.
 | `:pubmed artefin` | PubMed citations, abstracts and accessible full text |
 | `:arxiv physics`, `:learn` | Preprints or introductory science topics |
 | `:paper 30853893` | Open a PMID, PMCID or arXiv record |
-| `:doi 10.1371/journal.pone.0087974` | Find open-access versions of a paper |
+| `:doi 10.1371/journal.pone.0087974`, `:oa paper title` | Find open-access versions of a paper |
 | `:pdf https://arxiv.org/pdf/1706.03762` | Extract text from a public PDF |
 | `:market NVDA`, `:market BTC in EUR`, `:market BTC vs gold` | ASCII and image charts |
 | `:quotes` | Choose a market symbol |
@@ -48,7 +48,7 @@ access check.
 | `:wiby modem` | Search the small web |
 | `:learn AGI` | Study station: tutorials, research, preprints, news |
 | `:wire` | Live network and science dispatches |
-| `:board`, `:exchange`, `:memes` | Bulletin network, classified exchanges, and comics |
+| `:board`, `:exchange`, `:comics` | Bulletin network, classified exchanges, and comics |
 | `:kiwix computer science` | Optional offline archive catalog |
 | `:ai What is a Turing machine?` | Ask the research assistant |
 | `:image URL` | Monochrome image preview |
@@ -237,10 +237,9 @@ GPLv3. Contributions and improvements welcome.
   related coverage, or archive. Not every publisher can be accessed by an
   automated text browser. Paywalls and interactive consent are not bypassed.
 - `:board` and `:exchange`: global, regional, country and local aggregate
-  views. For example `:exchange DE:berlin` is a local classified board;
+  views. For example `:exchange DE:rhine-ruhr` is an area classified board;
   `:exchange DE` aggregates the country's local and country boards.
-  Post useful, professional announcements. AI checks the text before
-  publication; if the provider is unavailable, basic local tone checks are used. The filter can make mistakes. The board does not require a human moderation queue. Exchange ads indicate an offer,
+  Post announcements and ordinary offers. Obvious spam and private contact details are rejected; only suspicious affiliate/link-spam candidates are sent to the AI. Ordinary trades are not AI-gated. The board does not require a human moderation queue. Exchange ads indicate an offer,
   wanted item and proposed public meeting place. Do not enter private
   addresses, personal identifiers or account information. No transactions
   or payments are processed by the service.
@@ -249,13 +248,44 @@ GPLv3. Contributions and improvements welcome.
   a post, and finish with an empty line. The image is re-encoded in the
   isolated media worker, stripping metadata; it appears with the post.
   Open the post, press i, then f/t/g to send it. There is no human approval
-  queue. The AI checks post text, not the pixels.
+  queue. The spam classifier checks suspicious text, not the pixels.
 - Optional local IP geography: mount a DB-IP City Lite MMDB at
   `/data/geo.mmdb` (or set `BOARD_GEO_DB`). The location is only an
   approximate board suggestion. The app does not save raw user IPs in the
   board; choosing a board makes that location part of a public post.
   IP geolocation data by [DB-IP](https://db-ip.com), CC BY 4.0.
-  Missing data falls back to manually selecting a country or city.
+  Missing data falls back to manually selecting a country or area.
 - [SIP voice-line lab](tools/sip/README.md): authentic SSTV WAV files and
-  authenticated local test extensions for actual voice hardware. This
-  is not a full hardware dial-up modem bridge.
+  authenticated local test extensions for actual voice hardware. The separate 1.2.2 modem bridge supports 300-baud data.
+
+## NIC 1.2.2 retrieval and dial-in
+
+- `:oa paper title` searches open-access literature indexes. `:oa DOI`
+  or `:doi DOI` checks Europe PMC, OpenAlex, Semantic Scholar, optional
+  Unpaywall, and Crossref in parallel, with accessible PDF/repository
+  links first. The gateway does not bypass paywalls or require a paid
+  model to retrieve a paper.
+- `:feed URL` accepts RSS, Atom, JSON Feed, and publisher homepages that
+  advertise a feed. Native feed paragraphs and links are retained.
+  If publisher retrieval fails, the reader offers original links,
+  matching alternate coverage, and an archive link where appropriate.
+  Excerpts remain clearly labeled.
+- [Private 300-baud dial-in lab](tools/sip/README.md): actual Bell 103
+  and V.21 audio modulation through Asterisk, separately from the public
+  Telnet/Web gateway. Physical modem/ATA interoperability still needs
+  validation. Robot SSTV voice test extensions remain available on
+  separate calls.
+
+- Area boards group neighbouring cities into practical catchments (for
+  example, Duisburg, Essen, Oberhausen and Düsseldorf share Rhine-Ruhr).
+  Legacy city posts remain readable through the area. Elsewhere the
+  geo database's state/province is suggested instead of a city. Normal
+  barter/cash offers and casual announcements bypass AI classification.
+- The compact ASCII market graph includes ticks along both axes and
+  distinct connected A/B line characters. Short-period HQ graphs use
+  actual intraday observations where available (hourly history, five-minute
+  daily session); six-month charts use daily observations. No invented
+  spline or interpolated market prices are presented as actual readings.
+- `:comics` browses the xkcd archive by number, previous/next, or random
+  and includes the native SMBC feed; `:memes` remains a compatibility alias.
+  `i` previews and `f/t/g` transmit the current comic picture.

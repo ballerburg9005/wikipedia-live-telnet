@@ -219,8 +219,11 @@ hop but does not make a direct external Telnet session encrypted.
 - PDFs are limited to 8 MiB, 40 pages and 100,000 text characters. Poppler
   and Pillow run in a separate resource-limited worker. No OCR is
   implemented; extraction/reflow cannot recover every mathematical glyph
-  or table. DOI discovery uses Europe PMC/OpenAlex with Crossref fallback;
-  `OPENALEX_API_KEY` may be set for larger quotas.
+  or table. DOI discovery checks Europe PMC, OpenAlex, Semantic Scholar, and Crossref
+  in parallel. Set `OPENALEX_API_KEY` for larger quotas, and optional
+  `UNPAYWALL_EMAIL` to enable Unpaywall with your own contact address.
+  `:oa title` searches open-access literature. Publisher PDF links from
+  Crossref are explicitly labeled as potentially restricted.
 - The arithmetic CAPTCHA only impedes simple random-input or copy-and-paste
   bots; it is not a security boundary. It allows two attempts.
 
@@ -276,8 +279,7 @@ modem or screen emulator). Osborne reference: [Osborne 1 Technical Manual
 
 The gateway persists board/Exchange posts and re-encoded attachments in
 `/data/board.db`. The usual data volume must survive container replacement.
-AI checks prospective post text, not image pixels; images have no manual
-moderation queue. On a free provider outage local tone checks continue to apply.
+Only plausible affiliate/link spam is sent to the AI classifier; images have no manual moderation queue. Ordinary posts and trades pass local format/privacy/obvious spam checks without spending model calls.
 Optional operator deletion/inspection is available through
 `tools/board_admin.py`. Never publish private information in board messages.
 
@@ -285,10 +287,19 @@ An optional DB-IP City Lite MMDB at `/data/geo.mmdb` supplies approximate
 geographic board suggestions. Keep it up to date (CC BY 4.0, DB-IP attribution).
 Do not forward or store raw visitor addresses in the board. The web bridge
 passes only a coarse board preference to the gateway. Without the database,
-users may select a country or city manually.
+users may select a country or area manually. Metro catchments collect legacy neighbouring city posts; when no metro match exists the geo database's subdivision is suggested.
 
 `AI_MODEL_CALLS_PER_DAY` sets the local request ceiling (upstream account
 limits still apply). Configure only free model routes if using a free
 deployment; the system does not automatically make paid model requests.
 The SIP voice line is an optional separate lab, not a component of the
 production Telnet gateway.
+
+## NIC 1.2.2 optional dial-in
+
+The [dial-in lab](../tools/sip/README.md) runs Asterisk and a separate
+resource-limited SpanDSP bridge on a private Docker network. Bell 103
+and V.21 both use actual 300-baud full-duplex audio (8N1 by default).
+Keep the modem's AudioSocket ports private and keep the existing SIP
+lab on loopback or a trusted test network. Do not mount the AI key,
+guestbook database or Docker socket into the modem container.

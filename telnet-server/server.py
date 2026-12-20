@@ -861,7 +861,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
     mode, term = route_query(query)
     if mode is None and (symbol:=market_query(query)):
         return await show_market(writer,reader,symbol,line_width,page_size)
-    status = {"pdf":"Extracting public PDF...", "doi":"Looking for accessible paper records...", "pubmed":"Searching PubMed...", "science":"Searching science indexes...",
+    status = {"pdf":"Extracting public PDF...", "doi":"Looking for accessible paper records...", "pubmed":"Searching PubMed...", "science":"Searching science indexes...", "oa":"Searching open-access literature...",
               "arxiv":"Searching arXiv...", "feed":"Loading feed...", "paper":"Loading paper...",
               "fulltext":"Loading open-access full text...", "news":"Searching news..."}.get(mode,"Searching web...")
     writer.finish_line()
@@ -878,7 +878,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
     quote_data=await quote_task if quote_task else None
     # An asset chart remains discoverable even if the quote service is temporarily down.
     if not sources and not hint:
-        if mode in ("pubmed","science","arxiv","paper","arxiv-id"):
+        if mode in ("pubmed","science","oa","arxiv","paper","arxiv-id"):
             writer.write("No matching records returned (or index unavailable). Try fewer terms.\r\n")
         else:
             writer.write("No matching records returned. Try fewer search terms, :library or a direct URL.\r\n")
@@ -995,11 +995,11 @@ HOME_LINES=[
     "REFERENCE  Type any topic (Wikipedia)",
     "DISPATCH   :brief  :news  :feeds  :wire",
     "SCIENCE    :science  :pubmed  :arxiv",
-    "DOCUMENTS  :paper  :doi  :pdf",
+    "DOCUMENTS  :paper  :doi  :oa  :pdf",
     "LIBRARY    :library  :archive  :learn",
     "MARKETS    :market  :quotes",
     "NETWORK    :web  :wiby  :ai  :pictures",
-    "COMMUNITY  :board  :exchange  :memes",
+    "COMMUNITY  :board  :exchange  :comics",
     "CONSOLE    :term  :history  :morehelp  :quit",
 ]
 LEARN_TOPICS=["AGI","Physics","Chemistry","Biology","Astronomy","Mathematics","Earth science","Computer science","Scientific method","Statistics","History of science"]
@@ -1545,6 +1545,66 @@ async def show_market(writer,reader,query,width,page_size):
             continue
         return result is True
 
+async def show_comics(conf,writer,reader,query,width,page_size):
+    from stations import comic_search
+    term=query.strip().lower()
+    if not term:
+        selected=await select_option(["xkcd archive / latest", "SMBC / latest feed", "xkcd / random comic", "xkcd / enter comic number"],writer,reader,page_size,"Picture & comic archives")
+        if not isinstance(selected,int):return selected=="superquit"
+        if selected==1:term="smbc"
+        elif selected==2:term="random"
+        elif selected==3:
+            writer.write("xkcd number: ");await writer.drain();term=(await read_line_custom(writer,reader)).strip()
+            if not term.isdigit():return False
+        else:term="xkcd"
+    if term not in ("xkcd","latest","random","smbc") and not (term.isdigit() and len(term)<=6):
+        writer.write("Use :comics, :comics 123, :comics random or :comics smbc.\r\n");await writer.drain();return False
+    async def load(q):
+        try:return await asyncio.wait_for(comic_search(q),10)
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError):return []
+    # SMBC entries are a native publisher feed. Keep the last selected
+    # comic and allow moving among the fetched strip list.
+    feed=term=="smbc";items=await load("smbc" if feed else "" if term in ("xkcd","latest","random") else term)
+    if not items:
+        writer.write("Comic source unavailable.\r\n");await writer.drain();return False
+    index=0
+    if feed:
+        selection=await select_option([x.title for x in items],writer,reader,page_size,"SMBC / recent comics")
+        if not isinstance(selection,int):return selection=="superquit"
+        index=selection
+    else:
+        latest=items[0]
+        if term=="random":
+            maximum=int(latest.url.rstrip("/").rsplit("/",1)[1])
+            items=await load(str(secrets.randbelow(maximum)+1)) or items
+    while True:
+        source=items[index];state={}
+        lines=wrap_block_of_text([source.title,"",*source.text.splitlines()],width,writer.encoding)
+        keys={"p":"previous","n":"next","i":"picture"}
+        if not feed:keys["z"]="random"
+        if writer.picture_mode!="off":keys.update({"f":"frame","t":"tiny","g":"huge"})
+        action=await paginate(lines,writer,reader,page_size,enter_label="back",state=state,
+            extra_keys=keys,extra_hint="p/n:comic i:pic"+(" z:random" if not feed else "")+(" f/t/g:send" if "f" in keys else ""))
+        if action in ("picture","frame","tiny","huge"):
+            if source.images:
+                if await show_picture(writer,reader,source.images[0][1],width,page_size,send=action!="picture",tiny=action=="tiny",huge=action=="huge",label=source.title):return True
+            continue
+        if action not in ("previous","next","random"):return action is True
+        if feed:
+            index=(index+(1 if action=="previous" else -1))%len(items);continue
+        current=int(source.url.rstrip("/").rsplit("/",1)[1])
+        if action=="random":
+            most_recent=await load("")
+            if not most_recent:continue
+            maximum=int(most_recent[0].url.rstrip("/").rsplit("/",1)[1]);target=secrets.randbelow(maximum)+1
+        else:target=current+(-1 if action=="previous" else 1)
+        if target==404:target+=(-1 if action=="previous" else 1)
+        if target<1:continue
+        next_items=await load(str(target))
+        if next_items:items=next_items;index=0
+        else:
+            writer.write("No comic at that number.\r\n");await writer.drain()
+
 async def show_library(conf,writer,reader,query,width,page_size):
     selected=0
     while True:
@@ -1670,17 +1730,18 @@ MORE_HELP={
     "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Arrow keys work where supported.",
     "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
     "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. A comparison shows percentage change over common observations, in quoted currencies. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart.",
-    "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi searches available copies; :pdf public URL extracts text, i lists pages.",
+    "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
-    "feeds":"Use :feeds to choose an index; :feed URL opens RSS or Atom. :brief opens dispatches;  :wire opens network and research dispatches. Excerpts do not imply access to entire articles.",
+    "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches. Excerpts do not imply access to entire articles.",
     "pictures":"At login select none, companion or capture with jpeg/gif/pcx/robot36. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio.",
-    "board":"Read :board or :board global, :board EU, :board DE, :board DE:berlin. Global/region/country aggregate narrower boards. Posting to a local board reveals its name, not your IP. Posts are public and sent to the AI moderation provider. Useful professional information only. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally and published with the post.",
+    "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally and published with the post.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
-    "memes":"Use :memes for a science/technology comic or :memes 123 for a numbered xkcd comic. Press i to see or send its image. :guestbook opens the older guestbook."
+    "comics":"Use :comics to choose xkcd or Saturday Morning Breakfast Cereal. :comics 123 jumps to an xkcd comic, p/n previous/next, z random, i preview, f/t/g transmit. :guestbook opens the older guestbook."
 }
 
 async def show_morehelp(writer,reader,query,width,page_size):
     key=query.lower().lstrip(":")
+    if key=="memes":key="comics"
     if key in MORE_HELP:
         return await paginate(wrap_block_of_text([key.upper(),MORE_HELP[key]],width),writer,reader,page_size,enter_label="back")
     selected=0
@@ -1716,7 +1777,7 @@ async def show_situation(conf,writer,reader,width,page_size):
 async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
     key=board.board_key(query) if query else None
     if query and not key:
-        writer.write("Use :board global, :board EU, :board US, or :board DE:city.\r\n");await writer.drain();return False
+        writer.write("Use :board global, :board EU, :board US, or :board DE:rhine-ruhr.\r\n");await writer.drain();return False
     if not key:
         hint=getattr(writer,"board_hint","")
         if not hint:
@@ -1729,13 +1790,13 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
             for reg,countries in board.REGIONS.items():
                 if country in countries:choices.append((reg+" (regional aggregate)","region:"+reg))
             choices.append((country+" (country aggregate)","country:"+country))
-            if ":" in hint:choices.append(("Suggested local board: "+hint,"local:"+hint))
-        choices.extend([("EU aggregate","region:EU"),("North America aggregate","region:NORTH-AMERICA"),("Choose country / local board",None)])
+            if ":" in hint:choices.append(("Suggested area board: "+hint,"local:"+hint))
+        choices.extend([("EU aggregate","region:EU"),("North America aggregate","region:NORTH-AMERICA"),("Choose country / area board",None)])
         selected=await select_option([x[0] for x in choices],writer,reader,page_size,"Bulletin network"+(" / Geo by DB-IP" if hint else ""))
         if not isinstance(selected,int):return selected=="superquit"
         key=choices[selected][1]
         if not key:
-            writer.write("Country code or country:city (e.g. DE:berlin): ");await writer.drain()
+            writer.write("Country code or country:area (e.g. DE:rhine-ruhr): ");await writer.drain()
             key=board.board_key(await read_line_custom(writer,reader))
             if not key:return False
     if exchange:key="exchange:"+key
@@ -1743,7 +1804,7 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
         now=asyncio.get_running_loop().time()
         if now-getattr(writer,"board_last_submit",-1000)<45:
             writer.write("Please wait before another submission.\r\n");await writer.drain();return
-        writer.write("Public board: "+key+" / messages checked by AI. No personal details.\r\nTitle: ");await writer.drain()
+        writer.write("Public board: "+key+" / spam check. No personal details.\r\nTitle: ");await writer.drain()
         title=(await read_line_custom(writer,reader)).strip()
         if not title:return
         if exchange:
@@ -1754,7 +1815,9 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
                 if not value and prompt!="Details":return
                 fields.append(prompt+": "+value)
             body=" | ".join(fields)
-            if re.search(r"\b(?:firearm|ammunition|explosive|stolen goods|controlled substance)\b",body,re.I):
+            # Inspect the offered/wanted items, not innocent explanatory
+            # text such as "no weapons" in the meeting instructions.
+            if any(re.search(r"\b(?:firearms?|ammunition|explosives?|stolen goods|controlled substances?)\b",field,re.I) for field in fields[:2]):
                 writer.write("Only lawful ordinary goods may be exchanged.\r\n");await writer.drain();return
         else:
             writer.write("Message (one line, Enter to submit; empty cancels): ");await writer.drain()
@@ -1765,7 +1828,7 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
         verdict=await board.moderate(conf["RESEARCH"].config,title,body,exchange=exchange)
         if verdict in ("accept","unavailable"):
             if verdict=="unavailable":
-                writer.write("AI unavailable; basic tone checks passed.\r\n");await writer.drain()
+                writer.write("AI unavailable; basic spam checks passed.\r\n");await writer.drain()
             writer.write("Attach a picture? (y/N; base64 JPEG, max 12 KB): ");await writer.drain()
             answer=(await read_line_custom(writer,reader)).strip().lower()
             jpeg=None
@@ -1924,18 +1987,20 @@ async def run_shell(reader, writer):
                     # Browser bridge supplies only a coarse optional preference, never an IP.
                     loc=cmd.partition(" ")[2].strip()
                     if board.board_key(loc):writer.board_hint=loc
-                elif c in (":archive",":wiby",":memes"):
+                elif c in (":comics",":memes"):
+                    await show_comics(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
+                elif c in (":archive",":wiby"):
                     term=cmd.partition(" ")[2].strip()
-                    if not term and c!=":memes":
+                    if not term:
                         writer.write(("Archive query or website URL" if c==":archive" else "Small-web query")+": ");await writer.drain()
                         term=(await read_line_custom(writer,reader)).strip()
-                    if term or c==":memes":await browse_web(CONF,writer,reader,c+(" "+term if term else ""),article_width,page_size)
-                elif c in (":web",":news",":pubmed",":science",":papers",":arxiv",":paper",":feed",":pdf",":doi"):
+                    if term:await browse_web(CONF,writer,reader,c+(" "+term if term else ""),article_width,page_size)
+                elif c in (":web",":news",":pubmed",":science",":papers",":arxiv",":paper",":feed",":pdf",":doi",":oa"):
                     query = cmd.partition(" ")[2].strip()
                     mode, term = route_query(query) if c==":web" else (None,query)
                     if not query or (mode in ("pubmed","arxiv") and not term):
                         request={"pubmed":"PubMed literature query", "arxiv":"arXiv query"}.get(mode,
-                            {":web":"Web search or URL",":news":"News topic",":pubmed":"PubMed literature query",":science":"Science literature query",":papers":"Science literature query",":arxiv":"arXiv query",":paper":"PMID, PMCID or arXiv ID",":feed":"RSS/Atom URL",":pdf":"Public PDF URL",":doi":"DOI"}[c])
+                            {":web":"Web search or URL",":news":"News topic",":pubmed":"PubMed literature query",":science":"Science literature query",":papers":"Science literature query",":arxiv":"arXiv query",":paper":"PMID, PMCID or arXiv ID",":feed":"RSS/Atom URL",":pdf":"Public PDF URL",":doi":"DOI",":oa":"DOI or research paper title"}[c])
                         writer.write(request+": ")
                         await writer.drain()
                         entered=(await read_line_custom(writer, reader)).strip()
@@ -1983,7 +2048,10 @@ async def run_shell(reader, writer):
                         continue
                     shell_mode = "wiki"
                 elif c == ":help":
-                    await paginate(wrap_block_of_text(HOME_LINES+["",":pictures companion [jpeg|gif|pcx|robot36]; off disables frames.",":morehelp pictures for graphics instructions."],article_width),writer,reader,page_size,enter_label="back")
+                    writer.finish_line()
+                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [jpeg|gif|pcx|robot36]; off disables frames.",":morehelp pictures for graphics instructions."],article_width):
+                        writer.write(line+"\r\n")
+                    await writer.drain()
                 elif c==":morehelp":
                     await show_morehelp(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 else:

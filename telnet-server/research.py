@@ -320,12 +320,12 @@ class ResearchService:
             raise ProviderError("Research service busy. Try again later.")
         async with self.slots:
             try:
-                if mode in ("pubmed","science","arxiv","paper","arxiv-id"):
+                if mode in ("pubmed","science","oa","arxiv","paper","arxiv-id"):
                     return await asyncio.wait_for(science_search(mode,term), 28)
                 if mode == "fulltext":
                     return await asyncio.wait_for(open_fulltext(term), 18)
                 from stations import internet_archive,archive_text,wiby_search,space_alerts,comic_search
-                for command,fn in ((":archive",internet_archive),(":ia-text",archive_text),(":wiby",wiby_search),(":memes",comic_search)):
+                for command,fn in ((":archive",internet_archive),(":ia-text",archive_text),(":wiby",wiby_search),(":comics",comic_search),(":memes",comic_search)):
                     if query==command or query.startswith(command+" "):
                         return await asyncio.wait_for(fn(query.partition(" ")[2].strip()),24)
                 if query==":spacealerts":
@@ -339,7 +339,7 @@ class ResearchService:
                 if mode == "doi":
                     return await asyncio.wait_for(doi_lookup(term),18)
                 if mode == "feed":
-                    return await asyncio.wait_for(read_feed(term), 12)
+                    return await asyncio.wait_for(read_feed(term), 18)
                 if mode == "news":
                     query = term + " news"
                 sources = await asyncio.wait_for(retrieve(query), 30)

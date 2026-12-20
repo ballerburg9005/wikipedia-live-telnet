@@ -89,7 +89,7 @@ async def fetch(session, url, params=None):
                 url = urljoin(str(response.url), response.headers.get("Location", ""))
                 continue
             response.raise_for_status()
-            if response.content_type not in ("text/html", "text/plain", "application/xhtml+xml", "application/json", "application/rss+xml", "application/atom+xml", "application/xml", "text/xml"):
+            if response.content_type not in ("text/html", "text/plain", "application/xhtml+xml", "application/json", "application/rss+xml", "application/atom+xml", "application/rdf+xml", "application/feed+json", "text/rss+xml", "application/xml", "text/xml"):
                 raise ValueError("Unsupported content type")
             data = bytearray()
             async for chunk in response.content.iter_chunked(8192):
@@ -301,8 +301,66 @@ def relevance(source, query):
         return 0
     return 4*len(terms & title) + matches
 
+def feed_content(raw, base):
+    """Readable paragraphs and links supplied by the feed itself, not fetched elsewhere."""
+    soup = BeautifulSoup(raw or "", "html.parser")
+    for tag in soup(["script", "style", "noscript", "iframe", "form"]):
+        tag.decompose()
+    lines = [" ".join(x.split()) for x in soup.get_text("\n", strip=True).splitlines()]
+    # Inline markup is often used within a paragraph; keep it together.
+    paras = [" ".join(p.get_text(" ", strip=True).split()) for p in soup.find_all(["p", "h2", "h3", "li", "blockquote"]) if not p.find_parent(["p", "li", "blockquote"])]
+    result = "\n\n".join(re.sub(r"\s+([,.;!?])",r"\1",x) for x in (paras or lines) if x)[:18000]
+    links = []
+    for a in soup.select("a[href]")[:50]:
+        title = " ".join(a.get_text(" ", strip=True).split())
+        url = urljoin(base, a["href"])
+        try: validate_url(url)
+        except (ValueError,TypeError): continue
+        if title and all(u != url for _,u in links):
+            links.append((title[:120],url))
+        if len(links)>=10: break
+    return result,links
+
+def feed_images(raw,base):
+    if not raw or "<img" not in raw.lower():return []
+    out=[]
+    for img in BeautifulSoup(raw,"html.parser").select("img[src]")[:20]:
+        url=urljoin(base,img.get("src",""))
+        try:validate_url(url)
+        except (ValueError,TypeError):continue
+        if any(x in url.lower() for x in ("logo","avatar","pixel","spacer","feedburner")) or any(u==url for _,u in out):continue
+        out.append((str(img.get("alt") or "Publisher image")[:120],url))
+        if len(out)>=8:break
+    return out
+
+def parse_json_feed(raw, base="", limit=MAX_CANDIDATES):
+    try: data=json.loads(raw)
+    except (ValueError,TypeError):return []
+    if not isinstance(data,dict) or not str(data.get("version","")).startswith("https://jsonfeed.org/version/"):return []
+    result=[];seen=set()
+    for item in (data.get("items") or [])[:limit*2]:
+        if not isinstance(item,dict):continue
+        url=urljoin(base,item.get("url") or item.get("external_url") or "")
+        try:validate_url(url)
+        except (ValueError,TypeError):continue
+        if url==base or url in seen:continue
+        body,links=feed_content(item.get("content_html") or item.get("content_text") or item.get("summary") or "",url)
+        title=" ".join(str(item.get("title") or "").split())[:300] or body[:120]
+        if not title:continue
+        seen.add(url)
+        result.append(Source(title,url,str(item.get("summary") or body or title)[:1500],
+            links=[("Open source URL",url)]+[(l,u) for l,u in links if u!=url],
+            published=str(item.get("date_published") or item.get("date_modified") or "")[:80],
+            snippet_only=True,publisher=str(data.get("title") or urlsplit(url).hostname or "")[:100],
+            publisher_url=data.get("home_page_url") or base,kind="feed",feed_body=body,
+            images=feed_images(item.get("content_html") or "",url)))
+        if len(result)>=limit:break
+    return result
+
 def parse_feed(raw, base="", limit=MAX_CANDIDATES):
     """RSS 2, RSS 1 and Atom; retain complete items in bounded/truncated feeds."""
+    if raw.lstrip().startswith("{"):
+        return parse_json_feed(raw,base,limit)
     if re.search(r"<!DOCTYPE|<!ENTITY", raw, re.I):
         return []
     def local(tag):
@@ -340,8 +398,15 @@ def parse_feed(raw, base="", limit=MAX_CANDIDATES):
                 if not label or not url or url==base or url in seen:
                     continue
                 seen.add(url)
-                snippet=cleaned(child_text("description") or child_text("summary"),1500)
-                body=cleaned(child_text("encoded") or child_text("content"),18000)
+                summary=child_text("description") or child_text("summary")
+                snippet=cleaned(summary,1500)
+                content=child_text("encoded") or child_text("content")
+                body,embedded=feed_content(content or summary,url)
+                # Only a native publisher feed's summary qualifies as that
+                # publisher's supplied text. Search RSS descriptions are excerpts.
+                same_host=bool(base and (urlsplit(base).hostname or "").removeprefix("www.")==(urlsplit(url).hostname or "").removeprefix("www."))
+                if not content and not same_host or (urlsplit(url).hostname or "")=="news.google.com":
+                    body=""
                 date=child_text("pubdate") or child_text("published") or child_text("updated")
                 source=children.get("source")
                 publisher=child_text("source") or (urlsplit(base).hostname or "" if base else "")
@@ -354,8 +419,8 @@ def parse_feed(raw, base="", limit=MAX_CANDIDATES):
                 if not publisher_url and base:
                     pp=urlsplit(base)
                     publisher_url=f"{pp.scheme}://{pp.netloc}/"
-                results.append(Source(label,url,snippet or body[:700] or label,links=[("Open source URL",url)],published=date[:80],
-                                      snippet_only=True,publisher=publisher[:100],publisher_url=publisher_url,kind="feed",feed_body=body))
+                results.append(Source(label,url,snippet or body[:700] or label,links=[("Open source URL",url)]+[(l,u) for l,u in embedded if u!=url],published=date[:80],
+                                      snippet_only=True,publisher=publisher[:100],publisher_url=publisher_url,kind="feed",feed_body=body,images=feed_images(content or summary,url)))
                 if len(results)>=limit:
                     return results
                 item.clear()
@@ -371,12 +436,9 @@ def deduplicate(sources, query, news=False):
         score = relevance(s, query)
         if score: score += s.priority
         if news and s.published:
-            try:
-                age = (datetime.now(timezone.utc)-parsedate_to_datetime(s.published)).total_seconds()/86400
-                if 0 <= age <= 7:
-                    score += 2
-            except (TypeError, ValueError, OverflowError):
-                pass
+            date=publication_date(s.published)
+            if date and 0 <= (datetime.now(timezone.utc)-date).total_seconds()/86400 <= 7:
+                score += 2
         if not s.snippet_only:
             score += 2
         if news and not (query_terms(query) & {"market","size","forecast","stock","investment","business"}):
@@ -392,12 +454,9 @@ def deduplicate(sources, query, news=False):
         if not s.title or not relevance(s, query) or generic_page(s.url, s.title):
             continue
         if news and s.published and not re.search(r"\b(?:19|20)\d{2}\b", query):
-            try:
-                age = (datetime.now(timezone.utc)-parsedate_to_datetime(s.published)).total_seconds()/86400
-                if age > 30 or age < -2:
-                    continue
-            except (TypeError, ValueError, OverflowError):
-                pass
+            date=publication_date(s.published)
+            if date and not -2 <= (datetime.now(timezone.utc)-date).total_seconds()/86400 <= 30:
+                continue
         p = urlsplit(s.url)
         key = (p.hostname, p.path.rstrip("/"))
         # Opaque query-only documents can have distinct IDs.
@@ -460,9 +519,14 @@ async def retrieve(query):
                 return source
             try:
                 html, final = await fetch(session, source.url)
+                if direct and re.match(r"\s*(?:<\?xml[^>]*>\s*)?<(?:rss|feed|rdf:RDF)\b",html,re.I):
+                    feed_entries=parse_feed(html,final,limit=20)
+                    if feed_entries:
+                        return Source("Feed index",final,"Select an entry from the links below.",
+                                      [(entry.title,entry.url) for entry in feed_entries],opened=True)
                 title, body = await asyncio.to_thread(extract_text, html, "", 18000)
                 candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
-                if not body or generic_page(final, title, body) or (not direct and urlsplit(final).hostname == "news.google.com"):
+                if not body or generic_page(final, title, body) or urlsplit(final).hostname == "news.google.com" or re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
                     return source if not direct else None
                 if not direct and not relevance(candidate, query):
                     # Redirected to an unrelated article (rather than an
@@ -570,7 +634,7 @@ async def retrieve_evidence(question, history=()):
         query=" ".join(query.split())+" news"
     from knowledge import route_query, science_search
     mode, term = route_query(query)
-    if mode in ("pubmed","arxiv","science","paper","arxiv-id") and term:
+    if mode in ("pubmed","arxiv","science","oa","paper","arxiv-id") and term:
         return (await science_search(mode,term))[:4]
     if re.search(r"https?://", query):
         return await retrieve(query)

@@ -46,8 +46,8 @@ class NewFeatures(unittest.TestCase):
             self.assertEqual(len(board.list_posts("exchange:country:DE")),1)
             self.assertEqual(board.get_image(ident),img.getvalue())
             self.assertEqual(len(board.list_posts("global")),2)
-            self.assertFalse(board.precheck("hiiii!!!","hiiii!!! I just want to say hello"))
-            self.assertFalse(board.precheck("spam offer","Buy this amazing shit for money now"))
+            self.assertTrue(board.precheck("hiiii!!!","hiiii!!! I just want to say hello"))
+            self.assertFalse(board.precheck("spam offer","Buy cheap Viagra online"))
             self.assertTrue(board.precheck("Radio test","A helpful report on radio conditions."))
             self.assertFalse(board.precheck("Contact details","Please contact me at someone@example.com about the offer."))
     def test_modes(self):
