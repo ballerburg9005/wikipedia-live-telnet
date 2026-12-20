@@ -40,8 +40,8 @@ else:
         small=sys.argv[1].startswith('image-tiny')
         huge=sys.argv[1].startswith('image-huge')
         codec=sys.argv[1].rsplit('-',1)[-1]
-        if codec not in ('gif','pcx','robot36'):codec='jpeg'
-        im.thumbnail((80,60) if small else ((320,240) if huge else (160,120)))
+        if codec not in ('gif','pcx','robot24','robot36','robot72'):codec='jpeg'
+        im.thumbnail((160,120) if small and codec.startswith("robot") else (80,60) if small else ((320,240) if huge else (160,120)))
         out=io.BytesIO()
         if codec=='jpeg': im.save(out,format='JPEG',quality=30 if small else (60 if huge else 45),optimize=True)
         else: im.quantize(colors=16 if small else (128 if huge else 64)).save(out,format='PCX' if codec=='pcx' else 'GIF')

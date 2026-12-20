@@ -41,7 +41,7 @@ class FrameFilter:
                 output(self.pending[:start]);self.pending=self.pending[start:];self.in_frame=True
             newline=self.pending.find(b'\n')
             if newline<0 and len(self.pending)<=110:break
-            header=re.fullmatch(rb'BEGIN RNET-(JPEG|GIF|PCX|R36) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
+            header=re.fullmatch(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
             if not header:
                 output(self.pending[:len(prefix)]);self.pending=self.pending[len(prefix):];self.in_frame=False;continue
             end_marker=b'END RNET-'+header[1]
@@ -85,7 +85,7 @@ class PictureStore:
 
     def new(self,jpeg,want_audio,codec="jpeg"):
         payload=jpeg
-        mime={"jpeg":"image/jpeg","gif":"image/gif","robot36":"image/gif","pcx":"image/png"}[codec]
+        mime={"jpeg":"image/jpeg","gif":"image/gif","robot24":"image/gif","robot36":"image/gif","robot72":"image/gif","pcx":"image/png"}[codec]
         note=""
         if codec=="pcx":
             try:
@@ -148,15 +148,23 @@ async def run_proxy(remote,remote_port,listen_port,monitor_port,want_audio):
     httpd=ThreadingHTTPServer(('127.0.0.1',monitor_port),monitor_handler(store))
     threading.Thread(target=httpd.serve_forever,daemon=True).start()
 
-    def make_audio(jpeg):
+    def make_audio(jpeg,codec):
         with TemporaryDirectory(prefix='rnet-') as tmp:
-            target=Path(tmp)/'station.wav';robot36_wav(jpeg,target);return target.read_bytes()
+            target=Path(tmp)/'station.wav'
+            if codec in ("robot24","robot36","robot72"):
+                import wave
+                from sstv_tx import RATE,encode_frame
+                pcm=encode_frame(jpeg,"Robot"+codec[-2:])
+                with wave.open(str(target),"wb") as w:
+                    w.setnchannels(1);w.setsampwidth(2);w.setframerate(RATE);w.writeframes(pcm)
+            else:robot36_wav(jpeg,target)
+            return target.read_bytes()
 
     async def audio_convert():
         nonlocal audio_pending
         while audio_pending:
-            jpeg,seq=audio_pending;audio_pending=None
-            try:wav=await asyncio.to_thread(make_audio,jpeg)
+            jpeg,seq,codec=audio_pending;audio_pending=None
+            try:wav=await asyncio.to_thread(make_audio,jpeg,codec)
             except Exception:wav=None
             store.audio(seq,wav)
 
@@ -185,12 +193,12 @@ async def run_proxy(remote,remote_port,listen_port,monitor_port,want_audio):
                     visible,pictures=filt.feed(data)
                     if visible:writer.write(visible);await writer.drain()
                     for codec,jpeg in pictures:
-                        audio_enabled=want_audio or codec=="robot36"
+                        audio_enabled=want_audio or codec in ("robot24","robot36","robot72")
                         seq=await asyncio.to_thread(store.new,jpeg,audio_enabled,codec)
                         if audio_enabled:
                             # At most one encoding thread; replace queued work
                             # with the latest frame, not an unbounded backlog.
-                            audio_pending=(jpeg,seq)
+                            audio_pending=(jpeg,seq,codec)
                             if audio_task is None or audio_task.done():audio_task=asyncio.create_task(audio_convert())
                 writer.write(filt.flush());await writer.drain()
             tasks=[asyncio.create_task(upload()),asyncio.create_task(download())]

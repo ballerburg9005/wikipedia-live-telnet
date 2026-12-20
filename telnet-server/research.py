@@ -39,8 +39,9 @@ class ProviderError(Exception):
     pass
 
 class RateLimitedError(ProviderError):
-    def __init__(self,retry_after=None):
-        super().__init__("AI request limit reached. The source browser still works.")
+    def __init__(self,retry_after=None,provider_route=False):
+        super().__init__("Model provider rate limited this route." if provider_route else "OpenRouter account or API request limit reached.")
+        self.provider_route=provider_route
         self.retry_after=retry_seconds(retry_after)
 
 def retry_seconds(value):
@@ -92,11 +93,11 @@ def load_config(path=CONFIG_PATH):
     model = setting("model", "openrouter/free")
     return {
         "MODEL_NAME": model,
-        "ANSWER_MODEL": setting("answer_model", "google/gemma-4-31b-it:free" if model == "openrouter/free" else model),
+        "ANSWER_MODEL": setting("answer_model", "nvidia/nemotron-3.5-lightning:free" if model == "openrouter/free" else model),
         "URI": uri,
         "API_KEY": os.environ.get("OPENROUTER_API_KEY") or setting("api_key", ""),
         "SYSTEM_TEXT": cfg.get("general", "system_text", fallback=""),
-        "CALLS_PER_DAY": int(setting("model_calls_per_day", "50")),
+        "CALLS_PER_DAY": int(os.environ.get("AI_MODEL_CALLS_PER_DAY",setting("model_calls_per_day", "1000"))),
         "CALLS_PER_MINUTE": int(setting("model_calls_per_minute", "20")),
     }
 
@@ -150,13 +151,21 @@ async def stream_model(cfg, messages, *, tools=None, tool_choice="auto"):
     if cfg["API_KEY"]:
         headers["Authorization"] = "Bearer " + cfg["API_KEY"]
     payload = {"model": cfg["MODEL_NAME"], "messages": messages, "stream": True, "max_tokens": 1600, "temperature": 0.2}
+    if cfg["MODEL_NAME"]=="nvidia/nemotron-3.5-lightning:free":
+        payload["reasoning"]={"effort":"none","exclude":True}
     if tools:
         payload.update({"tools": tools, "tool_choice":tool_choice})
     timeout = aiohttp.ClientTimeout(total=28, sock_read=15)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(cfg["URI"], json=payload, headers=headers) as response:
             if response.status == 429:
-                raise RateLimitedError(response.headers.get("Retry-After"))
+                # A provider-specific 429 is different from the shared account quota.
+                route=False
+                try:
+                    error=(await response.json()).get("error",{})
+                    route=bool((error.get("metadata") or {}).get("provider_name"))
+                except (ValueError,TypeError,AttributeError,aiohttp.ClientError):pass
+                raise RateLimitedError(response.headers.get("Retry-After"),provider_route=route)
             if response.status != 200:
                 raise ProviderError("AI provider unavailable.")
             seen = False
@@ -280,7 +289,7 @@ async def plain_answer(config, data, sources, retry=False):
         cfg["MODEL_NAME"] = config.get("ANSWER_MODEL", config["MODEL_NAME"])
     messages = make_messages(data, sources, config["SYSTEM_TEXT"], research_complete=True)
     tokens = []
-    async for token in stream_model(cfg, messages):
+    async for token in stream_model(cfg, messages,tools=None):
         if not isinstance(token, str):
             raise ProviderError("AI returned an unexpected tool request.")
         tokens.append(token)
@@ -307,6 +316,12 @@ class ResearchService:
                     return await asyncio.wait_for(science_search(mode,term), 28)
                 if mode == "fulltext":
                     return await asyncio.wait_for(open_fulltext(term), 18)
+                from stations import internet_archive,archive_text,wiby_search,space_alerts,comic_search
+                for command,fn in ((":archive",internet_archive),(":ia-text",archive_text),(":wiby",wiby_search),(":memes",comic_search)):
+                    if query==command or query.startswith(command+" "):
+                        return await asyncio.wait_for(fn(query.partition(" ")[2].strip()),24)
+                if query==":spacealerts":
+                    return await asyncio.wait_for(space_alerts(),12)
                 if query.startswith(":seanswers "):
                     from stations import stack_answers
                     return await asyncio.wait_for(stack_answers(query.partition(" ")[2]),12)
@@ -380,6 +395,21 @@ class ResearchService:
                     raise ProviderError("Free model cooling down. Browse the retrieved evidence below.")
                 if not allow_model_call(self.config):
                     raise ProviderError("Local model request limit reached.")
+                use_agent=not (anchored and not external) and bool(re.search(r"\b(?:research in depth|investigate|compare sources|search again|look up more|multi-step research)\b",question,re.I))
+                if not sources and not context:
+                    raise ProviderError("No accessible matching sources found.")
+                if not use_agent:
+                    try:
+                        answer=await asyncio.wait_for(plain_answer(self.config,data,sources),25)
+                    except (ProviderError,aiohttp.ClientError,asyncio.TimeoutError) as exc:
+                        # Only switch routes on an endpoint failure, not on account quota.
+                        if isinstance(exc,RateLimitedError) and not exc.provider_route:raise
+                        if not allow_model_call(self.config):raise ProviderError("Local model request limit reached.")
+                        await emit("status","Trying alternate free model...")
+                        answer=await asyncio.wait_for(plain_answer(self.config,data,sources,retry=True),25)
+                    await emit("delta",answer)
+                    if sources:await emit("delta","\n\nSources:\n"+"\n".join(f"[{i}] {s.title} — {s.url}" for i,s in enumerate(sources,1)))
+                    return
                 messages = make_messages(data, sources, self.config["SYSTEM_TEXT"])
                 preliminary, calls = [], []
                 initial_failed = False
@@ -422,12 +452,12 @@ class ResearchService:
                             if attempt or (isinstance(exc, ProviderError) and "limit" in str(exc).lower()):
                                 raise
             except (ProviderError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
-                if isinstance(exc,RateLimitedError):
+                if isinstance(exc,RateLimitedError) and not exc.provider_route:
                     self.model_cooldown_until=max(self.model_cooldown_until,time.monotonic()+exc.retry_after)
                 message = str(exc) if isinstance(exc, ProviderError) else "AI provider timed out."
-                await emit("error", message + " Retrieved sources:")
+                await emit("error",message+(" Source extracts (not an AI answer):" if sources else " No matching evidence."))
                 for i, source in enumerate(sources, 1):
-                    await emit("delta", f"\n[{i}] {source.title} (source extract): {source_excerpt(source,question,650 if i<=4 else 300)}")
+                    await emit("delta", f"\n[{i}] {source.title} (source extract): {source_excerpt(source,question,350 if i<=4 else 200)}")
                 if not sources and context:
                     await emit("delta", "\nArticle excerpt:\n" + relevant_context(context, question, 1200))
             if sources:

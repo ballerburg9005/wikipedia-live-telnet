@@ -1,6 +1,6 @@
 # Wikipedia Live Telnet
 
-**WIKI TELNET NIC 1.1.1**
+**WIKI TELNET NIC 1.2.0**
 
 An Internet information service for vintage computers, homebrew terminals and
 modern Telnet clients. Inspired by the academic information networks of
@@ -41,16 +41,21 @@ access check.
 | `:paper 30853893` | Open a PMID, PMCID or arXiv record |
 | `:doi 10.1371/journal.pone.0087974` | Find open-access versions of a paper |
 | `:pdf https://arxiv.org/pdf/1706.03762` | Extract text from a public PDF |
-| `:market NVDA`, `:market BTC-USD`, `:market gold` | ASCII market chart |
+| `:market NVDA`, `:market BTC in EUR`, `:market BTC vs gold` | ASCII and image charts |
 | `:quotes` | Choose a market symbol |
-| `:library`, `:archive` | Search original knowledge collections |
+| `:library` | Search original knowledge collections |
+| `:archive Osborne`, `:archive https://example.com` | Internet Archive books and Wayback captures |
+| `:wiby modem` | Search the small web |
+| `:learn AGI` | Study station: tutorials, research, preprints, news |
+| `:wire` | Live network and science dispatches |
+| `:board`, `:exchange`, `:memes` | Bulletin network, classified exchanges, and comics |
 | `:kiwix computer science` | Optional offline archive catalog |
 | `:ai What is a Turing machine?` | Ask the research assistant |
 | `:image URL` | Monochrome image preview |
 | `:pictures companion` | Enable the separate picture channel |
 | `:history`, `:again` | Select or repeat a recent command |
 | `:term` | Reconfigure terminal |
-| `:home`, `:help`, `:guestbook`, `:quit` | Console controls |
+| `:home`, `:help`, `:morehelp pictures`, `:guestbook`, `:quit` | Console controls and manual |
 
 ### Reading and navigation
 
@@ -84,7 +89,7 @@ Enter asks a follow-up, `b` opens the transcript, `s` opens cited sources,
 `q` goes back and `w` exits to Wiki. During generation, `c` cancels.
 Sessions are not written to disk. Free-model rate limits are expected;
 when the provider fails, labeled extracts from relevant sources remain
-available. Web and literature browsing do not consume model calls.
+available. Web and literature browsing do not consume model calls. Normal AI questions use one grounded synthesis call; explicitly ask for in-depth research to enable an additional bounded public-source tool round. The default free answer model is NVIDIA Nemotron Lightning with an alternate free routing attempt when a single model provider fails. The account-level free allowance is enforced by OpenRouter.
 
 ### Scientific and market data
 
@@ -146,10 +151,8 @@ data or audio is sent to a Telnet terminal.
 The **[live browser demo](https://telnet.wiki.gd/)** has both screens
 built in. Connect, open `Osborne 1`, press `i`, choose a picture and press
 `f` (full), `t` (tiny) or `g` (huge). Robot36 is the browser default: the
-station streams an actual Robot36 audio waveform over the simulated phone
-line, and the graphics monitor progressively demodulates the arriving PCM.
-Modem data and keyboard input pause during the 37-second voice transmission,
-then resume automatically. Other picture formats use ordinary data mode.
+graphics monitor progressively demodulates the server-transmitted audio wave,
+including mild simulated receiver noise.
 Choose a different picture channel or simulated serial line rate before
 connecting. Press `i` on a PDF for its original page layouts or on a PubMed/PMC
 record with an accessible PMCID for article illustrations.
@@ -208,3 +211,46 @@ terminal profile, dimensions, character set and a short reproduction when
 reporting a display issue.
 
 GPLv3. Contributions and improvements welcome.
+
+## NIC 1.2.0 stations
+
+- The web terminal opens at **9600 baud** (8N1), adjustable before connecting.
+- In the Robot picture channel, `t` selects Robot24 (~24 seconds), `f`
+  Robot36 (~36 seconds), and `g` Robot72 (~72 seconds, full chroma). The
+  browser demodulates the actual PCM waveform; terminal data is paused
+  while the voice channel is active. The raw Telnet frames remain printable,
+  checksummed RNET payloads. The companion handles the new R24/R72 tags.
+- The concise `:help` includes the explicit picture format switch:
+  `:pictures companion [jpeg|gif|pcx|robot36]`; `:pictures off`
+  disables transfers. `:morehelp` provides the detailed command manual.
+- Market observations: `:market BTC in EUR`, `:market BTC vs gold`, or
+  `:market BTC-USD`. Use d/7/2/4/6 for periods; f/t/g sends a colored
+  chart over the picture channel. Comparisons normalize to the first
+  shared observation and never imply equivalent currencies.
+- Feeds: open original URLs, retry, or use the available publisher feed,
+  related coverage, or archive. Not every publisher can be accessed by an
+  automated text browser. Paywalls and interactive consent are not bypassed.
+- `:board` and `:exchange`: global, regional, country and local aggregate
+  views. For example `:exchange DE:berlin` is a local classified board;
+  `:exchange DE` aggregates the country's local and country boards.
+  Post useful, professional announcements. AI checks the text before
+  publication; if the provider is unavailable, the submission is not
+  published. The filter can make mistakes. Exchange ads indicate an offer,
+  wanted item and proposed public meeting place. Do not enter private
+  addresses, personal identifiers or account information. No transactions
+  or payments are processed by the service.
+- Optional picture uploads: prepare a bounded JPEG using
+  `python3 tools/board_image.py image.png`, paste the base64 when composing
+  a post, and finish with an empty line. The image is re-encoded in the
+  isolated media worker, stripping metadata; it appears with the post.
+  Open the post, press i, then f/t/g to send it. There is no human approval
+  queue. The AI checks post text, not the pixels.
+- Optional local IP geography: mount a DB-IP City Lite MMDB at
+  `/data/geo.mmdb` (or set `BOARD_GEO_DB`). The location is only an
+  approximate board suggestion. The app does not save raw user IPs in the
+  board; choosing a board makes that location part of a public post.
+  IP geolocation data by [DB-IP](https://db-ip.com), CC BY 4.0.
+  Missing data falls back to manually selecting a country or city.
+- [SIP voice-line lab](tools/sip/README.md): authentic SSTV WAV files and
+  authenticated local test extensions for actual voice hardware. This
+  is not a full hardware dial-up modem bridge.

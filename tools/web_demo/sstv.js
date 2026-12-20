@@ -30,9 +30,24 @@ function decodeRobot36Pair(samples,y,rate=24000){
 }
 // A bounded continuous 24 kHz voice-channel receiver. Demodulate a pair
 // only after every sample for that pair has actually arrived over the wire.
+const SSTV_MODES={Robot24:[160,120,200,88,44],Robot36:[320,240,150,88,44],Robot72:[320,240,300,138,69]};
+function decodeRobotLine(samples,y,rate,mode){
+  const [w,h,line,luma,chroma]=SSTV_MODES[mode],time=910+y*line;
+  const pixel=(ms,duration,x,n)=>Math.max(0,Math.min(255,(robot36Frequency(samples,rate,ms+duration*x/n,ms+duration*(x+1)/n)-1500)*255/800));
+  const cr=Array.from({length:w/2},(_,x)=>pixel(time+18+luma,chroma,x,w/2)-128);
+  const cb=Array.from({length:w/2},(_,x)=>pixel(time+24+luma+chroma,chroma,x,w/2)-128);
+  const rgb=new Uint8ClampedArray(w*4);
+  for(let x=0;x<w;x++){
+    const l=1.164*(pixel(time+12,luma,x,w)-16),i=x*4;
+    rgb[i]=l+1.596*cr[x>>1];rgb[i+1]=l-.392*cb[x>>1]-.813*cr[x>>1];rgb[i+2]=l+2.017*cb[x>>1];rgb[i+3]=255;
+  }
+  return rgb;
+}
 class Robot36Receiver {
-  constructor(rate=24000,count=885840){
-    if(rate!==24000||count!==885840)throw new Error("Unsupported SSTV signal");
+  constructor(rate=24000,count=885840,mode="Robot36"){
+    const m=SSTV_MODES[mode];
+    if(!m||rate!==24000||count!==Math.round((910+m[1]*m[2])*rate/1000))throw new Error("Unsupported SSTV signal");
+    this.mode=mode;[this.width,this.height,this.line]=m;this.step=mode==="Robot36"?2:1;
     this.rate=rate;this.samples=new Float32Array(count);this.offset=0;this.row=0;
   }
   push(bytes,onPair=()=>{}){
@@ -40,13 +55,13 @@ class Robot36Receiver {
        this.offset+bytes.length/2>this.samples.length)throw new Error("Invalid SSTV PCM frame");
     const start=this.offset, view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     for(let i=0;i<bytes.length;i+=2)this.samples[this.offset++]=view.getInt16(i,true)/32768;
-    while(this.row<240&&this.offset>=Math.round((910+(this.row+2)*150)*this.rate/1000)){
-      onPair(this.row,decodeRobot36Pair(this.samples,this.row,this.rate));
-      this.row+=2;
+    while(this.row<this.height&&this.offset>=Math.round((910+(this.row+this.step)*this.line)*this.rate/1000)){
+      onPair(this.row,this.step===2?decodeRobot36Pair(this.samples,this.row,this.rate):decodeRobotLine(this.samples,this.row,this.rate,this.mode));
+      this.row+=this.step;
     }
     return this.samples.subarray(start,this.offset);
   }
-  get complete(){return this.offset===this.samples.length&&this.row===240;}
+  get complete(){return this.offset===this.samples.length&&this.row===this.height;}
 }
 function decodePCX(data) {
   if(data.length<897 || data[0]!==10 || data[2]!==1 || data[3]!==8 || data[65]!==1 || data[data.length-769]!==12) throw new Error("Unsupported PCX");

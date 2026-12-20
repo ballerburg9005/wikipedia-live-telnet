@@ -4,3 +4,5 @@ wcwidth==0.9.6
 beautifulsoup4==4.12.2
 
 Pillow==12.2.0
+
+maxminddb==2.8.2

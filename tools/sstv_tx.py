@@ -12,13 +12,21 @@ import sys
 
 RATE = 24000
 SAMPLES = 885840  # 910 ms VIS + 240 x 150 ms scan lines
+MODES = {"Robot24": (160,120,200,88,44,4), "Robot36": (320,240,150,88,44,8), "Robot72": (320,240,300,138,69,12)}
+
+def sample_count(mode):
+    w,h,line,*_=MODES[mode]
+    return round((910+h*line)*RATE/1000)
+
 CHUNK_SAMPLES = RATE // 5  # 200 ms, bounded network jitter buffer
 
 
-def encode_rgb(rgb, seed=None, noise=.0015):
+def encode_rgb(rgb, seed=None, noise=.0015, mode="Robot36"):
     """Encode exactly 320x240 RGB bytes, with optional deterministic hiss."""
-    if len(rgb) != 320 * 240 * 3:
-        raise ValueError("Robot36 needs a 320x240 RGB image")
+    width,height,line,lum,chroma,vis=MODES[mode]
+    count=sample_count(mode)
+    if len(rgb) != width * height * 3:
+        raise ValueError("Mismatched SSTV raster dimensions")
     pcm = array("h")
     phase = 0.0
     elapsed = 0.0
@@ -30,7 +38,7 @@ def encode_rgb(rgb, seed=None, noise=.0015):
     def tone(hz, ms):
         nonlocal phase, elapsed
         elapsed += ms
-        end = min(SAMPLES, math.floor(elapsed * RATE / 1000 + .5))
+        end = min(count, math.floor(elapsed * RATE / 1000 + .5))
         step = tau * hz / RATE
         append = pcm.append
         for _ in range(end - len(pcm)):
@@ -48,35 +56,42 @@ def encode_rgb(rgb, seed=None, noise=.0015):
     tone(1200, 30)
     parity = 0
     for bit in range(7):
-        v = (8 >> bit) & 1
+        v = (vis >> bit) & 1
         parity ^= v
         tone(1100 if v else 1300, 30)
     tone(1100 if parity else 1300, 30)
     tone(1200, 30)
-    for y in range(240):
+    for y in range(height):
         tone(1200, 9)
         tone(1500, 3)
-        for x in range(320):
-            i = (y * 320 + x) * 3
+        for x in range(width):
+            i = (y * width + x) * 3
             r, g, b = rgb[i:i + 3]
-            tone(frequency(16 + .257*r + .504*g + .098*b), 88/320)
-        even = y % 2 == 0
-        tone(1500 if even else 2300, 4.5)
-        tone(1900, 1.5)
-        for x in range(160):
-            i = ((y & ~1) * 320 + x * 2) * 3
-            j = i + 320 * 3
-            r, g, b = [(rgb[i+k]+rgb[i+3+k]+rgb[j+k]+rgb[j+3+k])/4 for k in range(3)]
-            value = 128 + .439*r - .368*g - .071*b if even else 128 - .148*r - .291*g + .439*b
-            tone(frequency(value), 44/160)
-    if len(pcm) != SAMPLES:
-        raise ValueError("Unexpected Robot36 signal length")
+            tone(frequency(16 + .257*r + .504*g + .098*b), lum/width)
+        def component(red):
+            tone(1500 if red else 2300, 4.5)
+            tone(1900 if red or mode=="Robot36" else 1500, 1.5)
+            for x in range(width//2):
+                i = ((y & ~1 if mode=="Robot36" else y) * width + x * 2) * 3
+                if mode=="Robot36":
+                    j=i+width*3
+                    r,g,b=[(rgb[i+k]+rgb[i+3+k]+rgb[j+k]+rgb[j+3+k])/4 for k in range(3)]
+                else:
+                    r,g,b=[(rgb[i+k]+rgb[i+3+k])/2 for k in range(3)]
+                value=128+.439*r-.368*g-.071*b if red else 128-.148*r-.291*g+.439*b
+                tone(frequency(value),chroma/(width//2))
+        if mode=="Robot36": component(y%2==0)
+        else:
+            component(True)
+            component(False)
+    if len(pcm) != count:
+        raise ValueError("Unexpected SSTV signal length")
     if sys.byteorder != "little":
         pcm.byteswap()
     return pcm.tobytes()
 
 
-def encode_frame(raster):
+def encode_frame(raster, mode="Robot36"):
     """Decode only a bounded server-originated GIF, preserve aspect ratio."""
     from io import BytesIO
     from PIL import Image, ImageOps
@@ -90,5 +105,5 @@ def encode_frame(raster):
         edge = src.resize((2, 2), Image.Resampling.BOX)
         pixels = edge.tobytes()
         color = tuple(round(sum(pixels[k::3]) / 4) for k in range(3))
-        frame = ImageOps.pad(src, (320, 240), Image.Resampling.BILINEAR, color=color)
-        return encode_rgb(frame.tobytes())
+        frame = ImageOps.pad(src, MODES[mode][:2], Image.Resampling.BILINEAR, color=color)
+        return encode_rgb(frame.tobytes(),mode=mode)

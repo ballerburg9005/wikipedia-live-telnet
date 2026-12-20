@@ -8,13 +8,15 @@ import argparse
 import asyncio
 from collections import Counter
 import ipaddress
+import os
+import sys
 from pathlib import Path
 import time
 
 from aiohttp import WSMsgType, web
 import telnetlib3
 from rnet_proxy import FrameFilter
-from sstv_tx import RATE, SAMPLES, CHUNK_SAMPLES, encode_frame
+from sstv_tx import RATE, SAMPLES, sample_count, CHUNK_SAMPLES, encode_frame
 
 ASSETS = Path(__file__).with_name("web_demo")
 MAX_SESSIONS = 4
@@ -61,13 +63,13 @@ async def stream_pcm(ws, pcm, rate=RATE, chunk_samples=CHUNK_SAMPLES):
     await asyncio.sleep(max(0, start + len(pcm) / (2 * rate) - clock()))
 
 
-async def transmit_robot36(ws, raster):
+async def transmit_robot36(ws, raster, mode="Robot36"):
     """Switch to the simulated phone voice channel; never send a raster."""
-    await ws.send_json({"type": "sstv_start", "rate": RATE, "samples": SAMPLES,
-                        "format": "s16le", "mode": "Robot36"})
+    await ws.send_json({"type": "sstv_start", "rate": RATE, "samples": sample_count(mode),
+                        "format": "s16le", "mode": mode})
     try:
-        pcm = await asyncio.to_thread(encode_frame, raster)
-        if len(pcm) != 2 * SAMPLES:
+        pcm = await asyncio.to_thread(encode_frame, raster) if mode=="Robot36" else await asyncio.to_thread(encode_frame, raster, mode)
+        if len(pcm) != 2 * sample_count(mode):
             raise ValueError("Invalid Robot36 signal length")
         await stream_pcm(ws, pcm)
     except (OSError, ValueError):
@@ -177,6 +179,14 @@ class Demo:
             setup, frames = Setup(cols, rows, codec), FrameFilter(typed=True)
             last_input=time.monotonic()
             line_busy=False
+            hint=""
+            if os.path.isfile(os.environ.get("BOARD_GEO_DB","/data/geo.mmdb")):
+                try:
+                    sys.path.insert(0,"/app")
+                    from board import geo_hint
+                    loc=await asyncio.to_thread(geo_hint,key)
+                    if loc:hint=loc[0]+(":"+loc[1] if loc[1] else "")
+                except (ImportError,OSError):pass
             await ws.send_json({"type": "status", "text": "Connected / answer access check"})
 
             async def visible_output(data):
@@ -199,10 +209,10 @@ class Demo:
                                 await visible_output(value)
                             elif codec!="none":
                                 fmt,picture=value
-                                if fmt=="robot36":
+                                if fmt in ("robot24","robot36","robot72"):
                                     line_busy=True
                                     try:
-                                        await transmit_robot36(ws, picture)
+                                        await transmit_robot36(ws, picture, "Robot"+fmt[-2:])
                                     finally:
                                         line_busy=False
                                         last_input=time.monotonic()
@@ -215,6 +225,8 @@ class Demo:
                                 writer.write(command)
                                 await writer.drain()
                             if setup.done:
+                                if hint and setup.graphics_negotiated:
+                                    writer.write((":boardloc "+hint+"\r\n").encode("ascii"));await writer.drain()
                                 await ws.send_json({"type": "status", "text": "Connected / session ready"})
                 if rest := frames.flush():
                     await visible_output(rest)

@@ -202,7 +202,10 @@ async def market_data(symbol,period):
                 # Request sufficient daily history for seven trading sessions,
                 # even across weekends and holidays.
                 url='https://query1.finance.yahoo.com/v8/finance/chart/'+quote(symbol,safe='')
-                raw,_=await fetch(session,url,{'range':'6mo' if period!='day' else '1d','interval':'1d' if period!='day' else '30m'})
+                params={'range':'6mo' if period!='day' else '1d','interval':'1d' if period!='day' else '30m'}
+                try:raw,_=await fetch(session,url,params)
+                except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):
+                    raw,_=await fetch(session,url.replace("query1.finance","query2.finance"),params)
             result=json.loads(raw)['chart']['result'][0]
             meta=result['meta']; ts=result.get('timestamp',[]); closes=result['indicators']['quote'][0]['close']
             points=[(int(t),float(v)) for t,v in zip(ts,closes) if isinstance(v,(int,float)) and math.isfinite(v)]
@@ -224,22 +227,7 @@ def chart_lines(meta,points,period,width,height):
         return ["No market observations available."]
     kind=str(meta.get('instrumentType','')).upper()
     crypto=kind=='CRYPTOCURRENCY'
-    if period!='day':
-        # Daily observations are distinct UTC dates. Stocks/futures use the
-        # last seven available sessions; crypto uses seven consecutive dates.
-        by_date={datetime.fromtimestamp(t,timezone.utc).date():(t,v) for t,v in points}
-        if period=="week" and not crypto:
-            points=[by_date[d] for d in sorted(by_date)[-7:]]
-        else:
-            latest=max(by_date)
-            if period=="halfyear":
-                from calendar import monthrange
-                month=(latest.month-7)%12+1
-                year=latest.year-(latest.month<=6)
-                cutoff=latest.replace(year=year,month=month,day=min(latest.day,monthrange(year,month)[1]))
-            else:
-                cutoff=latest-timedelta(days={"week":6,"fortnight":13,"month":27}[period])
-            points=[by_date[d] for d in sorted(by_date) if d>=cutoff]
+    points=period_points(meta,points,period)
     currency=str(meta.get('currency',''))[:8]
     symbol=str(meta.get('symbol',''))[:16]
     label=str(meta.get('shortName') or meta.get('longName') or symbol)
@@ -278,3 +266,149 @@ def chart_lines(meta,points,period,width,height):
     if kind=='FUTURE': lines.append('Futures contract, not spot price')
     lines.append('UTC '+datetime.fromtimestamp(points[-1][0],timezone.utc).strftime('%Y-%m-%d %H:%M'))
     return [x[:width] for x in lines]
+
+def market_symbols(query):
+    """Recognize currency and comparison without pretending unlike units align."""
+    parts=re.split(r"\s+(?:vs\.?|versus)\s+",query.strip(),flags=re.I)
+    if len(parts)>2:return []
+    out=[]
+    for part in parts:
+        m=re.fullmatch(r"(.+?)\s+in\s+(USD|EUR|GBP|JPY|CHF|CAD|AUD)",part,re.I)
+        if m:
+            base=symbol_for(m[1])
+            if not base or not re.fullmatch(r"(BTC|ETH|SOL)-[A-Z]{3}",base):return []
+            symbol=base.split("-")[0]+"-"+m[2].upper()
+        else:symbol=symbol_for(part)
+        if not symbol:return []
+        out.append(symbol)
+    return list(dict.fromkeys(out))
+
+def period_points(meta,points,period):
+    points=sorted(points)
+    if not points or period=="day":return points
+    daily={datetime.fromtimestamp(t,timezone.utc).date():(t,v) for t,v in points}
+    latest=max(daily)
+    if period=="week" and meta.get("instrumentType")!="CRYPTOCURRENCY":
+        return [daily[d] for d in sorted(daily)[-7:]]
+    if period=="halfyear":
+        from calendar import monthrange
+        month=(latest.month-7)%12+1;year=latest.year-(latest.month<=6)
+        cutoff=latest.replace(year=year,month=month,day=min(latest.day,monthrange(year,month)[1]))
+    else:cutoff=latest-timedelta(days={"week":6,"fortnight":13,"month":27}[period])
+    return [daily[d] for d in sorted(daily) if d>=cutoff]
+
+def comparison_series(a,b,period):
+    # Compare only the shared timeline. No extrapolation across holidays.
+    aa=period_points(*a,period);bb=period_points(*b,period)
+    if period=="day": key=lambda t:t//1800
+    else:key=lambda t:datetime.fromtimestamp(t,timezone.utc).date()
+    ad={key(t):(t,v) for t,v in aa};bd={key(t):(t,v) for t,v in bb}
+    common=sorted(ad.keys()&bd.keys())
+    if len(common)<2 or not ad[common[0]][1] or not bd[common[0]][1]:return []
+    return [[(ad[k][0],100*(d[k][1]/d[common[0]][1]-1)) for k in common] for d in (ad,bd)]
+
+def comparison_lines(a,b,period,width,height):
+    series=comparison_series(a,b,period)
+    if not series:return ["No overlapping market observations for this period."]
+    label=lambda d:d[0].get("symbol","?")
+    plotw=max(10,width-10);h=max(3,min(10,height-7))
+    lo=min(v for points in series for _,v in points);hi=max(v for points in series for _,v in points)
+    first,last=series[0][0][0],series[0][-1][0]
+    grid=[[" "]*plotw for _ in range(h)]
+    for points,ch in zip(series,"AB"):
+        for t,v in points:
+            x=round((t-first)*(plotw-1)/max(1,last-first));y=round((hi-v)*(h-1)/(hi-lo)) if hi!=lo else h//2
+            grid[y][x]=ch if grid[y][x]==" " else "*"
+    return [f"{label(a)} vs {label(b)}",f"Change from common start (%) / {len(series[0])} pts",
+            f"A {label(a)} {series[0][-1][1]:+.2f}%  B {label(b)} {series[1][-1][1]:+.2f}%"]+[
+        (f"{hi:+.2f}" if y==0 else f"{lo:+.2f}" if y==h-1 else "").rjust(8)+"|"+''.join(row) for y,row in enumerate(grid)
+    ]+[" "*8+"+"+"-"*plotw,
+        datetime.fromtimestamp(first,timezone.utc).strftime("%m-%d")+" to "+datetime.fromtimestamp(last,timezone.utc).strftime("%m-%d")+" UTC",
+        "A/B = observations; * = overlap. Yahoo Finance / delayed.",
+        "Percentage change in quoted currency, not currency-adjusted."]
+
+def market_picture(data,period,size="full",codec="jpeg"):
+    """Build a bounded raster locally from recorded observations, not the web."""
+    from PIL import Image,ImageDraw
+    from io import BytesIO
+    w,h=(80,60) if size=="tiny" else (320,240) if size=="huge" else (160,120)
+    image=Image.new("RGB",(w,h),"#101a16");draw=ImageDraw.Draw(image)
+    series=comparison_series(*data,period) if len(data)==2 else [period_points(*data[0],period)]
+    if not series or not all(series):return None
+    cols=["#7ffb9c","#ffc969"];xs=[t for pts in series for t,v in pts];ys=[v for pts in series for t,v in pts]
+    lo,hi=min(ys),max(ys);first,last=min(xs),max(xs)
+    x0,y0=4,18 if w>=160 else 12; x1,y1=w-5,h-16 if w>=160 else h-9
+    for i in range(5):
+        y=y0+(y1-y0)*i//4;draw.line((x0,y,x1,y),fill="#354b3c")
+    for idx,pts in enumerate(series):
+        coords=[(x0+(x1-x0)*(t-first)/max(1,last-first),y0+(y1-y0)*(hi-v)/(hi-lo or 1)) for t,v in pts]
+        if len(coords)>1:draw.line(coords,fill=cols[idx],width=2 if w>=160 else 1)
+        for x,y in coords:draw.point((x,y),fill=cols[idx])
+    sym=[str(x[0].get("symbol","?")) for x in data]
+    draw.text((3,1),(" vs ".join(sym)+(" / %" if len(sym)>1 else ""))[:w//6],fill=cols[0])
+    draw.text((3,h-14 if w>=160 else h-9),f"{lo:.2f} .. {hi:.2f}"[:w//6],fill="white")
+    out=BytesIO()
+    if codec=="jpeg":image.save(out,format="JPEG",quality=65,optimize=True)
+    else:image.quantize(colors=16 if size=="tiny" else 64).save(out,format="PCX" if codec=="pcx" else "GIF")
+    return out.getvalue()
+
+async def internet_archive(query):
+    from retrieval import extract_text,parse_wiby
+    query=query.strip()
+    async with web_session() as session:
+        if query.startswith(("http://","https://")):
+            validate_url(query)
+            raw,_=await fetch(session,"https://archive.org/wayback/available",{"url":query})
+            snap=json.loads(raw).get("archived_snapshots",{}).get("closest",{})
+            url=snap.get("url","")
+            if snap.get("available") and urlsplit(url).hostname=="web.archive.org":
+                return [Source("Wayback snapshot "+str(snap.get("timestamp",""))[:8],url,"Archived copy; press Enter for the snapshot link. The archived site may not be readable in text mode.",[("Read capture",url)],kind="archive",opened=True)]
+            return []
+        raw,_=await fetch(session,"https://archive.org/advancedsearch.php",{"q":"mediatype:texts AND ("+query[:160]+")","fl[]":["identifier","title","creator","year","description"],"rows":"12","output":"json"})
+        result=[]
+        for item in json.loads(raw).get("response",{}).get("docs",[]):
+            ident=str(item.get("identifier",""))
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}",ident):continue
+            url="https://archive.org/details/"+ident
+            title=str(item.get("title",ident))[:200]
+            desc=BeautifulSoup(str(item.get("description","")),"html.parser").get_text(" ",strip=True)
+            result.append(Source(title,url,("Creator: "+str(item.get("creator",""))+" / "+str(item.get("year",""))+"\n\n"+desc)[:3000],[("Archive item / available formats",url),("Try OCR text file",":ia-text "+ident)],kind="archive",opened=True))
+        return result
+
+async def archive_text(ident):
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}",ident):return []
+    async with web_session() as session:
+        raw,_=await fetch(session,"https://archive.org/metadata/"+ident)
+        data=json.loads(raw)
+        if data.get("is_dark") or data.get("metadata",{}).get("access-restricted-item")=="true":return []
+        candidates=[x for x in data.get("files",[]) if x.get("format")=="DjVuTXT" and x.get("private")!="true"]
+        if not candidates:return []
+        name=candidates[0].get("name","")
+        if not name or "/" in name:return []
+        url="https://archive.org/download/"+ident+"/"+quote(name,safe="")
+        raw,final=await fetch(session,url)
+        return [Source(str(data.get("metadata",{}).get("title",ident))[:200],final,"Public OCR text (first 100,000 characters; recognition errors possible).\n\n"+raw[:100000],kind="archive",opened=True)]
+
+async def wiby_search(query):
+    from retrieval import parse_wiby
+    async with web_session() as session:
+        raw,_=await fetch(session,"https://wiby.me/json/",{"q":query[:200]})
+    return parse_wiby(raw)
+
+async def space_alerts():
+    async with web_session() as session:
+        raw,_=await fetch(session,"https://services.swpc.noaa.gov/products/alerts.json")
+    out=[]
+    for alert in json.loads(raw)[:15]:
+        msg=alert.get("message","")
+        if msg:out.append(Source("SWPC | "+str(alert.get("issue_datetime",""))[:23]+" UTC","https://www.spaceweather.gov/products/alerts-watches-and-warnings",msg[:5000],kind="feed",opened=True))
+    return out
+
+async def comic_search(query):
+    # Curated low-bandwidth image channel, not an unrestricted image upload board.
+    async with web_session() as session:
+        url="https://xkcd.com/"+(query+"/" if query.isdigit() and int(query)>0 else "")+"info.0.json"
+        raw,_=await fetch(session,url)
+    item=json.loads(raw);img=item.get("img","");validate_url(img)
+    title=str(item.get("safe_title") or item.get("title","Comic"))
+    return [Source("xkcd / "+title,"https://xkcd.com/"+str(item.get("num",""))+"/",str(item.get("alt",""))[:700],kind="comic",opened=True,images=[(title,img)])]

@@ -169,7 +169,7 @@ def image_links(html,base):
 def frame_lines(jpeg,width=64,codec="jpeg"):
     """Printable, checksummed frame; fixed-width base64 lines, no terminal escapes."""
     data=base64.b64encode(jpeg).decode('ascii'); width=max(12,min(64,width))
-    tag={'jpeg':'JPEG','gif':'GIF','pcx':'PCX','robot36':'R36'}[codec]
+    tag={'jpeg':'JPEG','gif':'GIF','pcx':'PCX','robot24':'R24','robot36':'R36','robot72':'R72'}[codec]
     return ['BEGIN RNET-'+tag+' '+str(len(jpeg))+' '+hashlib.sha256(jpeg).hexdigest()]+[data[i:i+width] for i in range(0,len(data),width)]+['END RNET-'+tag]
 
 def preview_lines(jpeg,width,height):
@@ -183,3 +183,11 @@ def preview_lines(jpeg,width,height):
         im=im.resize((max(1,round(im.width*factor)),max(1,round(im.height*factor/2))),Image.Resampling.LANCZOS)
         chars=' .:-=+*#%@'
         return [''.join(chars[im.getpixel((x,y))*9//255] for x in range(im.width)) for y in range(im.height)]
+
+async def uploaded_picture(data,codec="jpeg",size="full"):
+    # Never trust a client raster in the gateway process.
+    if not 4<=len(data)<=16000 or _slots.locked():return None
+    kind="image-tiny" if size=="tiny" else "image-huge" if size=="huge" else "image"
+    try:
+        async with _slots:return await run_worker(data,kind+("-"+codec if codec!="jpeg" else ""))
+    except (OSError,ValueError,asyncio.TimeoutError):return None

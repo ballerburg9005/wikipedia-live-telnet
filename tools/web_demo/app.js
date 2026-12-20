@@ -22,7 +22,8 @@ function modeUI(){const none=codecSelect.value==="none";receiver.hidden=none;doc
 codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
-const initial = "WIKI TELNET NIC 1.1.1\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nAnswer the access check, then type a topic or :help.\r\n\r\n";
+let uploadPrompt=false,outputTail="",uploading=false;
+const initial = "WIKI TELNET NIC 1.2.0\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nAnswer the access check, then type a topic or :help.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -82,7 +83,9 @@ function startVoice(data){
   $("picture-lamp").classList.add("on");
   try{
     if(data.format!=="s16le")throw new Error("Unknown PCM encoding");
-    voice={rx:new Robot36Receiver(data.rate,data.samples),ctx,nextAt:0};
+    voice={rx:new Robot36Receiver(data.rate,data.samples,data.mode),ctx,nextAt:0};
+    scan.width=voice.rx.width; scan.height=voice.rx.height;ctx.fillStyle="#101811";ctx.fillRect(0,0,scan.width,scan.height);
+    $("format-label").textContent=data.mode.replace("Robot","Robot ")+" / SSTV";bytes.textContent="#"+count+" · SSTV RX 0/"+voice.rx.height;
   }catch(_){voice=null;bytes.textContent="SSTV SIGNAL INVALID";}
 }
 function playPcm(samples,v){
@@ -101,9 +104,9 @@ function receivePcm(buffer){
   if(!voice)return;
   try{
     const v=voice;
-    const samples=v.rx.push(new Uint8Array(buffer),(row,pixels)=>v.ctx.putImageData(new ImageData(pixels,320,2),0,row));
+    const samples=v.rx.push(new Uint8Array(buffer),(row,pixels)=>v.ctx.putImageData(new ImageData(pixels,v.rx.width,v.rx.step),0,row));
     playPcm(samples,v);
-    bytes.textContent="#"+count+" · SSTV RX "+v.rx.row+"/240";
+    bytes.textContent="#"+count+" · SSTV RX "+v.rx.row+"/"+v.rx.height;
   }catch(_){voice=null;bytes.textContent="SSTV SIGNAL INVALID";}
 }
 function finishVoice(ok){
@@ -117,7 +120,7 @@ function finishVoice(ok){
     if(gen!==generation)return;
     const queued=pendingTerminal;
     stopAudio();
-    bytes.textContent=complete?"#"+count+" · SSTV RX 240/240 · COMPLETE":"SSTV SIGNAL INCOMPLETE";
+    bytes.textContent=complete?"#"+count+" · SSTV RX "+v.rx.height+"/"+v.rx.height+" · COMPLETE":"SSTV SIGNAL INCOMPLETE";
     if(queued){screen.write(queued);schedule();}
     if(socket&&socket.readyState===WebSocket.OPEN){
       setStatus("Connected / modem data restored","online");inputEnabled(true);terminal.focus();
@@ -154,6 +157,7 @@ function send(data) {
 }
 $("connect").addEventListener("click", () => {
   if (socket) return;
+  uploadPrompt=false;uploading=false;outputTail="";
   if(codecSelect.value==="robot36"){try{audioContext=audioContext||new AudioContext();audioContext.resume().catch(()=>{});}catch(_){}}
   screen.reset(); screen.write("Connecting to telnet.wiki.gd...\r\n"); schedule(); resetImage();
   setStatus("Dialing NIC...", "connecting"); online(true);
@@ -172,6 +176,9 @@ $("connect").addEventListener("click", () => {
       else if(data.type==="sstv_start")startVoice(data);
       else if(data.type==="sstv_end")finishVoice(data.ok);
       else if (data.type === "output") {
+        outputTail=(outputTail+String(data.text)).slice(-240);
+        if(outputTail.includes("Paste base64 lines"))uploadPrompt=true;
+        if(outputTail.includes("Upload complete.")){uploadPrompt=false;outputTail="";}
         if(voiceBusy)pendingTerminal=(pendingTerminal+String(data.text)).slice(-262144);
         else{screen.write(String(data.text));schedule();}
       }
@@ -193,15 +200,30 @@ $("command").addEventListener("submit", event => {
 const keys = {Enter:"\r\n",Backspace:"\x7f",Tab:"\t",ArrowUp:"\x1b[A",ArrowDown:"\x1b[B",ArrowRight:"\x1b[C",ArrowLeft:"\x1b[D",Escape:"\x1b"};
 terminal.addEventListener("keydown", event => {
   if (!socket || socket.readyState !== WebSocket.OPEN || event.metaKey || event.altKey) return;
-  if(voiceBusy){event.preventDefault();return;}
+  if(voiceBusy||uploading){event.preventDefault();return;}
   let data = keys[event.key];
   if (event.ctrlKey) data = {a:"\x01",e:"\x05",u:"\x15"}[event.key.toLowerCase()];
   else if (!data && event.key.length === 1) data = event.key;
   if (data) { event.preventDefault(); send(data); }
 });
-terminal.addEventListener("paste", event => {
-  if (!socket) return; event.preventDefault();
-  send(event.clipboardData.getData("text").replace(/[\r\n\x00-\x1f\x7f]/g," ").slice(0,768));
+terminal.addEventListener("paste", async event => {
+  if (!socket) return;event.preventDefault();
+  const raw=event.clipboardData.getData("text");
+  if(uploadPrompt&&!uploading){
+    const data=raw.replace(/\s/g,"");
+    if(!data||data.length>16000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data)){setStatus("Invalid or oversized base64 picture","online");return;}
+    const ws=socket,rate=Number(baud.value);
+    uploading=true;
+    const packet=data.match(/.{1,64}/g).join("\r\n")+"\r\n\r\n";
+    for(let i=0;i<packet.length&&socket===ws;i+=512){
+      if(ws.readyState!==WebSocket.OPEN)break;
+      const chunk=packet.slice(i,i+512);send(chunk);
+      await new Promise(resolve=>setTimeout(resolve,Math.max(600,rate?Math.ceil(chunk.length*10000/rate)+40:600)));
+    }
+    uploading=false;uploadPrompt=false;outputTail="";
+    return;
+  }
+  send(raw.replace(/[\r\n\x00-\x1f\x7f]/g," ").slice(0,768));
 });
 document.querySelectorAll("[data-key]").forEach(button => button.addEventListener("click", () => {
   send(button.dataset.key === "enter" ? "\r\n" : button.dataset.key); terminal.focus();

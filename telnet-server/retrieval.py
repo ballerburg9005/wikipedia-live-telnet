@@ -8,6 +8,7 @@ import socket
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from html import unescape
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urljoin, urlsplit
 import aiohttp
@@ -99,6 +100,9 @@ async def fetch(session, url, params=None):
     raise ValueError("Too many redirects")
 
 def extract_text(html, query="", max_chars=4000):
+    # Old sites sometimes ship HTML escaped as text or with a stray opening tag.
+    if re.search(r"&lt;(?:html|body|table|div|p)\b",html,re.I):
+        html=unescape(html)
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form", "noscript"]):
         tag.decompose()
@@ -124,7 +128,10 @@ def extract_text(html, query="", max_chars=4000):
         best = sorted(range(len(paragraphs)), key=lambda i: (-len(terms & set(re.findall(r"\w+", paragraphs[i].lower()))), i))[:12]
         paragraphs = [paragraphs[i] for i in sorted(best)]
     title = soup.title.get_text(" ", strip=True) if soup.title else ""
-    return title[:300], ("\n".join(paragraphs) or body.get_text(" ", strip=True))[:max_chars]
+    result="\n".join(paragraphs) or body.get_text(" ", strip=True)
+    if re.search(r"<(?:body|table|div|span|font|p|img|a|html|tr|td)\b[^>]*>",result,re.I):
+        result=BeautifulSoup(unescape(result),"html.parser").get_text(" ",strip=True)
+    return title[:300],result[:max_chars]
 
 def parse_results(html):
     soup = BeautifulSoup(html, "html.parser")
@@ -183,7 +190,7 @@ def parse_wiby(raw):
         if not title:continue
         try:validate_url(url)
         except (ValueError,TypeError):continue
-        text=unescape(str(row.get("Snippet","") or row.get("Description","")))
+        text=BeautifulSoup(unescape(str(row.get("Snippet","") or row.get("Description",""))),"html.parser").get_text(" ",strip=True)
         out.append(Source(title[:300],url,text[:1500] or title,snippet_only=True))
     return out
 
@@ -259,7 +266,7 @@ def generic_page(url, title="", body=""):
 
 def query_terms(query):
     words = set(re.findall(r"[\w]+", query.casefold()))
-    words -= QUESTION_STOP | {"news", "latest", "recent", "today", "updates", "current"}
+    words -= QUESTION_STOP | {"news", "latest", "recent", "today", "updates", "current", "new", "week", "days", "past", "last"}
     return words
 
 def expanded_query(query):
@@ -347,7 +354,7 @@ def parse_feed(raw, base="", limit=MAX_CANDIDATES):
                 if not publisher_url and base:
                     pp=urlsplit(base)
                     publisher_url=f"{pp.scheme}://{pp.netloc}/"
-                results.append(Source(label,url,snippet or body[:700] or label,published=date[:80],
+                results.append(Source(label,url,snippet or body[:700] or label,links=[("Open source URL",url)],published=date[:80],
                                       snippet_only=True,publisher=publisher[:100],publisher_url=publisher_url,kind="feed",feed_body=body))
                 if len(results)>=limit:
                     return results
@@ -453,7 +460,7 @@ async def retrieve(query):
                 return source
             try:
                 html, final = await fetch(session, source.url)
-                title, body = await asyncio.to_thread(extract_text, html, query, 18000 if direct else 4000)
+                title, body = await asyncio.to_thread(extract_text, html, "", 18000)
                 candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
                 if not body or generic_page(final, title, body) or (not direct and urlsplit(final).hostname == "news.google.com"):
                     return source if not direct else None
@@ -466,7 +473,7 @@ async def retrieve(query):
                 # read the full article.
                 if not direct and (len(body) < 120 or body.casefold().strip() == title.casefold().strip()):
                     return source
-                candidate.links = source.links + await asyncio.to_thread(extract_links, html, final)
+                candidate.links = [(l,u) for l,u in source.links if u not in (source.url,final)] + await asyncio.to_thread(extract_links, html, final)
                 from media_station import image_links
                 candidate.images = await asyncio.to_thread(image_links, html, final)
                 return candidate
@@ -478,6 +485,7 @@ async def retrieve(query):
         results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
         for s in results:
             if s.snippet_only:
+                if not any(u==s.url for _,u in s.links): s.links.insert(0,("Open source URL",s.url))
                 prefix = "Headline preview (open to try publisher):" if urlsplit(s.url).hostname == "news.google.com" else "Search excerpt (full article unavailable):"
                 s.text = prefix + "\n" + s.text
             if s.publisher:
@@ -542,32 +550,42 @@ async def wiki_evidence(query):
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError):
             return []
 
+def publication_date(value):
+    if not value:return None
+    try:date=parsedate_to_datetime(value)
+    except (ValueError,TypeError):
+        try:date=datetime.fromisoformat(value.replace("Z","+00:00"))
+        except (ValueError,TypeError):return None
+    return date.replace(tzinfo=timezone.utc) if date.tzinfo is None else date.astimezone(timezone.utc)
+
+def recent_question(question):
+    return bool(re.search(r"\b(?:news|latest|recent|today|updates|current|this week|last week|past week|what(?:'s| is) new|new this week)\b",question,re.I))
+
 async def retrieve_evidence(question, history=()):
     query = search_query(question, history)
+    fresh=recent_question(question)
+    week=bool(re.search(r"\b(?:this|last|past) week\b",question,re.I))
+    if fresh and not re.search(r"https?://",query):
+        query=re.sub(r"\b(?:this|last|past) week\b|\b(?:new|week|today|latest|recent|current|updates|news)\b"," ",query,flags=re.I)
+        query=" ".join(query.split())+" news"
     from knowledge import route_query, science_search
     mode, term = route_query(query)
     if mode in ("pubmed","arxiv","science","paper","arxiv-id") and term:
         return (await science_search(mode,term))[:4]
     if re.search(r"https?://", query):
         return await retrieve(query)
-    # Concurrent evidence paths: a blocked web search doesn't hide Wikipedia.
     async def bounded(coro):
-        try:
-            return await asyncio.wait_for(coro, 16)
-        except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
-            return []
-    if re.search(r"\b(news|latest|recent|today|updates|current)\b", query, re.I):
-        wiki, web = [], await bounded(retrieve(query))
+        try:return await asyncio.wait_for(coro,16)
+        except (asyncio.TimeoutError,aiohttp.ClientError,ValueError):return []
+    if fresh:
+        wiki,web=[],await bounded(retrieve(query))
     else:
-        wiki, web = await asyncio.gather(bounded(wiki_evidence(query)), bounded(retrieve(query)))
-    terms = set(re.findall(r"\w+", query.casefold()))
-    def rank(source):
-        title_terms = set(re.findall(r"\w+", source.title.casefold()))
-        body_terms = set(re.findall(r"\w+", source.text.casefold()))
-        return 4*len(terms & title_terms) + len(terms & body_terms)
-    result, seen = [], set()
-    for source in sorted(wiki + web, key=rank, reverse=True):
-        if source.url not in seen:
-            seen.add(source.url)
-            result.append(source)
-    return result[:4]
+        wiki,web=await asyncio.gather(bounded(wiki_evidence(expanded_query(query))),bounded(retrieve(query)))
+    candidates=[source for source in wiki+web if relevance(source,query)]
+    if week:
+        # A week request never presents undated excerpts or old Wikipedia
+        # material as this week's news. Keep future-clock tolerance small.
+        now=datetime.now(timezone.utc)
+        candidates=[source for source in candidates if (date:=publication_date(source.published)) and -0.5<=(now-date).total_seconds()/86400<=7]
+    ranked=deduplicate(candidates,query,news=fresh)
+    return ranked[:4]

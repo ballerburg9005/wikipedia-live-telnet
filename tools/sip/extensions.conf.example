@@ -1,0 +1,17 @@
+; Dedicated context: fixed local audio extensions, no PSTN or outbound calls.
+[nic-graphics]
+exten => 24,1,Answer()
+ same => n,Set(TIMEOUT(absolute)=40)
+ same => n,Wait(1)
+ same => n,Playback(nic/robot24)
+ same => n,Hangup()
+exten => 36,1,Answer()
+ same => n,Set(TIMEOUT(absolute)=55)
+ same => n,Wait(1)
+ same => n,Playback(nic/robot36)
+ same => n,Hangup()
+exten => 72,1,Answer()
+ same => n,Set(TIMEOUT(absolute)=90)
+ same => n,Wait(1)
+ same => n,Playback(nic/robot72)
+ same => n,Hangup()

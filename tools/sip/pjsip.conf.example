@@ -1,0 +1,27 @@
+; Isolated lab only. Use with an existing supported Asterisk installation.
+; Keep UDP 5060 and RTP restricted to a trusted LAN/VPN. No trunks or anonymous calls.
+[transport-nic]
+type=transport
+protocol=udp
+bind=127.0.0.1:5068
+
+[2600]
+type=endpoint
+transport=transport-nic
+context=nic-graphics
+disallow=all
+allow=ulaw,alaw
+direct_media=no
+auth=nic-auth
+aors=2600
+
+[nic-auth]
+type=auth
+auth_type=userpass
+username=2600
+password=REPLACE_WITH_RANDOM_PRIVATE_PASSWORD
+
+[2600]
+type=aor
+max_contacts=1
+remove_existing=yes

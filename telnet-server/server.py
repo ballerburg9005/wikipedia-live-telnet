@@ -17,6 +17,8 @@ import secrets
 import aiohttp
 from stations import ARCHIVE_TOPICS, LIBRARY_COLLECTIONS, library_search, catalog, archive_search, market_data, chart_lines, symbol_for, market_query, market_hint, quote_label, MARKET_MENU, MARKET_SYMBOLS
 from media_station import picture, frame_lines, preview_lines
+from stations import market_symbols, comparison_lines, market_picture
+import board
 from datetime import datetime
 from urllib.parse import quote
 from version import NIC_VERSION, NIC_BANNER
@@ -64,21 +66,23 @@ def telnet_fix_newlines(text):
 
 # --------------------- I/O HELPER FUNCTIONS ---------------------
 
-async def read_line_custom(writer, reader):
+async def read_line_custom(writer, reader, echo=True):
     buffer = []
     while True:
         ch = await reader.read(1)
         if not ch:
             raise EOFError()
         if ch in ("\r", "\n"):
-            writer.write("\r\n")
-            await writer.drain()
+            if echo:
+                writer.write("\r\n")
+                await writer.drain()
             return "".join(buffer)
         if ch in ("\x08", "\x7f"):
             if buffer:
                 buffer.pop()
-                writer.control("\b \b")
-                await writer.drain()
+                if echo:
+                    writer.control("\b \b")
+                    await writer.drain()
         elif ch == "\x1b":
             # Ignore cursor keys while typing; bound the sequence read.
             try:
@@ -89,8 +93,9 @@ async def read_line_custom(writer, reader):
                 pass
         elif ch.isprintable() and len(buffer) < 2048:
             buffer.append(ch)
-            writer.write(ch)
-            await writer.drain()
+            if echo:
+                writer.write(ch)
+                await writer.drain()
 
 TOC_GO_TO_ARTICLE_START = -999
 SPINNER_CHARS = ["|", "/", "-", "\\"]
@@ -339,7 +344,7 @@ async def configure_terminal(writer, reader, conf):
         choice=("off","jpeg")
     writer.picture_mode,writer.picture_codec=choice
     writer.write(picture_status(writer)+"\r\n")
-    writer.write("\r\nCommands: :ai :wiki :find :web :term :guestbook :help :quit\r\n")
+    writer.write("\r\nCommands: :help :morehelp :web :ai :term :quit\r\n")
     writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n\r\n")
     await writer.drain()
     return enc, writer.width, writer.body_rows
@@ -801,43 +806,19 @@ async def stream_ai_with_spinner_and_interrupts(
     parts = []
     chars = 0
     canceled = superquit = cleared = False
-    preview_rows = 1
-    preview_col = len("AI> ")
-    preview_limit = max(1, writer.rows - 4)
-
     async def emit(kind, text=""):
-        nonlocal preview_rows, preview_col, chars
-        if kind == "status":
-            writer.write("\r\n" + text[:max_width] + "\r\n")
+        nonlocal chars
+        if kind=="status":
+            writer.write(text[:max_width]+"\r\n")
             await writer.drain()
-            preview_rows += 2
-            preview_col = 0
             return
-        if kind == "error":
-            text = "\n[" + text + "]\n"
-        elif kind != "delta":
-            return
-        text = text[:max(0, 16000 - chars)]
-        chars += len(text)
+        if kind=="error":text="\n["+text+"]\n"
+        elif kind!="delta":return
+        text=text[:max(0,16000-chars)]
+        chars+=len(text)
         parts.append(text)
-        # Stream a bounded modern preview. All profiles get a complete
-        # paginated answer without requiring a terminal scrollback buffer.
-        if writer.can_position and writer.width >= 78 and preview_rows < preview_limit:
-            preview = []
-            for ch in printable(text, writer.encoding).replace("\r\n", "\n").replace("\r", "\n"):
-                if preview_rows >= preview_limit:
-                    break
-                cells = max(0, wcswidth(ch))
-                if ch == "\n" or preview_col + cells > max_width:
-                    preview.append("\r\n")
-                    preview_rows += 1
-                    preview_col = 0
-                    if ch == "\n":
-                        continue
-                preview.append(ch)
-                preview_col += cells
-            writer.write("".join(preview))
-            await writer.drain()
+        # Render the final paginated answer exactly once on every profile.
+        # Avoid duplicated preview bytes on low-speed links.
 
     async def receive():
         try:
@@ -886,7 +867,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
     writer.finish_line()
     writer.write(status+"\r\n")
     await writer.drain()
-    hint=market_hint(query) if mode is None else None
+    hint=market_hint(query) if mode is None and not query.startswith(":") else None
     quote_task=asyncio.create_task(market_data(hint,"week")) if hint else None
     try:
         sources = await conf["RESEARCH"].search(query)
@@ -895,7 +876,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
         await writer.drain()
         sources=[]
     quote_data=await quote_task if quote_task else None
-    if not quote_data:hint=None
+    # An asset chart remains discoverable even if the quote service is temporarily down.
     if not sources and not hint:
         if mode in ("pubmed","science","arxiv","paper","arxiv-id"):
             writer.write("No matching records returned (or index unavailable). Try fewer terms.\r\n")
@@ -1002,23 +983,26 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0)
                 if active=="superquit": return True
                 if not isinstance(active,int): break
                 if await browse_source(conf,writer,reader,children[active],width,page_size,depth+1): return True
-        elif await browse_source(conf,writer,reader,children[0],width,page_size,depth+1):
-            return True
+        else:
+            child=children[0]
+            if child.snippet_only and hasattr(conf["RESEARCH"],"open_source"):
+                child=await conf["RESEARCH"].open_source(child)
+            if await browse_source(conf,writer,reader,child,width,page_size,depth+1):return True
 
 HOME_LINES=[
     NIC_BANNER,
     "----------------------------------",
     "REFERENCE  Type any topic (Wikipedia)",
-    "DISPATCH   :brief  :news  :feeds",
+    "DISPATCH   :brief  :news  :feeds  :wire",
     "SCIENCE    :science  :pubmed  :arxiv",
     "DOCUMENTS  :paper  :doi  :pdf",
     "LIBRARY    :library  :archive  :learn",
     "MARKETS    :market  :quotes",
-    "NETWORK    :web  :ai  :image  :pictures",
-    "CONSOLE    :history :again :term :help",
-    "           :guestbook :quit",
+    "NETWORK    :web  :wiby  :ai  :pictures",
+    "COMMUNITY  :board  :exchange  :memes",
+    "CONSOLE    :term  :history  :morehelp  :quit",
 ]
-LEARN_TOPICS=["Physics","Chemistry","Biology","Astronomy","Mathematics","Earth science","Computer science","Scientific method","Statistics","History of science"]
+LEARN_TOPICS=["AGI","Physics","Chemistry","Biology","Astronomy","Mathematics","Earth science","Computer science","Scientific method","Statistics","History of science"]
 
 async def show_home(writer):
     lines=HOME_LINES[:]
@@ -1537,18 +1521,28 @@ async def show_market(writer,reader,query,width,page_size):
         if not query:
             writer.write("Ticker symbol: "); await writer.drain()
             query=(await read_line_custom(writer,reader)).strip()
-    symbol=symbol_for(query)
-    if not symbol:
-        writer.write("Use a ticker (AAPL, BTC-USD, GC=F) or name (gold).\r\n"); await writer.drain(); return False
-    period="week"
+    symbols=market_symbols(query)
+    if not symbols:
+        writer.write("Use BTC, gold, BTC in EUR, or BTC vs gold.\r\n");await writer.drain();return False
+    period="week";data=None
     while True:
-        writer.finish_line()
-        writer.write("Retrieving market observations...\r\n"); await writer.drain()
-        data=await market_data(symbol,period)
-        lines=chart_lines(*data,period,width,page_size) if data else ["No market data returned for "+symbol,"Try another symbol or period."]
-        result=await paginate(lines,writer,reader,page_size,enter_label="back",extra_keys={"d":"day","v":"week","7":"week","2":"fortnight","4":"month","6":"halfyear"},extra_hint="d:day 7:7d 2:14d 4:28d 6:6mo")
+        if data is None:
+            writer.finish_line()
+            writer.write("Retrieving market observations...\r\n");await writer.drain()
+            data=await asyncio.gather(*(market_data(symbol,period) for symbol in symbols))
+        valid=all(data)
+        lines=(comparison_lines(*data,period,width,page_size) if len(data)==2 else chart_lines(*data[0],period,width,page_size)) if valid else ["Market data unavailable for "+", ".join(symbols),"Try another symbol or period."]
+        keys={"d":"day","v":"week","7":"week","2":"fortnight","4":"month","6":"halfyear"}
+        if valid and writer.picture_mode!="off":keys.update({"f":"frame","t":"tiny","g":"huge"})
+        result=await paginate(lines,writer,reader,page_size,enter_label="back",extra_keys=keys,extra_hint="d:day 7:7d 2:14d 4:28d 6:6mo"+(" f/t/g:pic" if "f" in keys else ""))
         if result in ("day","week","fortnight","month","halfyear"):
-            period=result;continue
+            period=result;data=None;continue
+        if result in ("frame","tiny","huge"):
+            codec=writer.picture_codec
+            if codec=="robot36":codec={"frame":"robot36","tiny":"robot24","huge":"robot72"}[result]
+            raster=await asyncio.to_thread(market_picture,data,period,result,codec)
+            if raster:await send_picture_frame(writer,reader,raster,width,codec)
+            continue
         return result is True
 
 async def show_library(conf,writer,reader,query,width,page_size):
@@ -1641,6 +1635,12 @@ async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,l
             jpeg=await tiny_picture(jpeg,**({"codec":codec} if codec!="jpeg" else {}))
             if not jpeg:
                 writer.write("Tiny picture unavailable.\r\n");await writer.drain();return False
+    if codec=="robot36":
+        codec="robot24" if tiny or (not send and result=="tiny") else "robot72" if huge or (not send and result=="huge") else "robot36"
+    return await send_picture_frame(writer,reader,jpeg,width,codec)
+
+async def send_picture_frame(writer,reader,jpeg,width,codec):
+    mode=writer.picture_mode
     writer.finish_line()
     writer.write(f"Picture frame: {len(jpeg)} {codec.upper()} bytes.\r\n")
     for line in frame_lines(jpeg,min(64,width),codec):
@@ -1664,6 +1664,169 @@ async def show_brief(conf,writer,reader,width,page_size):
         if query:
             if await browse_web(conf,writer,reader,query,width,page_size): return True
         elif await show_market(writer,reader,"",width,page_size): return True
+
+MORE_HELP={
+    "web":"Search websites or enter a URL. Enter opens links, i lists pictures, a asks about the document. :wiby searches small/retro sites; :news searches dispatches.",
+    "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Arrow keys work where supported.",
+    "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
+    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. A comparison shows percentage change over common observations, in quoted currencies. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart.",
+    "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi searches available copies; :pdf public URL extracts text, i lists pages.",
+    "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
+    "feeds":"Use :feeds to choose an index; :feed URL opens RSS or Atom. :brief opens dispatches;  :wire opens network and research dispatches. Excerpts do not imply access to entire articles.",
+    "pictures":"At login select none, companion or capture with jpeg/gif/pcx/robot36. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio.",
+    "board":"Read :board or :board global, :board EU, :board DE, :board DE:berlin. Global/region/country aggregate narrower boards. Posting to a local board reveals its name, not your IP. Posts are public and sent to the AI moderation provider. Useful professional information only. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally and published with the post.",
+    "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
+    "memes":"Use :memes for a science/technology comic or :memes 123 for a numbered xkcd comic. Press i to see or send its image. :guestbook opens the older guestbook."
+}
+
+async def show_morehelp(writer,reader,query,width,page_size):
+    key=query.lower().lstrip(":")
+    if key in MORE_HELP:
+        return await paginate(wrap_block_of_text([key.upper(),MORE_HELP[key]],width),writer,reader,page_size,enter_label="back")
+    selected=0
+    while True:
+        names=list(MORE_HELP)
+        selected=await select_option(names,writer,reader,page_size,"Command manual",initial_index=selected)
+        if not isinstance(selected,int):return selected=="superquit"
+        if await paginate(wrap_block_of_text([names[selected].upper(),MORE_HELP[names[selected]]],width),writer,reader,page_size,enter_label="back") is True:return True
+
+async def show_learn(conf,writer,reader,topic,width,page_size):
+    entries=[("Overview / reference",None),("Textbooks and tutorials",":library"),("Research papers",":science "+topic),("Preprints",":arxiv "+topic),("Web resources",topic+" tutorial"),("Latest developments",":news "+topic)]
+    if topic.casefold() in ("agi","artificial general intelligence","asi","artificial superintelligence"):
+        entries=[("Concepts: artificial general intelligence",None),("METR: evaluations and research",":feed https://metr.org/feed.xml"),("LifeArchitect: ASI indicators","https://lifearchitect.ai/asi/"),("Research: AI capability evaluations",":arxiv language model capability evaluation"),("AI safety research",":science AI safety evaluations"),("Latest reported developments",":news artificial general intelligence"),("Textbooks and tutorials",":library")]
+    selected=0
+    while True:
+        selected=await select_option([x[0] for x in entries],writer,reader,page_size,"Study / "+topic,initial_index=selected)
+        if not isinstance(selected,int):return selected=="superquit"
+        query=entries[selected][1]
+        if query is None:
+            if await top_level_wiki_search(conf,writer,reader,"Artificial general intelligence" if topic.casefold()=="agi" else topic,width,page_size):return True
+        elif query==":library":
+            if await show_library(conf,writer,reader,topic,width,page_size):return True
+        elif await browse_web(conf,writer,reader,query,width,page_size):return True
+
+async def show_situation(conf,writer,reader,width,page_size):
+    entries=[("Space sciences / NOAA bulletin",":spacealerts"),("Earthquakes / USGS latest",":feed https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.atom"),("Network incidents / Cloudflare Radar","https://radar.cloudflare.com/outage-center"),("AI capability research / METR",":feed https://metr.org/feed.xml"),("AI development indicators / LifeArchitect","https://lifearchitect.ai/asi/"),("Technology dispatch / HN",":feed https://news.ycombinator.com/rss"),("Radio and communications reference","amateur radio digital modes"),("Disaster updates / ReliefWeb","https://reliefweb.int/updates")]
+    selected=0
+    while True:
+        selected=await select_option([e[0] for e in entries],writer,reader,page_size,"Network wire / current sources",initial_index=selected)
+        if not isinstance(selected,int):return selected=="superquit"
+        if await browse_web(conf,writer,reader,entries[selected][1],width,page_size):return True
+
+async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
+    key=board.board_key(query) if query else None
+    if query and not key:
+        writer.write("Use :board global, :board EU, :board US, or :board DE:city.\r\n");await writer.drain();return False
+    if not key:
+        hint=getattr(writer,"board_hint","")
+        if not hint:
+            peer=writer.get_extra_info("peername")
+            loc=await asyncio.to_thread(board.geo_hint,peer[0]) if peer else None
+            if loc:hint=loc[0]+(":"+loc[1] if loc[1] else "")
+        choices=[("Global (all messages)","global")]
+        if hint:
+            country=hint.split(":")[0].upper()
+            for reg,countries in board.REGIONS.items():
+                if country in countries:choices.append((reg+" (regional aggregate)","region:"+reg))
+            choices.append((country+" (country aggregate)","country:"+country))
+            if ":" in hint:choices.append(("Suggested local board: "+hint,"local:"+hint))
+        choices.extend([("EU aggregate","region:EU"),("North America aggregate","region:NORTH-AMERICA"),("Choose country / local board",None)])
+        selected=await select_option([x[0] for x in choices],writer,reader,page_size,"Bulletin network"+(" / Geo by DB-IP" if hint else ""))
+        if not isinstance(selected,int):return selected=="superquit"
+        key=choices[selected][1]
+        if not key:
+            writer.write("Country code or country:city (e.g. DE:berlin): ");await writer.drain()
+            key=board.board_key(await read_line_custom(writer,reader))
+            if not key:return False
+    if exchange:key="exchange:"+key
+    async def write_post(parent=None):
+        now=asyncio.get_running_loop().time()
+        if now-getattr(writer,"board_last_submit",-1000)<45:
+            writer.write("Please wait before another submission.\r\n");await writer.drain();return
+        writer.write("Public board: "+key+" / messages checked by AI. No personal details.\r\nTitle: ");await writer.drain()
+        title=(await read_line_custom(writer,reader)).strip()
+        if not title:return
+        if exchange:
+            fields=[]
+            for prompt in ("Offering","Seeking in exchange","Proposed public meeting area or venue (no private address)","Details"):
+                writer.write(prompt+": ");await writer.drain()
+                value=(await read_line_custom(writer,reader)).strip()
+                if not value and prompt!="Details":return
+                fields.append(prompt+": "+value)
+            body=" | ".join(fields)
+            if re.search(r"\b(?:firearm|ammunition|explosive|stolen goods|controlled substance)\b",body,re.I):
+                writer.write("Only lawful ordinary goods may be exchanged.\r\n");await writer.drain();return
+        else:
+            writer.write("Message (one line, Enter to submit; empty cancels): ");await writer.drain()
+            body=(await read_line_custom(writer,reader)).strip()
+            if not body:return
+        writer.board_last_submit=now
+        writer.write("Checking submission...\r\n");await writer.drain()
+        verdict=await board.moderate(conf["RESEARCH"].config,title,body)
+        if verdict=="accept":
+            writer.write("Attach a picture? (y/N; base64 JPEG, max 12 KB): ");await writer.drain()
+            answer=(await read_line_custom(writer,reader)).strip().lower()
+            jpeg=None
+            if answer=="y":
+                import base64,binascii
+                from media_station import uploaded_picture
+                writer.write("Paste base64 lines (64-128 characters), then blank line.\r\n");await writer.drain()
+                chunks=[];total=0;bad=False
+                for _ in range(260):
+                    part=(await read_line_custom(writer,reader,echo=False)).strip()
+                    if not part:break
+                    total+=len(part)
+                    if total>16000 or not re.fullmatch(r"[A-Za-z0-9+/=]+",part):
+                        bad=True
+                    if not bad:chunks.append(part)
+                else:bad=True
+                writer.write("Upload complete.\r\n");await writer.drain()
+                if bad:chunks=[]
+                try:
+                    raw=base64.b64decode("".join(chunks),validate=True)
+                    if raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9"):
+                        jpeg=await uploaded_picture(raw)
+                except (ValueError,binascii.Error):pass
+                if not jpeg:
+                    writer.write("Invalid or oversized image; posting text only.\r\n");await writer.drain()
+            ok=await asyncio.to_thread(board.post,key,title,body,parent,jpeg)
+            message=("Published with picture." if jpeg else "Published.") if ok else "Duplicate, board full or posting limit reached."
+        elif verdict=="tone":message=board.RULE
+        else:message="Moderation unavailable. Nothing published. Please try later."
+        writer.write(message+"\r\n");await writer.drain()
+    while True:
+        try:posts=await asyncio.to_thread(board.list_posts,key)
+        except sqlite3.Error:
+            writer.write("Board unavailable.\r\n");await writer.drain();return False
+        options=["Compose announcement"]+[f"#{x[0]} [{x[1]}] {x[3]}" for x in posts]
+        selected=await select_option(options,writer,reader,page_size,"Board / "+key)
+        if not isinstance(selected,int):return selected=="superquit"
+        if selected==0:
+            try:await write_post()
+            except sqlite3.Error:writer.write("Board unavailable.\r\n");await writer.drain()
+            continue
+        row=posts[selected-1]
+        status=await asyncio.to_thread(board.attachment_status,row[0])
+        lines=board.format_post(row)+(["Image: awaiting review"] if status=="pending" else ["Image: available"] if status=="approved" else [])
+        keys={"p":"reply"}
+        if status=="approved":keys["i"]="image"
+        action=await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back",extra_keys=keys,extra_hint="p:reply"+(" i:image" if "i" in keys else ""))
+        if action=="image":
+            jpeg=await asyncio.to_thread(board.get_image,row[0])
+            if jpeg:
+                k=await paginate(preview_lines(jpeg,width,max(3,page_size-3)),writer,reader,page_size,enter_label="back",extra_keys={"f":"full","t":"tiny","g":"huge"} if writer.picture_mode!="off" else {},extra_hint="f/t/g:send" if writer.picture_mode!="off" else "")
+                if k is True:return True
+                if k in ("full","tiny","huge"):
+                    from media_station import uploaded_picture
+                    codec=writer.picture_codec
+                    if codec=="robot36":codec={"full":"robot36","tiny":"robot24","huge":"robot72"}[k]
+                    raster=await uploaded_picture(jpeg,codec,k)
+                    if raster:await send_picture_frame(writer,reader,raster,width,codec)
+            continue
+        if action is True:return True
+        if action=="reply":
+            try:await write_post(row[0])
+            except sqlite3.Error:writer.write("Board unavailable.\r\n");await writer.drain()
 
 async def run_shell(reader, writer):
     global CONF
@@ -1729,9 +1892,9 @@ async def run_shell(reader, writer):
                     else:
                         await show_ai_conversation_overlay(CONF,writer,reader,"",0,"terminal",article_width,page_size,is_top_level=True,initial_question=cmd.partition(" ")[2].strip() or None)
                         shell_mode="wiki"
-                elif c in (":market",":quotes"):
+                elif c in (":market",":quotes",":maket"):
                     await show_market(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
-                elif c in (":archive",":library"):
+                elif c==":library":
                     await show_library(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 elif c==":kiwix":
                     await show_archive(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
@@ -1751,6 +1914,20 @@ async def run_shell(reader, writer):
                     if url: await show_picture(writer,reader,url,article_width,page_size,send=c in (":frame",":tinyframe",":hugeframe"),tiny=c==":tinyframe",huge=c==":hugeframe")
                 elif c==":brief":
                     await show_brief(CONF,writer,reader,article_width,page_size)
+                elif c in (":situation",":wire"):
+                    await show_situation(CONF,writer,reader,article_width,page_size)
+                elif c in (":board",":exchange"):
+                    await show_board(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size,exchange=c==":exchange")
+                elif c==":boardloc":
+                    # Browser bridge supplies only a coarse optional preference, never an IP.
+                    loc=cmd.partition(" ")[2].strip()
+                    if board.board_key(loc):writer.board_hint=loc
+                elif c in (":archive",":wiby",":memes"):
+                    term=cmd.partition(" ")[2].strip()
+                    if not term and c!=":memes":
+                        writer.write(("Archive query or website URL" if c==":archive" else "Small-web query")+": ");await writer.drain()
+                        term=(await read_line_custom(writer,reader)).strip()
+                    if term or c==":memes":await browse_web(CONF,writer,reader,c+(" "+term if term else ""),article_width,page_size)
                 elif c in (":web",":news",":pubmed",":science",":papers",":arxiv",":paper",":feed",":pdf",":doi"):
                     query = cmd.partition(" ")[2].strip()
                     mode, term = route_query(query) if c==":web" else (None,query)
@@ -1771,7 +1948,7 @@ async def run_shell(reader, writer):
                         chosen=await select_option([label for label,_ in FEEDS],writer,reader,page_size,"Science and news feeds",initial_index=chosen)
                         if not isinstance(chosen,int):
                             break
-                        if await browse_web(CONF,writer,reader,":feed "+FEEDS[chosen][1],article_width,page_size):
+                        if await browse_web(CONF,writer,reader,FEEDS[chosen][1] if FEEDS[chosen][1].endswith("/asi/") else ":feed "+FEEDS[chosen][1],article_width,page_size):
                             break
                 elif c==":learn":
                     query=cmd.partition(" ")[2].strip()
@@ -1780,7 +1957,7 @@ async def run_shell(reader, writer):
                         if isinstance(chosen,int):
                             query=LEARN_TOPICS[chosen]
                     if query:
-                        await top_level_wiki_search(CONF,writer,reader,query,article_width,page_size)
+                        await show_learn(CONF,writer,reader,query,article_width,page_size)
                 elif c==":home":
                     await show_home(writer)
                 elif c == ":find":
@@ -1804,7 +1981,9 @@ async def run_shell(reader, writer):
                         continue
                     shell_mode = "wiki"
                 elif c == ":help":
-                    await paginate(wrap_block_of_text(HOME_LINES+["", "READER: h/l page, j/k select, Enter links, q back, w exit, r redraw, i images, a ask about current document.", "AI: :ai question; Enter follow-up, b transcript, s sources, q back, w exit; c cancel during generation.", "MARKET: :market gold; d session, 7:7d, 2:14d, 4:28d, 6:6mo.", "DOCUMENT: :doi identifier, :pdf public URL.", "PICTURE: i lists images by section; f/t/g send full/tiny/huge. :pictures companion [jpeg|gif|pcx|robot36]; off disables frames.", "HISTORY: Up/Down recall, Tab complete; :history or :again on plain terminals.", "Full manual: github.com/ballerburg9005/wikipedia-live-telnet"],article_width),writer,reader,page_size,enter_label="back")
+                    await paginate(wrap_block_of_text(HOME_LINES+["",":pictures companion [jpeg|gif|pcx|robot36]; off disables frames.",":morehelp pictures for graphics instructions."],article_width),writer,reader,page_size,enter_label="back")
+                elif c==":morehelp":
+                    await show_morehelp(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 else:
                     try:
                         writer.write("[Unknown command]\r\n")

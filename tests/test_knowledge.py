@@ -72,6 +72,7 @@ class KnowledgeTests(unittest.IsolatedAsyncioTestCase):
                 return '<rss><channel><item><title>Age of AGI has arrived with OpenAI GPT-6 Astra says Nvidia CEO Jensen Huang</title><link>'+alturl+'</link></item></channel></rss>',url
             if url==alturl:
                 return "<title>Age of AGI has arrived with OpenAI GPT-6 Astra says Nvidia CEO Jensen Huang</title><article><p>"+("Article content about research and AI developments. "*10)+"</p></article>",url
+            if url==source.url or url.startswith(("https://html.duckduckgo.com/","https://lite.duckduckgo.com/","https://www.bing.com/search")):raise ValueError("unavailable")
             raise AssertionError(url)
         with patch("knowledge.fetch",fetch):
             out=await open_source(source)

@@ -101,3 +101,17 @@ test("receiver refuses partial sample and overflow frames",()=>{
   assert.throws(()=>rx.push(new Uint8Array(885840*2+2)));
   assert.equal(rx.offset,0);
 });
+test("Robot24 and Robot72 demodulate their real timed waveform",()=>{
+  for(const [mode,w,h,line] of [["Robot24",160,120,200],["Robot72",320,240,300]]){
+    const code=`from sstv_tx import encode_rgb
+import sys
+sys.stdout.buffer.write(encode_rgb(bytes([30,140,220])*(${w}*${h}),mode="${mode}",seed=2,noise=0))`;
+    const result=spawnSync("python3",["-c",code],{env:{...process.env,PYTHONPATH:path.join(__dirname,"../tools")},maxBuffer:5*1024*1024});
+    assert.equal(result.status,0,result.stderr?.toString());
+    const count=Math.round((910+h*line)*24),rx=new Robot36Receiver(24000,count,mode);
+    let last;
+    for(let i=0;i<result.stdout.length;i+=9600)rx.push(result.stdout.subarray(i,i+9600),(y,p)=>{last=p;});
+    assert.ok(rx.complete);assert.equal(rx.row,h);
+    assert.ok(Array.from(last.slice(40*4,40*4+4)).every((v,i)=>Math.abs(v-[30,140,220,255][i])<=2));
+  }
+});

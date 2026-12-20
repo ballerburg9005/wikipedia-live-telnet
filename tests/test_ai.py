@@ -111,7 +111,7 @@ class AITests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("[2] Second",messages[-1]["content"])
                 yield "Answer [1] [2]"
         with patch.object(ai,"retrieve_evidence",retrieve), patch.object(ai,"stream_model",stream):
-            await self.service.answer({"new_question":"test"},self.emit)
+            await self.service.answer({"new_question":"research in depth"},self.emit)
         self.assertEqual(len(ai.MODEL_CALLS),2)
         self.assertIn(("delta","Answer [1] [2]"),self.events)
         self.assertFalse(any("Unfinished draft" in value for _,value in self.events))
@@ -208,7 +208,7 @@ class AITests(unittest.IsolatedAsyncioTestCase):
             else:
                 yield "Grounded answer [1]"
         with patch.object(ai,"retrieve_evidence",retrieve),patch.object(ai,"stream_model",stream):
-            await self.service.answer({"new_question":"test"},self.emit)
+            await self.service.answer({"new_question":"research in depth"},self.emit)
         self.assertEqual(len(ai.MODEL_CALLS),3)
         self.assertIn(("delta","Grounded answer [1]"),self.events)
         self.assertFalse(any("<TOOLCALL>" in text for _,text in self.events))

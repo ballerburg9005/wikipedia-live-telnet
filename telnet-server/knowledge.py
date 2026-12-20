@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, parse_qs, quote, urljoin
 from dataclasses import replace
 from bs4 import BeautifulSoup
 import aiohttp
-from retrieval import Source, fetch, web_session, validate_url, parse_feed, extract_text, extract_links, generic_page
+from retrieval import Source, fetch, web_session, validate_url, parse_feed, extract_text, extract_links, generic_page, parse_results, parse_bing, parse_lite
 
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 ARXIV = "https://export.arxiv.org/api/query"
@@ -34,6 +34,13 @@ FEEDS = [
     ("BBC - Science and environment", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml"),
     ("NASA - News releases", "https://www.nasa.gov/news-release/feed/"),
     ("arXiv - Artificial intelligence", "https://rss.arxiv.org/rss/cs.AI"),
+    ("LifeArchitect - ASI monitor", "https://lifearchitect.ai/asi/"),
+    ("LifeArchitect - Updates", "https://lifearchitect.ai/feed/"),
+    ("METR - Research updates", "https://metr.org/feed.xml"),
+    ("Hacker News", "https://news.ycombinator.com/rss"),
+    ("Reclaim The Net", "https://reclaimthenet.org/feed"),
+    ("EarthSky", "https://earthsky.org/feed/"),
+    ("Steve Hsu - Information Processing", "https://stevehsu.substack.com/feed"),
 ]
 
 def plain(raw, limit=6000):
@@ -411,9 +418,9 @@ async def article_page(session, item, original_title=None):
     try:
         raw,final=await fetch(session,item.url)
         title,body=await asyncio.to_thread(extract_text,raw,"",18000)
-        if generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<220:
+        if generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<40 or body.strip().casefold()==title.strip().casefold():
             return None
-        if original_title and not title_match(original_title,title or item.title):
+        if original_title and urlsplit(item.url).hostname!=urlsplit(final).hostname and not title_match(original_title,title or item.title):
             return None
         if re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
             return None
@@ -425,7 +432,7 @@ async def article_page(session, item, original_title=None):
         return None
 
 def feed_text(item):
-    return replace(item,text="Publisher-provided feed text (may be an excerpt):\n\n"+item.feed_body,
+    return replace(item,links=[("Open publisher URL",item.url)]+[(l,u) for l,u in item.links if u!=item.url],text="Publisher-provided feed text (may be an excerpt):\n\n"+item.feed_body,
                    snippet_only=False,opened=True)
 
 async def open_source(source):
@@ -435,21 +442,40 @@ async def open_source(source):
     origin=source
     source=replace(source,opened=True)
     async with web_session() as session:
+        # Try the real source first, including ordinary public redirects.
+        result=await article_page(session,origin,origin.title)
+        if result:
+            return result
+        source.links=[("Open original URL",origin.url)]+[(l,u) for l,u in source.links if u!=origin.url]
         # Direct feed/publisher links first. Do not attempt to bypass a
         # Google consent wall; use publisher-native discovery instead.
         if urlsplit(origin.url).hostname!="news.google.com":
-            result=await article_page(session,origin,origin.title)
-            if result:
-                return result
             if origin.feed_body and len(origin.feed_body)>200:
                 return feed_text(origin)
+            source.text="Source page could not be opened.\n\n"+source.text
+            source.links.append(("Try archived snapshot",":archive "+origin.url))
             return source
         async def publisher_feed():
             try:
                 validate_url(origin.publisher_url)
-                url=urljoin(origin.publisher_url,"/feed/")
-                raw,final=await fetch(session,url)
-                return [s for s in parse_feed(raw,base=final,limit=40) if title_match(origin.title,s.title)]
+                root,final=await fetch(session,origin.publisher_url)
+                soup=BeautifulSoup(root,"html.parser")
+                feeds=[urljoin(final,x.get("href","")) for x in soup.select('link[rel="alternate"][type*="rss"],link[rel="alternate"][type*="atom"]')][:3]
+                feeds += [urljoin(origin.publisher_url,"/feed/")]
+                targets=[]
+                for a in soup.select("a[href]")[:500]:
+                    title=a.get_text(" ",strip=True)
+                    if title_match(origin.title,title):
+                        targets.append(Source(title,urljoin(final,a["href"]),"",snippet_only=True,kind="feed"))
+                async def load(url):
+                    try:
+                        raw,final=await fetch(session,url)
+                        return [s for s in parse_feed(raw,base=final,limit=40) if title_match(origin.title,s.title)]
+                    except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
+                        return []
+                for group in await asyncio.gather(*(load(u) for u in dict.fromkeys(feeds))):
+                    targets.extend(group)
+                return targets
             except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
                 return []
         async def alternate_news(compact=False):
@@ -468,9 +494,20 @@ async def open_source(source):
             except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):
                 return []
         # Independent public publisher feed and direct-link news index.
-        native, alternates, compact=await asyncio.gather(publisher_feed(),alternate_news(),alternate_news(True))
+        async def search_publisher(endpoint,parser):
+            try:
+                host=urlsplit(origin.publisher_url).hostname or ""
+                q=headline_query(origin.title)
+                q=("site:"+host+" " if host else "")+q
+                raw,_=await fetch(session,endpoint,{"q":q})
+                return [s for s in parser(raw) if title_match(origin.title,s.title)]
+            except (ValueError,aiohttp.ClientError,asyncio.TimeoutError): return []
+        native, alternates, compact, web, lite, bing=await asyncio.gather(publisher_feed(),alternate_news(),alternate_news(True),
+            search_publisher("https://html.duckduckgo.com/html/",parse_results),
+            search_publisher("https://lite.duckduckgo.com/lite/",parse_lite),
+            search_publisher("https://www.bing.com/search",parse_bing))
         publisher_host=urlsplit(origin.publisher_url).hostname or ""
-        candidates=native + alternates + compact
+        candidates=native + web + lite + bing + alternates + compact
         seen=set()
         candidates=[s for s in candidates if not (s.url in seen or seen.add(s.url))]
         def original_publisher(s):
@@ -488,7 +525,7 @@ async def open_source(source):
                 return page
         # No pretending the exact story was fetched; offer concrete links.
         source.text="Publisher article could not be opened.\n\n"+source.text
-        source.links=[("Related coverage: "+s.title,s.url) for s in candidates[:8]]
+        source.links.extend(("Related coverage: "+s.title,s.url) for s in candidates[:8] if s.url!=origin.url)
         if origin.publisher_url and valid_link("",origin.publisher_url):
             source.links.append(("Publisher homepage (not article)",origin.publisher_url))
         return source

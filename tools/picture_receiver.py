@@ -16,7 +16,7 @@ def decode_frame_packet(frame):
     """Strict bounded decoder, accepting line-wrapped ASCII but not escapes."""
     if len(frame)>MAX_FRAME:
         raise ValueError('Frame is too large')
-    match=re.match(rb'BEGIN RNET-(JPEG|GIF|PCX|R36) ',frame)
+    match=re.match(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72) ',frame)
     if not match: raise ValueError('Missing frame markers')
     tag=match[1]; end=b'END RNET-'+tag
     if not frame.rstrip().endswith(end): raise ValueError('Missing frame end')
@@ -36,12 +36,12 @@ def decode_frame_packet(frame):
         raise ValueError('Frame checksum mismatch')
     if tag==b'JPEG':
         valid=data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
-    elif tag in (b'GIF',b'R36'):
+    elif tag in (b'GIF',b'R24',b'R36',b'R72'):
         valid=len(data)>=14 and data[:6] in (b'GIF87a',b'GIF89a') and 0<int.from_bytes(data[6:8],'little')<=320 and 0<int.from_bytes(data[8:10],'little')<=240 and data.endswith(b';')
     else:
         valid=len(data)>=897 and data[0]==10 and data[2:4]==b'\x01\x08' and data[65]==1 and data[-769]==12 and 0<int.from_bytes(data[8:10],'little')-int.from_bytes(data[4:6],'little')+1<=320 and 0<int.from_bytes(data[10:12],'little')-int.from_bytes(data[6:8],'little')+1<=240
     if not valid: raise ValueError('Frame format mismatch')
-    return {'JPEG':'jpeg','GIF':'gif','PCX':'pcx','R36':'robot36'}[tag.decode()],data
+    return {'JPEG':'jpeg','GIF':'gif','PCX':'pcx','R24':'robot24','R36':'robot36','R72':'robot72'}[tag.decode()],data
 
 def decode_frame_bytes(frame):
     return decode_frame_packet(frame)[1]
@@ -51,7 +51,7 @@ def decode_frame(log):
     # Search from the end of the log for a complete, intact frame. Ignore
     # unrelated text, but do not attempt to repair corrupted image bytes.
     raw=log.encode('utf-8') if isinstance(log,str) else log
-    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|GIF|PCX|R36)',raw))):
+    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|GIF|PCX|R24|R36|R72)',raw))):
         start=raw.rfind(b'BEGIN RNET-'+match[1]+b' ',max(0,match.start()-MAX_FRAME),match.start())
         if start>=0:
             try:return decode_frame_bytes(raw[start:match.end()])
