@@ -88,6 +88,7 @@ def encode_frame(raster):
         src = image.convert("RGB")
         # A neutral edge-colored matte avoids black stripes on light diagrams.
         edge = src.resize((2, 2), Image.Resampling.BOX)
-        color = tuple(round(sum(p[k] for p in edge.getdata()) / 4) for k in range(3))
+        pixels = edge.tobytes()
+        color = tuple(round(sum(pixels[k::3]) / 4) for k in range(3))
         frame = ImageOps.pad(src, (320, 240), Image.Resampling.BILINEAR, color=color)
         return encode_rgb(frame.tobytes())
