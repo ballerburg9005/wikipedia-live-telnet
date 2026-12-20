@@ -1,0 +1,97 @@
+# Vintage terminal compatibility
+
+Live test: 20 December 2026, NIC 1.1.1 (server code `73551c0`).
+This supplements the automated screen-model regression suite. No physical
+machine or 86Box instance was used for these tests; the operating system
+and original firmware themselves ran in hardware emulators.
+
+## Results
+
+| Emulator / guest | Server settings | Live interaction |
+| --- | --- | --- |
+| [PCjs IBM PC XT, 8088 / EGA, Windows 1.01](https://www.pcjs.org/software/pcx86/sys/windows/1.01/ega/) (original TERMINAL.EXE) | COM1, 1200 baud, 7E1; 80x20, dumb, ASCII, none | Login and access check, search for Osborne 1, select contents with j/k, open article, next page, return to Wiki prompt: PASS |
+| [PCjs DEC VT100, 8080](https://www.pcjs.org/machines/dec/vt100/) (original VT100 firmware) | 9600 baud, 80x24, ansi, ASCII, none | Login, table of contents, j/k selection, article, next/previous page, illustration list, j/k, back and exit: PASS |
+| DOSBox 0.74-3, [MS-DOS Kermit 3.14](https://www.kermitproject.org/mskermit.html) (1995) | VT102, 9600 baud (7N1), emulated Hayes modem; 80x24, ansi, ASCII, none | Dial, login, contents selection, article, next/previous page, illustration list, selection and exit: PASS |
+| 86Box / original physical Osborne 1 | Not yet tested | No claim of compatibility beyond the documented safe profiles |
+
+PCjs emulates the computer or terminal hardware. A test bridge strips Telnet
+negotiation and connects the emulated UART to the live gateway in both
+directions. Keyboard events go through the guest keyboard; characters sent
+by the guest serial port are forwarded to the server. Received data goes
+through the emulated serial interface, not a browser text renderer. The
+VT100 was configured at 9600 baud and the Windows terminal's COM1 divisor
+was 96 (1200 baud). Screenshots below show guest video output.
+
+### Windows 1.01
+
+![Windows 1.01 Terminal reading the Osborne 1 article](retro/windows-101.png)
+
+This addresses the clear-screen problem discussed in [issue #2](https://github.com/ballerburg9005/wikipedia-live-telnet/issues/2).
+In original Windows Terminal, start with these login values:
+
+    Terminal size: 80x20
+    Terminal type: dumb
+    Character set: ASCII
+    Graphics channel: none
+
+Select the actual size of the visible terminal window; 80x20 was used for
+the tested EGA configuration. In Terminal, use the appropriate serial port
+and modem/serial bridge. The test used COM1 at 1200 baud and 7E1, with the
+original connection dialog confirmed. At the `Wiki>` prompt, type
+`Osborne 1`, press Enter, move through the contents with j/k, choose
+[Start] with Enter, use l/h to page, and w to return to the prompt.
+
+The dumb profile deliberately does not use destructive or unrecognized
+cursor controls. It scrolls by sending CR-LF lines and redraws a selection
+rather than attempting cursor positioning. This is less bandwidth-efficient
+than ANSI or VT52 addressing, but avoids assuming unsupported commands.
+Use `dumb-line` if a modem client buffers navigation until Enter. Do not
+select ANSI merely because the machine is an IBM PC.
+
+### DEC VT100
+
+![Original VT100 firmware displaying a changed illustration selection](retro/vt100.png)
+
+The incremental selection update from the real service contained 24 bytes:
+two marker edits and a cursor restoration. Other entries remained visible.
+The live plain-text search/navigation comparison also contained **zero ESC
+bytes** throughout the login, search result, selection changes, pagination,
+and exit. Its selection update was 306 bytes for the sampled ten-item list.
+The exact byte counts depend on the terminal width, line count and menu.
+
+### MS-DOS Kermit
+
+![Kermit 3.14 in DOSBox reading the second article page](retro/dos-kermit.png)
+
+The period DOS Kermit executable ran directly inside DOSBox. Configure
+DOSBox serial1 as an emulated modem, then in Kermit:
+
+    SET PORT 1
+    SET SPEED 9600
+    SET PARITY NONE
+    SET FLOW-CONTROL NONE
+    SET TERMINAL TYPE VT102
+    CONNECT
+
+At the modem prompt, type `ATNET1` (Telnet negotiation), then
+`ATDTtelnet.wiki.gd:23`. In the isolated test lab the actual server was
+reached through its host-local port, not through the public DNS route.
+Kermit reported 9600 7N1; the virtual modem's CONNECT message reported
+57600, so this is not a measured physical 9600-baud wire-speed test.
+
+Regular regression suites were also rerun: 90 Python and 7 JavaScript
+tests passed.
+
+## Reproduce and report
+
+Use the relevant emulator with a serial-to-Telnet modem or bridge, or a
+physical terminal. The test endpoint is `telnet.wiki.gd:23`. For an
+unsupported terminal start with dumb/ASCII/none; for known VT100 terminals
+use ansi. Start with `Osborne 1`, `:find Osborne 1`, and `:help`, then
+exercise j/k, h/l, Enter, r, q and w.
+
+Report the emulator/ROM/OS and client version, modem/serial settings,
+selected NIC profile, dimensions, character set, query, and last visible
+line. A photo or screenshot of the stuck display is especially useful.
+Full hardware tests are separate from CI; the report does not certify
+other Windows versions, Osborne hardware, or all modem configurations.

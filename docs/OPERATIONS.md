@@ -205,7 +205,9 @@ plain Osborne output, low-baud selection byte budgets, web bridge routing,
 and real media decoding. Node tests cover the browser's screen buffer,
 fragmented ANSI cursor instructions, scrolling and marker changes. Neither
 native CI nor QEMU CPU emulation is a full Windows 1 or physical Osborne
-hardware emulator. A crude 1200-baud receive-throughput check is:
+hardware emulator. Separate live tests with original Windows 1.01 Terminal
+and DEC VT100 firmware are recorded in [RETRO_TESTS.md](RETRO_TESTS.md).
+A crude 1200-baud receive-throughput check is:
 
 ```sh
 stdbuf -o0 telnet telnet.wiki.gd | pv -qL 120

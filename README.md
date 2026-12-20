@@ -120,7 +120,7 @@ Set the actual visible screen dimensions (40×16, 52×24, 80×24, etc.).
 
 | Profile | Use |
 | --- | --- |
-| `dumb` | Safest for unknown hardware: newline-only redraw, no cursor escapes |
+| `dumb` | Safest for unknown hardware and Windows 1.x Terminal: newline-only redraw, no cursor escapes |
 | `osborne` | Safe plain-text Osborne profile; negotiated ANSI/VT52 clients use the compatible protocol |
 | `vt52` | DEC VT52 cursor and erase controls |
 | `ansi` | VT100-compatible cursor and erase controls |
@@ -196,9 +196,13 @@ picture frames. The container CI builds and smoke-tests AMD64, ARM64 and ARMv7.
 The live service has also been tested with actual source APIs and the
 separate companion receiver.
 
-These are **not full Windows 1.01, Osborne or physical modem emulations**.
-Real vintage device feedback is welcome. Please include client, terminal
-profile, dimensions, character set and a short reproduction when reporting
-a display issue.
+The separate [vintage hardware emulator report](docs/RETRO_TESTS.md) records
+interactive tests of the live service on Windows 1.01 running on an IBM PC XT,
+an original DEC VT100 firmware emulation, and MS-DOS Kermit on DOSBox.
+The regular CI tests are
+screen-model tests, not complete hardware emulators. Physical hardware and
+the Osborne 1 remain welcome targets for testing. Please include client,
+terminal profile, dimensions, character set and a short reproduction when
+reporting a display issue.
 
 GPLv3. Contributions and improvements welcome.
