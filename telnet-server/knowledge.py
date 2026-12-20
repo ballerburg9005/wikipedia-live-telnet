@@ -298,6 +298,39 @@ async def science_search(mode, query):
                         result.append(s)
         return result[:MAX_PAPERS]
 
+def paper_pmcid(source):
+    if source.kind!="paper":return ""
+    match=re.search(r"\bPMC\d{1,12}\b",source.url,re.I)
+    if not match:match=re.search(r"^PMCID:\s*(PMC\d{1,12})\b",source.text,re.I|re.M)
+    return (re.search(r"PMC\d+",match[0],re.I)[0].upper() if match else "")
+
+def pmc_figure_links(raw,base):
+    """Only article figures, not logos, navigation or tracking images."""
+    soup=BeautifulSoup(raw,"html.parser")
+    result=[];seen=set()
+    for fig in soup.select("figure, .fig, .fig-section")[:60]:
+        img=fig.find("img")
+        if not img:continue
+        src=img.get("data-src") or img.get("src")
+        if not src or src.startswith("data:"):continue
+        url=urljoin(base,src)
+        try:validate_url(url)
+        except (ValueError,TypeError):continue
+        if url in seen or urlsplit(url).path.lower().endswith(".svg"):continue
+        caption=fig.find("figcaption") or fig.select_one(".caption")
+        label=plain(caption.get_text(" ",strip=True) if caption else img.get("alt") or "Figure "+str(len(result)+1),180)
+        seen.add(url);result.append((label,url))
+        if len(result)>=24:break
+    return result
+
+async def pmc_figures(pmcid):
+    if not re.fullmatch(r"PMC\d{1,12}",pmcid):return []
+    try:
+        async with web_session() as session:
+            raw,final=await fetch(session,"https://pmc.ncbi.nlm.nih.gov/articles/"+pmcid+"/")
+        return pmc_figure_links(raw,final)
+    except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):return []
+
 async def open_fulltext(pmcid):
     if not re.fullmatch(r"PMC\d{1,12}",pmcid,re.I):
         return []

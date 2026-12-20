@@ -16,3 +16,6 @@ button{font:inherit;cursor:pointer;color:#d5ded5;border:1px solid #526258;paddin
 @media(prefers-reduced-motion:reduce){.terminal:focus #cursor.active{animation:none}}
 
 .station.no-receiver{grid-template-columns:1fr}.receiver[hidden],#play-sstv[hidden]{display:none}.buttons label{font-size:11px;color:#bdc7b7;display:flex;align-items:center;gap:8px}.buttons{flex-wrap:wrap}
+
+/* Separate graphics monitor, no overlapping controls. */
+.receiver{display:block}.receiver .hardware-heading{margin-bottom:11px}.receiver .terminal-base{margin:11px 3px 4px}#scan{width:100%;height:100%;position:absolute;object-fit:contain;image-rendering:pixelated;background:#12140e}#scan[hidden],#volume-control[hidden]{display:none}#volume{width:70px;min-width:55px;accent-color:#b1d2ae;padding:0}.buttons{align-items:center}.hardware-heading{flex-wrap:wrap}

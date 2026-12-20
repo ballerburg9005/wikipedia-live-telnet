@@ -17,6 +17,11 @@ if os.geteuid()==0:
 if sys.argv[1]=='pdf':
     # poppler extracts text only (no JavaScript, no URL loading). 40 pages max.
     os.execvp('pdftotext',['pdftotext','-f','1','-l','40','-enc','UTF-8','-','-'])
+elif sys.argv[1].startswith('pdf-page-'):
+    page=int(sys.argv[1].removeprefix('pdf-page-'))
+    if not 1<=page<=40:raise ValueError('PDF page outside limit')
+    # One page only, bounded resolution and output, no temporary file or URL.
+    os.execvp('pdftoppm',['pdftoppm','-f',str(page),'-l',str(page),'-scale-to','640','-singlefile','-jpeg','-jpegopt','quality=80','-'])
 else:
     from PIL import Image, ImageOps
     Image.MAX_IMAGE_PIXELS=12_000_000
@@ -24,19 +29,31 @@ else:
     with Image.open(io.BytesIO(inp),formats=['JPEG','PNG','GIF','WEBP','PCX']) as im:
         if im.width*im.height>12_000_000:
             raise ValueError('Image dimensions too large')
-        im=ImageOps.exif_transpose(im).convert('RGB')
+        im=ImageOps.exif_transpose(im)
+        # Transparent diagrams/glyphs must not become black-on-black.
+        if im.mode in ('RGBA','LA') or 'transparency' in im.info:
+            rgba=im.convert('RGBA')
+            matte=Image.new('RGBA',rgba.size,'white')
+            matte.alpha_composite(rgba)
+            im=matte.convert('RGB')
+        else: im=im.convert('RGB')
         small=sys.argv[1].startswith('image-tiny')
+        huge=sys.argv[1].startswith('image-huge')
         codec=sys.argv[1].rsplit('-',1)[-1]
         if codec not in ('gif','pcx','robot36'):codec='jpeg'
-        im.thumbnail((80,60) if small else (160,120))
+        im.thumbnail((80,60) if small else ((320,240) if huge else (160,120)))
         out=io.BytesIO()
-        if codec=='jpeg': im.save(out,format='JPEG',quality=30 if small else 45,optimize=True)
-        else: im.quantize(colors=16 if small else 64).save(out,format='PCX' if codec=='pcx' else 'GIF')
-        limit=3000 if small else 12000
+        if codec=='jpeg': im.save(out,format='JPEG',quality=30 if small else (60 if huge else 45),optimize=True)
+        else: im.quantize(colors=16 if small else (128 if huge else 64)).save(out,format='PCX' if codec=='pcx' else 'GIF')
+        limit=3000 if small else (48000 if huge else 12000)
         if len(out.getvalue())>limit:
-            out=io.BytesIO();im.thumbnail((48,36) if small else (100,75))
-            if codec=='jpeg': im.save(out,format='JPEG',quality=25 if small else 35)
-            else: im.quantize(colors=8 if small else 32).save(out,format='PCX' if codec=='pcx' else 'GIF')
+            out=io.BytesIO();im.thumbnail((48,36) if small else ((240,180) if huge else (100,75)))
+            if codec=='jpeg': im.save(out,format='JPEG',quality=25 if small else (45 if huge else 35))
+            else: im.quantize(colors=8 if small else (64 if huge else 32)).save(out,format='PCX' if codec=='pcx' else 'GIF')
+        if len(out.getvalue())>limit and huge:
+            out=io.BytesIO();im.thumbnail((200,150))
+            if codec=='jpeg':im.save(out,format='JPEG',quality=35)
+            else:im.quantize(colors=32).save(out,format='PCX' if codec=='pcx' else 'GIF')
         if len(out.getvalue())>limit:
             raise ValueError('Frame too large')
         sys.stdout.buffer.write(out.getvalue())

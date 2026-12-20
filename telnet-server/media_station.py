@@ -117,21 +117,33 @@ async def read_pdf(url):
             raw=await run_worker(data,'pdf')
         text=raw.decode('utf-8','replace')
         pages=[]
-        for i,part in enumerate(text.split('\f'),1):
+        parts=text.split('\f')
+        if parts and not parts[-1].strip():parts.pop()
+        page_images=[(f"PDF page {i} / original layout",f"pdf-page:{i}:{final}") for i in range(1,min(40,len(parts))+1)]
+        for i,part in enumerate(parts,1):
             part=reflow_pdf_page(part)
             if part: pages.append(f'--- PDF PAGE {i} ---\n'+part)
-        if not pages: return [Source('PDF: no extractable text',final,'Scanned or encrypted PDF. OCR is not available.',kind='paper')]
+        if not pages: return [Source('PDF: no extractable text',final,'Scanned or encrypted PDF. OCR is not available. Press i for page images, when available.',kind='paper',images=page_images)]
         body='\n\n'.join(pages)
-        return [Source('Document / PDF',final,'Text extraction (first 40 pages; paragraph reflow; diagrams and layout may be missing).\n\n'+body[:100000]+('\n[Text limit reached]' if len(body)>100000 else ''),kind='paper')]
+        return [Source('Document / PDF',final,'Text extraction (first 40 pages; paragraph reflow; press i for original page images).\n\n'+body[:100000]+('\n[Text limit reached]' if len(body)>100000 else ''),kind='paper',images=page_images)]
+
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
         return []
 
-async def picture(url,tiny=False,codec="jpeg"):
+async def picture(url,tiny=False,codec="jpeg",huge=False):
     if _slots.locked(): return None
     try:
         async with _slots:
-            data,_=await download(url,'image')
-            return await run_worker(data,('image-tiny' if tiny else 'image')+('-'+codec if codec!='jpeg' else ''))
+            page=re.fullmatch(r'pdf-page:(\d{1,2}):(https?://.+)',url)
+            if page:
+                number=int(page[1])
+                if not 1<=number<=40:return None
+                data,_=await download(page[2],'pdf')
+                data=await run_worker(data,'pdf-page-'+str(number))
+            else:
+                data,_=await download(url,'image')
+            kind='image-tiny' if tiny else ('image-huge' if huge else 'image')
+            return await run_worker(data,kind+('-'+codec if codec!='jpeg' else ''))
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError): return None
 
 async def tiny_picture(jpeg,codec="jpeg"):
@@ -149,7 +161,7 @@ def image_links(html,base):
         url=urljoin(base,src)
         try: validate_url(url)
         except (ValueError,TypeError): continue
-        if url in seen or any(x in url.lower() for x in ('logo','avatar','pixel','spacer','.svg')): continue
+        if url in seen or urlsplit(url).path.lower().endswith('.svg') or any(x in url.lower() for x in ('logo','avatar','pixel','spacer')): continue
         seen.add(url);out.append(((img.get('alt') or unquote(urlsplit(url).path.rsplit('/',1)[-1]) or 'Picture')[:90],url))
         if len(out)>=8: break
     return out

@@ -1,6 +1,6 @@
 # Wikipedia Live Telnet
 
-**WIKI TELNET NIC 1.0.26**
+**WIKI TELNET NIC 1.1.0**
 
 An Internet information service for vintage computers, homebrew terminals and
 modern Telnet clients. Inspired by the academic information networks of
@@ -62,7 +62,7 @@ access check.
 | Number + Enter | Jump to a numbered page or menu entry |
 | `t` | Article contents |
 | `s`, then `d` / `f` | Find text in a Wikipedia article; next / previous match |
-| `i` | Article pictures by section; select, then f/t to transmit directly |
+| `i` | Article pictures by section; select, then f/t/g to transmit directly |
 | `a` | Ask AI about the open article, web page or document |
 | `q` / `w` | Back one level / return to Wiki prompt |
 | `r` | Redraw the current screen |
@@ -105,8 +105,9 @@ The three-digit arithmetic gate is a basic nuisance-bot check, not strong authen
 
 Market charts plot real available observations from Yahoo Finance's unofficial
 public chart endpoint, not model-generated prices. Press `d` for the latest
-session, `v` (or `7`) for seven trading sessions (seven UTC calendar days for
-crypto). Asterisks mark observations; dotted lines connect them. Prices may
+session, `7` for seven trading sessions (seven UTC calendar days for crypto),
+`2` for 14 days, `4` for 28 days, and `6` for six months. Exact asset-name
+web searches such as `:web bitcoin` put a live quote/chart first. Asterisks mark observations; dotted lines connect them. Prices may
 be delayed or incomplete; metals are futures, not spot prices. No trading.
 
 Kiwix access uses its public catalog and hosted text search where available,
@@ -142,8 +143,11 @@ data or audio is sent to a Telnet terminal.
 
 The **[live browser demo](https://syburg.my.to/telnet/)** has both screens
 built in. Connect, open `Osborne 1`, press `i`, choose a picture and press
-`f` or `t`. The real image appears on the second screen, and the reader
-returns to the same page.
+`f` (full), `t` (tiny) or `g` (huge). Robot36 is the browser default: the
+graphics monitor progressively demodulates the locally generated audio wave.
+Choose a different picture channel or simulated serial line rate before
+connecting. Press `i` on a PDF for its original page layouts or on a PubMed/PMC
+record with an accessible PMCID for article illustrations.
 
 For your own Telnet client, run the companion on a modern PC or Raspberry Pi
 from the repository root:

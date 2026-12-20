@@ -67,7 +67,11 @@ class BrowserDemoTests(unittest.IsolatedAsyncioTestCase):
             async with TestClient(TestServer(demo.app())) as client:
                 page = await client.get("/")
                 self.assertEqual(page.status, 200)
-                self.assertIn("PICTURE / 02", await page.text())
+                html=await page.text()
+                self.assertIn("GRAPHICS TERMINAL / 02",html)
+                self.assertIn('value="robot36" selected',html)
+                self.assertNotIn("Play Robot36 audio",html)
+                self.assertIn("9600 baud",html)
                 denied = await client.get("/ws", headers={"Origin": "https://foreign.invalid"})
                 self.assertEqual(denied.status, 403)
                 async with client.ws_connect("/ws?size=52x24", headers={"Origin":"http://test.local"}) as ws:

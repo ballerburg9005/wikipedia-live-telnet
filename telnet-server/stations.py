@@ -172,12 +172,24 @@ def market_query(query):
         return None
     return symbol_for(q) if q in ALIASES or re.fullmatch(r'\^?[A-Z][A-Z0-9.=-]{0,7}',query.split()[0] if query.split() else '') and len(q.split())==1 else None
 
+def market_hint(query):
+    """Quote card for exact familiar asset names without suppressing web results."""
+    q=query.strip().lower()
+    return ALIASES.get(q) or (symbol_for(query) if re.fullmatch(r"[A-Z]{2,6}[-=][A-Z]+|\^[A-Z]{2,8}",query.strip()) else None)
+
+def quote_label(symbol,data):
+    if not data:return symbol+" / price chart"
+    meta,points=data
+    price=meta.get("regularMarketPrice")
+    if not isinstance(price,(int,float)) or not math.isfinite(price):price=points[-1][1]
+    return f"{symbol} {price:,.2f} {meta.get('currency','')} / price chart"
+
 _cache={}
 _locks={}
 async def market_data(symbol,period):
-    if not symbol_for(symbol) or period not in ('week','day'):
+    if not symbol_for(symbol) or period not in ('week','day','fortnight','month','halfyear'):
         return None
-    key=(symbol,period)
+    key=(symbol,"day" if period=="day" else "history")
     if key in _cache and time.monotonic()-_cache[key][0]<120:
         return _cache[key][1]
     # One queue for all market requests avoids stampedes and abuse.
@@ -190,7 +202,7 @@ async def market_data(symbol,period):
                 # Request sufficient daily history for seven trading sessions,
                 # even across weekends and holidays.
                 url='https://query1.finance.yahoo.com/v8/finance/chart/'+quote(symbol,safe='')
-                raw,_=await fetch(session,url,{'range':'1mo' if period=='week' else '1d','interval':'1d' if period=='week' else '30m'})
+                raw,_=await fetch(session,url,{'range':'6mo' if period!='day' else '1d','interval':'1d' if period!='day' else '30m'})
             result=json.loads(raw)['chart']['result'][0]
             meta=result['meta']; ts=result.get('timestamp',[]); closes=result['indicators']['quote'][0]['close']
             points=[(int(t),float(v)) for t,v in zip(ts,closes) if isinstance(v,(int,float)) and math.isfinite(v)]
@@ -212,15 +224,22 @@ def chart_lines(meta,points,period,width,height):
         return ["No market observations available."]
     kind=str(meta.get('instrumentType','')).upper()
     crypto=kind=='CRYPTOCURRENCY'
-    if period=='week':
+    if period!='day':
         # Daily observations are distinct UTC dates. Stocks/futures use the
         # last seven available sessions; crypto uses seven consecutive dates.
         by_date={datetime.fromtimestamp(t,timezone.utc).date():(t,v) for t,v in points}
-        if crypto:
-            cutoff=max(by_date)-timedelta(days=6)
-            points=[by_date[d] for d in sorted(by_date) if d>=cutoff]
-        else:
+        if period=="week" and not crypto:
             points=[by_date[d] for d in sorted(by_date)[-7:]]
+        else:
+            latest=max(by_date)
+            if period=="halfyear":
+                from calendar import monthrange
+                month=(latest.month-7)%12+1
+                year=latest.year-(latest.month<=6)
+                cutoff=latest.replace(year=year,month=month,day=min(latest.day,monthrange(year,month)[1]))
+            else:
+                cutoff=latest-timedelta(days={"week":6,"fortnight":13,"month":27}[period])
+            points=[by_date[d] for d in sorted(by_date) if d>=cutoff]
     currency=str(meta.get('currency',''))[:8]
     symbol=str(meta.get('symbol',''))[:16]
     label=str(meta.get('shortName') or meta.get('longName') or symbol)
@@ -243,7 +262,7 @@ def chart_lines(meta,points,period,width,height):
             x=round(x0+(x1-x0)*k/steps);y=round(y0+(y1-y0)*k/steps)
             grid[y][x]='.'
     for x,y in coordinates: grid[y][x]='*'
-    lines=[f'{symbol} | {label}'[:width],(('7 CALENDAR DAYS' if crypto else 'LAST 7 TRADING SESSIONS') if period=='week' else ('LATEST DAY / UTC' if crypto else 'LATEST SESSION / UTC')),f'Last {fmt(last)} {currency}'[:width]]
+    lines=[f'{symbol} | {label}'[:width],({'week': '7 CALENDAR DAYS' if crypto else 'LAST 7 TRADING SESSIONS','day':'LATEST DAY / UTC' if crypto else 'LATEST SESSION / UTC','fortnight':'LAST 14 CALENDAR DAYS','month':'LAST 28 CALENDAR DAYS','halfyear':'LAST 6 MONTHS'}[period]),f'Last {fmt(last)} {currency}'[:width]]
     if first:
         lines.append(f'Period {100*(last/first-1):+.2f}% ({len(points)} pts)'[:width])
     else:
@@ -252,7 +271,7 @@ def chart_lines(meta,points,period,width,height):
         axis=fmt(hi) if i==0 else fmt(lo) if i==height-1 else ''
         lines.append(axis[-lw:].rjust(lw)+'|'+''.join(row))
     lines.append(' '*lw+'+'+'-'*plotw)
-    fmtdate='%m-%d' if period=='week' else '%H:%M'
+    fmtdate='%m-%d' if period!='day' else '%H:%M'
     a=datetime.fromtimestamp(points[0][0],timezone.utc).strftime(fmtdate); b=datetime.fromtimestamp(points[-1][0],timezone.utc).strftime(fmtdate)
     lines.append((a+' '*max(1,width-len(a)-len(b))+b)[:width])
     lines.append('Yahoo Finance / may be delayed')

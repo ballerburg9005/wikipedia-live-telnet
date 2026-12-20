@@ -44,3 +44,17 @@ test("PCX RLE palette decoder",()=>{
   data.set([255,0,0],data.length-768+3);data.set([0,255,0],data.length-768+6);
   assert.deepEqual(Array.from(decodePCX(data).pixels),[255,0,0,255,0,255,0,255]);
 });
+
+test("live Robot36 demodulates actual PCM, not source pixels",()=>{
+  const {decodeRobot36Pair}=require("../tools/web_demo/sstv.js");
+  const source=new Uint8ClampedArray(320*240*4);
+  for(let i=0;i<320*240;i++) source.set(i%320<160?[200,40,50,255]:[35,200,70,255],4*i);
+  const samples=robot36Samples(source);
+  for(const y of [0,2,100,238]){
+    const decoded=decodeRobot36Pair(samples,y);
+    assert.deepEqual(Array.from(decoded.slice(80*4,80*4+4)),[200,40,50,255]);
+    assert.deepEqual(Array.from(decoded.slice(240*4,240*4+4)),[35,200,70,255]);
+  }
+  const muted=decodeRobot36Pair(new Float32Array(samples.length),0);
+  assert.notDeepEqual(Array.from(muted.slice(80*4,80*4+4)),[200,40,50,255]);
+});

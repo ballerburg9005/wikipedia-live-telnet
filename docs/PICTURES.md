@@ -69,7 +69,7 @@ END RNET-JPEG
 ```
 
 This is a simple application-level transfer, not a real Telnet binary or
-SSTV negotiation option. The receiver bounds frames to 24,000 bytes, checks
+SSTV negotiation option. The receiver bounds frames to 96,000 printable bytes (48,000 decoded bytes in huge mode), checks
 the decoded byte count, JPEG framing and SHA-256, and rejects malformed
 or incomplete pictures. The companion filters out only valid complete
 frames, preserving other text and normal Telnet control bytes.
@@ -108,25 +108,30 @@ path have been tested, but acoustic decoding on actual vintage hardware
 still needs real-device validation.
 
 
-## Browser picture channels (NIC 1.0.26)
+## Browser picture channels (NIC 1.1.0)
 
-Choose the picture channel before connecting. J-92 / JPEG is the default
-(J-92 is a station label, not a new codec). GIF uses actual indexed GIF,
+Choose the picture channel before connecting. Robot 36 is the browser default;
+J-92 / JPEG is available (J-92 is a station label, not a new codec). GIF uses actual indexed GIF,
 PCX uses an 8-bit palette and run-length encoding, and None removes the
 second monitor as well as enabling text-only transfer. Robot 36 sends an
 indexed raster in a checksummed RNET-R36 envelope; the browser generates
 a phase-continuous Robot36 SSTV signal in real time using Web Audio.
-It plays automatically when permitted; the Play Robot36 button can replay it.
+It plays automatically at 12% gain when permitted; adjust Sound before or during a session.
 A phone or another computer running an SSTV decoder can listen to the
 speaker, while the article remains on the first display. The on-screen
-image is the received raster, not an acoustic decoder's result. The
+image is demodulated line by line from the local digital PCM signal, using
+known Robot36 scan timing. This is not a microphone receiver. The
 audio itself is not sent through Telnet, so a slow modem does not need
 to carry PCM. Actual speaker-to-decoder reception depends on the audio setup.
 
-In the illustration list, choose with j/k (or arrows) and press f (full) or
-t (tiny) directly. Enter still previews. For a manually configured terminal:
+In the illustration list, choose with j/k (or arrows) and press f (full), t (tiny), or g (huge) directly. Huge mode allows up to
+320×240 pixels and 48,000 decoded bytes; actual dimensions depend on the source
+and the compression budget. Enter still previews. For a manually configured terminal:
 `:pictures companion gif`, `:pictures companion pcx`,
 `:pictures companion robot36`, or `:pictures off`.
 The browser handles all four formats; the original local companion proxy
 currently expects JPEG. A capture log can be decoded to the corresponding
-file extension using picture_receiver.py.
+file extension using picture_receiver.py. Use the Line dropdown to simulate
+300, 1200, 2400, 9600 or 19200 baud, including the printable frame overhead.
+PDFs expose page rasters via i (first 40 pages); publicly accessible PMC
+article records expose figures on demand.

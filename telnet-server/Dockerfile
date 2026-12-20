@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils &
 COPY requirements.txt .
 COPY --from=wheels /wheels /wheels
 RUN pip install --no-cache-dir --no-index --find-links /wheels -r requirements.txt && rm -rf /wheels
-COPY server.py terminal.py wiki_service.py research.py retrieval.py source_index.py knowledge.py console.py stations.py media_station.py media_worker.py server.cfg ./
+COPY server.py version.py terminal.py wiki_service.py research.py retrieval.py source_index.py knowledge.py console.py stations.py media_station.py media_worker.py server.cfg ./
 ENV PYTHONUNBUFFERED=1 GUESTBOOK_DB=/data/guestbook.db
 RUN mkdir -p /data
 EXPOSE 23

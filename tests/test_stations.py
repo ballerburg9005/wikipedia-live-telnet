@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'telnet-server'),str(ROOT/'tools')]
 import server
 from stations import catalog,archive_search,chart_lines,symbol_for,market_query,market_data,stack_answers
-from media_station import frame_lines,run_worker,preview_lines,read_pdf,image_links
+from media_station import frame_lines,run_worker,preview_lines,read_pdf,image_links,picture
 from picture_receiver import decode_frame
 from knowledge import route_query,doi_lookup
 from terminal import Terminal
@@ -66,6 +66,11 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         xref=len(data);data+=b'xref\n0 6\n0000000000 65535 f \n'+b''.join(f'{off:010d} 00000 n \n'.encode() for off in offsets)+f'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode()
         with patch('media_station.download',new=AsyncMock(return_value=(data,'https://example.org/test.pdf'))):
             results=await read_pdf('https://example.org/test.pdf')
+            self.assertEqual(len(results[0].images),1)
+            rendered=await picture(results[0].images[0][1],huge=True)
+            self.assertIsNotNone(rendered)
+            from PIL import Image
+            with Image.open(io.BytesIO(rendered)) as im:self.assertGreater(im.width,160)
         self.assertIn('Research terminal PDF',results[0].text)
     async def test_image_worker_roundtrip(self):
         from PIL import Image

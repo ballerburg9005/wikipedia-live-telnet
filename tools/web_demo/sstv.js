@@ -24,19 +24,47 @@ function robot36Samples(rgba, rate=24000) {
     }
     const even=y%2===0;
     tone(even?1500:2300,4.5);tone(1900,1.5);
-    for(let x=0;x<320;x++){
-      const i=((y&~1)*320+x)*4,j=i+320*4;
-      const r=(rgba[i]+rgba[j])/2,g=(rgba[i+1]+rgba[j+1])/2,b=(rgba[i+2]+rgba[j+2])/2;
-      tone(freq(even?128+.439*r-.368*g-.071*b:128-.148*r-.291*g+.439*b),44/320);
+    for(let x=0;x<160;x++){
+      const i=((y&~1)*320+x*2)*4,j=i+320*4;
+      const r=(rgba[i]+rgba[i+4]+rgba[j]+rgba[j+4])/4,g=(rgba[i+1]+rgba[i+5]+rgba[j+1]+rgba[j+5])/4,b=(rgba[i+2]+rgba[i+6]+rgba[j+2]+rgba[j+6])/4;
+      tone(freq(even?128+.439*r-.368*g-.071*b:128-.148*r-.291*g+.439*b),44/160);
     }
   }
   return samples;
+}
+// A clean-channel FM demodulator. Uses the recurrence of three consecutive
+// sine samples, independent of phase, not the original image or tone values.
+// Transmission timing is known (local digital Robot36 loopback), not recovered
+// from room noise; no microphone access or PCM transfer over the network.
+function robot36Frequency(samples, rate, startMs, endMs) {
+  const start=Math.round(startMs*rate/1000),end=Math.round(endMs*rate/1000);
+  let num=0,den=0;
+  for(let n=start+1;n<Math.min(end-1,samples.length-1);n++){
+    const v=samples[n];num+=v*(samples[n-1]+samples[n+1]);den+=2*v*v;
+  }
+  if(den<1e-8)return 1900;
+  return Math.acos(Math.max(-1,Math.min(1,num/den)))*rate/(2*Math.PI);
+}
+function decodeRobot36Pair(samples,y,rate=24000){
+  if(y<0||y>=240||y%2)throw new Error("Expected even Robot36 scanline");
+  const pixel=(ms,duration,x,n)=>{
+    const f=robot36Frequency(samples,rate,ms+duration*x/n,ms+duration*(x+1)/n);
+    return Math.max(0,Math.min(255,(f-1500)*255/800));
+  };
+  const time=910+y*150, rgb=new Uint8ClampedArray(320*2*4);
+  const cr=Array.from({length:160},(_,x)=>pixel(time+106,44,x,160)-128);
+  const cb=Array.from({length:160},(_,x)=>pixel(time+256,44,x,160)-128);
+  for(let row=0;row<2;row++)for(let x=0;x<320;x++){
+    const l=1.164*(pixel(time+row*150+12,88,x,320)-16),i=(row*320+x)*4;
+    rgb[i]=l+1.596*cr[x>>1];rgb[i+1]=l-.392*cb[x>>1]-.813*cr[x>>1];rgb[i+2]=l+2.017*cb[x>>1];rgb[i+3]=255;
+  }
+  return rgb;
 }
 function decodePCX(data) {
   if(data.length<897 || data[0]!==10 || data[2]!==1 || data[3]!==8 || data[65]!==1 || data[data.length-769]!==12) throw new Error("Unsupported PCX");
   const u16=i=>data[i]+256*data[i+1];
   const width=u16(8)-u16(4)+1,height=u16(10)-u16(6)+1,stride=u16(66);
-  if(width<1||width>160||height<1||height>120||stride<width||stride>162)throw new Error("PCX dimensions");
+  if(width<1||width>320||height<1||height>240||stride<width||stride>322)throw new Error("PCX dimensions");
   const pixels=new Uint8ClampedArray(width*height*4),palette=data.length-768;
   let p=128;
   for(let y=0;y<height;y++){
@@ -54,4 +82,4 @@ function decodePCX(data) {
   }
   return {width,height,pixels};
 }
-if(typeof module!=="undefined") module.exports={robot36Samples,decodePCX};
+if(typeof module!=="undefined") module.exports={robot36Samples,decodeRobot36Pair,robot36Frequency,decodePCX};

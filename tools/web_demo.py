@@ -30,6 +30,20 @@ SETUP = (
 )
 
 
+BAUD_RATES = {0, 300, 1200, 2400, 9600, 19200}
+
+async def paced_chunks(data,baud):
+    """Simulate 8N1 serial framing, including actual printable picture bytes."""
+    if not baud:
+        yield data
+        return
+    step=max(1,baud//100)
+    for start in range(0,len(data),step):
+        chunk=data[start:start+step]
+        await asyncio.sleep(len(chunk)*10/baud)
+        yield chunk
+
+
 class Setup:
     """Respond only to the expected initial prompts, even across TCP chunks."""
 
@@ -100,6 +114,9 @@ class Demo:
         cols, rows = sizes[size]
         codec=request.query.get("picture","jpeg")
         if codec not in ("jpeg","gif","pcx","robot36","none"): raise web.HTTPBadRequest(text="Unsupported picture mode")
+        try:baud=int(request.query.get("baud","0"))
+        except ValueError:raise web.HTTPBadRequest(text="Unsupported baud rate")
+        if baud not in BAUD_RATES:raise web.HTTPBadRequest(text="Unsupported baud rate")
         key = client_key(request)
         if self.active >= MAX_SESSIONS or self.clients[key] >= MAX_PER_IP:
             raise web.HTTPTooManyRequests(text="Demo busy; try again later.")
@@ -125,19 +142,20 @@ class Demo:
                     chunk = await reader.read(4096)
                     if not chunk:
                         break
-                    visible, pictures = frames.feed(chunk)
-                    if visible:
-                        await ws.send_json({"type": "output", "text": visible.decode("ascii", "replace")})
-                    for fmt,picture in pictures:
-                        if codec!="none":
-                            await ws.send_json({"type":"picture","codec":fmt})
-                            await ws.send_bytes(picture)
-                    command = setup.feed(chunk)
-                    if command:
-                        writer.write(command)
-                        await writer.drain()
-                        if setup.done:
-                            await ws.send_json({"type": "status", "text": "Connected / session ready"})
+                    async for chunk in paced_chunks(chunk,baud):
+                        visible, pictures = frames.feed(chunk)
+                        if visible:
+                            await ws.send_json({"type": "output", "text": visible.decode("ascii", "replace")})
+                        for fmt,picture in pictures:
+                            if codec!="none":
+                                await ws.send_json({"type":"picture","codec":fmt})
+                                await ws.send_bytes(picture)
+                        command = setup.feed(chunk)
+                        if command:
+                            writer.write(command)
+                            await writer.drain()
+                            if setup.done:
+                                await ws.send_json({"type": "status", "text": "Connected / session ready"})
                 if rest := frames.flush():
                     await ws.send_json({"type": "output", "text": rest.decode("ascii", "replace")})
 
@@ -174,8 +192,9 @@ class Demo:
                     tokens -= len(raw)
                     if setup.step < 3:
                         continue
-                    writer.write(raw)
-                    await writer.drain()
+                    async for chunk in paced_chunks(raw,baud):
+                        writer.write(chunk)
+                        await writer.drain()
                     last_input = time.monotonic()
 
             tasks = [asyncio.create_task(upstream()), asyncio.create_task(downstream())]

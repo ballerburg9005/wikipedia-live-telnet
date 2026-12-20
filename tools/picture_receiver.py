@@ -8,8 +8,8 @@ from pathlib import Path
 
 BEGIN = b'BEGIN RNET-JPEG '
 END = b'END RNET-JPEG'
-MAX_JPEG = 12000
-MAX_FRAME = 24_000  # header, base64, CR/LF, plus narrow-screen wraps
+MAX_JPEG = 48000  # maximum payload, including opt-in huge frames
+MAX_FRAME = 96_000  # header, base64, CR/LF, plus narrow-screen wraps
 
 
 def decode_frame_packet(frame):
@@ -37,9 +37,9 @@ def decode_frame_packet(frame):
     if tag==b'JPEG':
         valid=data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
     elif tag in (b'GIF',b'R36'):
-        valid=len(data)>=14 and data[:6] in (b'GIF87a',b'GIF89a') and 0<int.from_bytes(data[6:8],'little')<=160 and 0<int.from_bytes(data[8:10],'little')<=120 and data.endswith(b';')
+        valid=len(data)>=14 and data[:6] in (b'GIF87a',b'GIF89a') and 0<int.from_bytes(data[6:8],'little')<=320 and 0<int.from_bytes(data[8:10],'little')<=240 and data.endswith(b';')
     else:
-        valid=len(data)>=897 and data[0]==10 and data[2:4]==b'\x01\x08' and data[65]==1 and data[-769]==12 and 0<int.from_bytes(data[8:10],'little')-int.from_bytes(data[4:6],'little')+1<=160 and 0<int.from_bytes(data[10:12],'little')-int.from_bytes(data[6:8],'little')+1<=120
+        valid=len(data)>=897 and data[0]==10 and data[2:4]==b'\x01\x08' and data[65]==1 and data[-769]==12 and 0<int.from_bytes(data[8:10],'little')-int.from_bytes(data[4:6],'little')+1<=320 and 0<int.from_bytes(data[10:12],'little')-int.from_bytes(data[6:8],'little')+1<=240
     if not valid: raise ValueError('Frame format mismatch')
     return {'JPEG':'jpeg','GIF':'gif','PCX':'pcx','R36':'robot36'}[tag.decode()],data
 
@@ -64,9 +64,9 @@ def robot36_wav(jpeg,output):
     from PIL import Image, ImageOps
     from pysstv.color import Robot36
     with Image.open(BytesIO(jpeg),formats=['JPEG','GIF','PCX']) as im:
-        if im.width>160 or im.height>120:
+        if im.width>320 or im.height>240:
             raise ValueError('Image exceeds RNET dimensions')
-        frame=ImageOps.pad(im.convert('RGB'),(320,240),color='black')
+        frame=ImageOps.pad(im.convert('RGB'),(320,240),color='white')
         Robot36(frame,48000,16).write_wav(str(output))
 
 

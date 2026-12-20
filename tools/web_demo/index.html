@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>WIKI TELNET NIC 1.0.26</title>
+  <title>WIKI TELNET NIC 1.1.0</title>
   <meta name="description" content="Connect to Wikipedia Live Telnet in a retro terminal, with a separate live picture receiver.">
   <link rel="stylesheet" href="style.css">
   <script src="terminal.js" defer></script>
@@ -15,7 +15,7 @@
 <header>
   <div class="identity">
     <div class="network-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-    <div><h1>WIKI TELNET NIC 1.0.26</h1><p>Network Information Center · telnet.wiki.gd</p></div>
+    <div><h1>WIKI TELNET NIC 1.1.0</h1><p>Network Information Center · telnet.wiki.gd</p></div>
   </div>
   <a class="source" href="https://github.com/ballerburg9005/wikipedia-live-telnet">Source &amp; manual ↗</a>
 </header>
@@ -23,7 +23,9 @@
   <section class="connection" aria-label="Connection">
     <div class="status"><span id="lamp" class="lamp"></span><span id="status" role="status">Offline</span></div>
     <div class="buttons">
-      <label for="codec">Picture channel <select id="codec"><option value="jpeg">J-92 / JPEG</option><option value="gif">GIF87 / LZW</option><option value="pcx">PCX / RLE</option><option value="robot36">Robot 36 / SSTV</option><option value="none">None</option></select></label>
+      <label for="codec">Picture channel <select id="codec"><option value="robot36" selected>Robot 36 / SSTV</option><option value="jpeg">J-92 / JPEG</option><option value="gif">GIF87 / LZW</option><option value="pcx">PCX / RLE</option><option value="none">None</option></select></label>
+      <label id="volume-control" for="volume">Sound <input id="volume" type="range" min="0" max="100" value="12" aria-label="SSTV audio volume"></label>
+      <label for="baud">Line <select id="baud"><option value="0">Direct</option><option value="19200">19200 baud</option><option value="9600">9600 baud</option><option value="2400">2400 baud</option><option value="1200">1200 baud</option><option value="300">300 baud</option></select></label>
       <button id="connect" class="primary" type="button">Connect</button>
       <button id="disconnect" type="button" disabled>Disconnect</button>
     </div>
@@ -52,29 +54,15 @@
       </div>
     </section>
     <aside class="receiver" aria-label="Separate picture receiver">
-      <div class="hardware-heading"><span>PICTURE / 02</span><span id="format-label">J-92 / JPEG</span></div>
+      <div class="hardware-heading"><span>GRAPHICS TERMINAL / 02</span><span id="format-label">Robot 36 / SSTV</span></div>
       <div class="picture-bezel">
         <div class="picture-display">
           <div id="no-picture"><span class="crosshair" aria-hidden="true">+</span><strong>NO PICTURE RECEIVED</strong><small>Waiting for picture channel</small></div>
+          <canvas id="scan" width="320" height="240" aria-label="Live decoded SSTV picture" hidden></canvas>
           <img id="picture" alt="Latest image transmitted from the Telnet server" hidden>
         </div>
       </div>
       <div class="terminal-base"><span><i id="picture-lamp"></i> RECEIVE</span><span id="bytes" role="status">0 BYTES</span></div>
-      <div class="picture-controls">
-        <h2>Picture transmission</h2>
-        <button id="play-sstv" type="button" hidden disabled>Play Robot36 audio</button>
-        <div class="keys">
-          <button type="button" data-key="i" disabled>Images</button>
-          <button type="button" data-key="f" disabled>Send full</button>
-          <button type="button" data-key="t" disabled>Send tiny</button>
-        </div>
-        <ol>
-          <li>Connect and answer the arithmetic access check.</li>
-          <li>At <code>Wiki&gt;</code>, enter <code>Osborne 1</code> or another article.</li>
-          <li>Open an article, press <code>i</code>, select an illustration, then <code>f</code> or <code>t</code>.</li>
-        </ol>
-        <p>Pictures arrive here while the article stays in the terminal. Robot36 generates 36-second SSTV audio locally; point a decoder at your speaker.</p>
-      </div>
     </aside>
   </div>
   <section class="guide">
@@ -82,6 +70,6 @@
     <div><h2>Use your own terminal</h2><p>These screens are connected to the real gateway. A vintage or modern client can connect directly:</p><code class="connect-command">telnet telnet.wiki.gd</code></div>
   </section>
 </main>
-<footer>NIC 1.0.26 · No confidential information over Telnet · Idle sessions expire after 45 minutes.</footer>
+<footer>NIC 1.1.0 · Idle sessions expire after 45 minutes.</footer>
 </body>
 </html>
