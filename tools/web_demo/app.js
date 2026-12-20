@@ -23,7 +23,7 @@ codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.6\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.7\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -133,8 +133,9 @@ async function received(blob,codec) {
   const gen=++generation;stopAudio();
   let display=blob;
   try{
-    if(codec==="pcx"){
-      const decoded=decodePCX(new Uint8Array(await blob.arrayBuffer()));
+    if(codec==="pcx"||codec==="mono"){
+      const raw=new Uint8Array(await blob.arrayBuffer());
+      const decoded=codec==="mono"?decodeMono(raw):decodePCX(raw);
       const canvas=document.createElement("canvas");canvas.width=decoded.width;canvas.height=decoded.height;
       canvas.getContext("2d").putImageData(new ImageData(decoded.pixels,decoded.width,decoded.height),0,0);
       display=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
@@ -417,3 +418,5 @@ async function submitDonation(d){
   }catch(_){if(d!==donation)return;d.message="Could not complete the request.";}
   if(d===donation){d.stage="done";drawDonation();}
 }
+
+

@@ -74,7 +74,7 @@ BEGIN RNET-JPEG <decoded-JPEG-byte-count> <64-hex-SHA256>
 END RNET-JPEG
 ```
 
-Other formats use the same structure with `GIF`, `PCX`, `R24`, `R36`
+Other formats use the same structure with `GIF`, `PCX`, `M1`, `R24`, `R36`
 or `R72` in place of `JPEG`; the Robot tags wrap a reduced GIF raster
 for a companion or voice bridge. The command-line capture extractor
 shown above is the JPEG extractor; the live companion accepts all the
@@ -152,7 +152,7 @@ frames. The local companion can produce the corresponding WAV. That is
 the normal way to connect a modified serial terminal or a second image
 display; the physical modem does not automatically pass voice SSTV.
 
-Native data formats remain JPEG, GIF, and PCX. J-92 is a station label,
+Native raster formats include JPEG, GIF, PCX, and M1 (1-bit packed bitmap). J-92 is a station label,
 not a new codec. GIF uses actual indexed GIF, PCX uses an 8-bit palette
 and RLE. The None option disables the graphics monitor. Huge mode
 allows up to 320×240 picture pixels and 48,000 decoded bytes; actual
@@ -173,3 +173,7 @@ Use f/t/g for explicit sizes; the page menu retains its selected row so
 other pages can be transmitted without reopening the document.
 The browser's optional Display & capture section downloads a completed
 received image as PNG, including actual demodulated SSTV pixels.
+
+## Native 8-bit clients
+
+Select `companion mono` for packed monochrome pictures. See the [native hardware and protocol guide](../clients/retro/README.md) for CP/M and C64 binaries, wiring, serial settings and the dual-port relay.

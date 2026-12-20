@@ -216,7 +216,7 @@ class Demo:
             raise web.HTTPBadRequest(text="Unsupported terminal size")
         cols, rows = sizes[size]
         codec=request.query.get("picture","jpeg")
-        if codec not in ("jpeg","gif","pcx","robot36","none"): raise web.HTTPBadRequest(text="Unsupported picture mode")
+        if codec not in ("jpeg","gif","pcx","robot36","mono","none"): raise web.HTTPBadRequest(text="Unsupported picture mode")
         try:baud=int(request.query.get("baud","0"))
         except ValueError:raise web.HTTPBadRequest(text="Unsupported baud rate")
         if baud not in BAUD_RATES:raise web.HTTPBadRequest(text="Unsupported baud rate")

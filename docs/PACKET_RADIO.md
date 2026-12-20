@@ -40,3 +40,5 @@ baud and can disable graphics. This demonstrates transfer speed, not
 AX.25 retransmission or actual RF. The separate [Bell 103/V.21 lab](../tools/sip/README.md)
 sends real modem tones through SIP; it is not an AX.25 radio modem.
 Actual on-air testing with TNCs and packet nodes is still outstanding.
+
+For serial-connected equipment, the [native CP/M and C64 clients and serial bridge](../clients/retro/README.md) accept the optional M1 monochrome channel. Use tiny pictures on constrained links; text-only remains the best default for slow packet channels.

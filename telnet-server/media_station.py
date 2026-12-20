@@ -199,7 +199,7 @@ def image_links(html,base):
 def frame_lines(jpeg,width=64,codec="jpeg"):
     """Printable, checksummed frame; fixed-width base64 lines, no terminal escapes."""
     data=base64.b64encode(jpeg).decode('ascii'); width=max(12,min(64,width))
-    tag={'jpeg':'JPEG','gif':'GIF','pcx':'PCX','robot24':'R24','robot36':'R36','robot72':'R72'}[codec]
+    tag={'jpeg':'JPEG','gif':'GIF','pcx':'PCX','robot24':'R24','robot36':'R36','robot72':'R72','mono':'M1'}[codec]
     return ['BEGIN RNET-'+tag+' '+str(len(jpeg))+' '+hashlib.sha256(jpeg).hexdigest()]+[data[i:i+width] for i in range(0,len(data),width)]+['END RNET-'+tag]
 
 def preview_lines(jpeg,width,height):

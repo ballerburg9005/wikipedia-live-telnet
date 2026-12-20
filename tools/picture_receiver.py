@@ -3,6 +3,8 @@
 import argparse
 import base64
 import hashlib
+import binascii
+import struct
 import re
 from pathlib import Path
 
@@ -16,7 +18,7 @@ def decode_frame_packet(frame):
     """Strict bounded decoder, accepting line-wrapped ASCII but not escapes."""
     if len(frame)>MAX_FRAME:
         raise ValueError('Frame is too large')
-    match=re.match(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72) ',frame)
+    match=re.match(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72|M1) ',frame)
     if not match: raise ValueError('Missing frame markers')
     tag=match[1]; end=b'END RNET-'+tag
     if not frame.rstrip().endswith(end): raise ValueError('Missing frame end')
@@ -38,10 +40,27 @@ def decode_frame_packet(frame):
         valid=data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
     elif tag in (b'GIF',b'R24',b'R36',b'R72'):
         valid=len(data)>=14 and data[:6] in (b'GIF87a',b'GIF89a') and 0<int.from_bytes(data[6:8],'little')<=320 and 0<int.from_bytes(data[8:10],'little')<=240 and data.endswith(b';')
+    elif tag==b'M1':
+        try:decode_mono(data);valid=True
+        except ValueError:valid=False
     else:
         valid=len(data)>=897 and data[0]==10 and data[2:4]==b'\x01\x08' and data[65]==1 and data[-769]==12 and 0<int.from_bytes(data[8:10],'little')-int.from_bytes(data[4:6],'little')+1<=320 and 0<int.from_bytes(data[10:12],'little')-int.from_bytes(data[6:8],'little')+1<=240
     if not valid: raise ValueError('Frame format mismatch')
-    return {'JPEG':'jpeg','GIF':'gif','PCX':'pcx','R24':'robot24','R36':'robot36','R72':'robot72'}[tag.decode()],data
+    return {'JPEG':'jpeg','GIF':'gif','PCX':'pcx','R24':'robot24','R36':'robot36','R72':'robot72','M1':'mono'}[tag.decode()],data
+
+def decode_mono(data):
+    if len(data)<8:raise ValueError("M1 header missing")
+    magic,w,h,crc=struct.unpack(">2sHHH",data[:8])
+    if magic!=b"M1" or (w,h) not in ((80,50),(160,100),(320,200)) or len(data)!=8+w*h//8:
+        raise ValueError("M1 dimensions or length")
+    bits=data[8:]
+    if binascii.crc_hqx(bits,binascii.crc_hqx(data[:6],0xFFFF))!=crc:
+        raise ValueError("M1 CRC mismatch")
+    return w,h,bits
+
+def mono_pbm(data):
+    w,h,bits=decode_mono(data)
+    return f"P4\n{w} {h}\n".encode()+bits
 
 def decode_frame_bytes(frame):
     return decode_frame_packet(frame)[1]
@@ -51,7 +70,7 @@ def decode_frame(log):
     # Search from the end of the log for a complete, intact frame. Ignore
     # unrelated text, but do not attempt to repair corrupted image bytes.
     raw=log.encode('utf-8') if isinstance(log,str) else log
-    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|GIF|PCX|R24|R36|R72)',raw))):
+    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|GIF|PCX|R24|R36|R72|M1)',raw))):
         start=raw.rfind(b'BEGIN RNET-'+match[1]+b' ',max(0,match.start()-MAX_FRAME),match.start())
         if start>=0:
             try:return decode_frame_bytes(raw[start:match.end()])
@@ -73,7 +92,10 @@ def robot36_wav(jpeg,output):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('capture',type=Path);p.add_argument('output',type=Path);p.add_argument('--robot36',type=Path,help='Also write an SSTV WAV file (requires Pillow and pysstv)');a=p.parse_args()
     jpeg=decode_frame(a.capture.read_bytes())
-    a.output.write_bytes(jpeg)
+    if jpeg.startswith(b'M1'):
+        if a.robot36:raise SystemExit('M1 capture is a packed bitmap; export to PBM first.')
+        a.output.write_bytes(mono_pbm(jpeg))
+    else:a.output.write_bytes(jpeg)
     print('Saved',a.output)
     if a.robot36:
         robot36_wav(jpeg,a.robot36)

@@ -41,7 +41,7 @@ class FrameFilter:
                 output(self.pending[:start]);self.pending=self.pending[start:];self.in_frame=True
             newline=self.pending.find(b'\n')
             if newline<0 and len(self.pending)<=110:break
-            header=re.fullmatch(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
+            header=re.fullmatch(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72|M1) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
             if not header:
                 output(self.pending[:len(prefix)]);self.pending=self.pending[len(prefix):];self.in_frame=False;continue
             end_marker=b'END RNET-'+header[1]
@@ -85,17 +85,19 @@ class PictureStore:
 
     def new(self,jpeg,want_audio,codec="jpeg"):
         payload=jpeg
-        mime={"jpeg":"image/jpeg","gif":"image/gif","robot24":"image/gif","robot36":"image/gif","robot72":"image/gif","pcx":"image/png"}[codec]
+        mime={"jpeg":"image/jpeg","gif":"image/gif","robot24":"image/gif","robot36":"image/gif","robot72":"image/gif","pcx":"image/png","mono":"image/png"}[codec]
         note=""
-        if codec=="pcx":
+        if codec in ("pcx","mono"):
             try:
                 from PIL import Image
                 from io import BytesIO
-                with Image.open(BytesIO(jpeg),formats=["PCX"]) as im:
+                from picture_receiver import mono_pbm
+                raw=mono_pbm(jpeg) if codec=="mono" else jpeg
+                with Image.open(BytesIO(raw),formats=["PCX","PPM"]) as im:
                     if im.width>320 or im.height>240:raise ValueError("PCX dimensions")
                     out=BytesIO();im.convert("RGB").save(out,format="PNG");payload=out.getvalue()
             except (ImportError,OSError,ValueError):
-                payload=None;note=" / PCX display needs Pillow"
+                payload=None;note=" / Bitmap display needs Pillow"
         with self.lock:
             self.seq+=1;self.jpeg=payload;self.mime=mime;self.wav=None
             self.wire_label=f'{len(jpeg)} {codec.upper()} bytes received'
@@ -193,7 +195,7 @@ async def run_proxy(remote,remote_port,listen_port,monitor_port,want_audio):
                     visible,pictures=filt.feed(data)
                     if visible:writer.write(visible);await writer.drain()
                     for codec,jpeg in pictures:
-                        audio_enabled=want_audio or codec in ("robot24","robot36","robot72")
+                        audio_enabled=(want_audio and codec!="mono") or codec in ("robot24","robot36","robot72")
                         seq=await asyncio.to_thread(store.new,jpeg,audio_enabled,codec)
                         if audio_enabled:
                             # At most one encoding thread; replace queued work

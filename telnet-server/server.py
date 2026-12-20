@@ -281,7 +281,7 @@ def wrap_block_of_text(lines_list, width, encoding=None):
 
 # --------------------- CONFIGURE TERMINAL ---------------------
 
-PICTURE_FORMATS=("jpeg","gif","pcx","robot36")
+PICTURE_FORMATS=("jpeg","gif","pcx","robot36","mono")
 
 def picture_choice(value):
     """Explicit capability declaration: never infer graphics support from TERM."""
@@ -347,7 +347,7 @@ async def configure_terminal(writer, reader, conf):
     reader.nav_pending = ""
     default_graphics="none" if writer.picture_mode=="off" else writer.picture_mode+" "+writer.picture_codec
     writer.write("\r\nGraphics: none (text only), companion FORMAT (decoder),\r\n"
-                 "capture FORMAT (save terminal log). Formats: jpeg/gif/pcx/robot36.\r\n"
+                 "capture FORMAT (save terminal log). Formats: jpeg/gif/pcx/robot36/mono.\r\n"
                  f"Graphics channel [{default_graphics}]: ")
     await writer.drain()
     choice=picture_choice((await read_line_custom(writer,reader)).strip() or default_graphics)
@@ -1569,7 +1569,7 @@ async def show_market(writer,reader,query,width,page_size):
             codec=writer.picture_codec
             if codec=="robot36":codec={"frame":"robot36","tiny":"robot24","huge":"robot72"}[result]
             raster=await asyncio.to_thread(market_picture,data,period,result,codec)
-            if raster:await send_picture_frame(writer,reader,raster,width,codec)
+            if raster:await send_picture_frame(writer,reader,raster,width,codec,size=result)
             continue
         return result is True
 
@@ -1786,11 +1786,17 @@ async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,l
                 writer.write("Tiny picture unavailable.\r\n");await writer.drain();return False
     if codec=="robot36":
         codec="robot24" if tiny or (not send and result=="tiny") else "robot72" if huge or (not send and result=="huge") else "robot36"
-    return await send_picture_frame(writer,reader,jpeg,width,codec)
+    size="tiny" if tiny or (not send and result=="tiny") else "huge" if huge or (not send and result=="huge") else "full"
+    return await send_picture_frame(writer,reader,jpeg,width,codec,size=size)
 
-async def send_picture_frame(writer,reader,jpeg,width,codec):
+async def send_picture_frame(writer,reader,jpeg,width,codec,size="full"):
     mode=writer.picture_mode
     writer.finish_line()
+    if codec=="mono":
+        from retro_mono import mono_payload
+        try:jpeg=await asyncio.to_thread(mono_payload,jpeg,size)
+        except (ValueError,OSError):
+            writer.write("Monochrome conversion failed.\r\n");await writer.drain();return False
     writer.write(f"Picture frame: {len(jpeg)} {codec.upper()} bytes.\r\n")
     for line in frame_lines(jpeg,min(64,width),codec):
         writer.write(line+"\r\n"); await writer.drain()
@@ -1823,7 +1829,7 @@ MORE_HELP={
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
     "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches; :outages, :incidents, :disasters, :solar, :aurora. Excerpts do not imply access to entire articles.",
-    "pictures":"At login select none, companion or capture with jpeg/gif/pcx/robot36. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio.",
+    "pictures":"At login select none, companion or capture with jpeg/gif/pcx/robot36/mono. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio. Select companion mono for NIC's 8-bit clients (80x50 / 160x100 / 320x200).",
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally. Escape, Ctrl-C or :cancel discards any draft; publication requires final y confirmation.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
     "donate":"Inside the HTTPS browser terminal, :donate opens private local key entry, :donate remove removes a contribution, :donate status checks availability. Only dedicated zero-credit OpenRouter inference keys are accepted. Raw Telnet must never carry credentials.",
@@ -1986,7 +1992,7 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
                     codec=writer.picture_codec
                     if codec=="robot36":codec={"full":"robot36","tiny":"robot24","huge":"robot72"}[k]
                     raster=await uploaded_picture(jpeg,codec,k)
-                    if raster:await send_picture_frame(writer,reader,raster,width,codec)
+                    if raster:await send_picture_frame(writer,reader,raster,width,codec,size=k)
             continue
         if action is True:return True
         if action=="reply":
@@ -2098,7 +2104,7 @@ async def run_shell(reader, writer):
                         writer.picture_mode,writer.picture_codec=choice
                         writer.write(picture_status(writer)+"\r\n")
                     else:
-                        writer.write(picture_status(writer)+"\r\nUsage: :pictures off | companion [jpeg|gif|pcx|robot36] | capture [format]\r\n")
+                        writer.write(picture_status(writer)+"\r\nUsage: :pictures off | companion [jpeg|gif|pcx|robot36|mono] | capture [format]\r\n")
                     await writer.drain()
                 elif c in (":image",":frame",":tinyframe",":hugeframe"):
                     url=cmd.partition(" ")[2].strip()
@@ -2194,7 +2200,7 @@ async def run_shell(reader, writer):
                     shell_mode = "wiki"
                 elif c == ":help":
                     writer.finish_line()
-                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [jpeg|gif|pcx|robot36]; off disables frames.",":morehelp pictures for graphics instructions."],article_width):
+                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [jpeg|gif|pcx|robot36|mono]; off disables frames.",":morehelp pictures for graphics instructions."],article_width):
                         writer.write(line+"\r\n")
                     await writer.drain()
                 elif c==":morehelp":

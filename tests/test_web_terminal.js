@@ -148,3 +148,14 @@ test("private terminal-only contribution marker survives split chunks and remove
   assert.deepEqual(seen,["add"]);assert.equal(writes.join(""),"promptWiki> ");
   ctx.routeOutput("article ]NIC-DONATE:REMOVE");assert.deepEqual(seen,["add"]);
 });
+test("M1 monochrome raster verifies CRC and preserves black/white bits",()=>{
+  const {decodeMono}=require("../tools/web_demo/sstv.js");
+  const raw=new Uint8Array(508);raw.set([77,49,0,80,0,50]);raw[8]=128;
+  let crc=65535;
+  for(let i=0;i<raw.length;i++){if(i===6||i===7)continue;crc^=raw[i]<<8;for(let j=0;j<8;j++)crc=((crc<<1)^((crc&32768)?4129:0))&65535;}
+  raw[6]=crc>>8;raw[7]=crc&255;
+  const frame=decodeMono(raw);
+  assert.equal(frame.width,80);assert.equal(frame.height,50);
+  assert.deepEqual(Array.from(frame.pixels.slice(0,8)),[0,0,0,255,255,255,255,255]);
+  raw[9]=1;assert.throws(()=>decodeMono(raw),/CRC/);
+});

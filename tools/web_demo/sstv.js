@@ -85,4 +85,17 @@ function decodePCX(data) {
   }
   return {width,height,pixels};
 }
-if(typeof module!=="undefined") module.exports={Robot36Receiver,decodeRobot36Pair,robot36Frequency,decodePCX};
+
+function decodeMono(data){
+  if(data.length<8||data[0]!==77||data[1]!==49)throw new Error("Missing M1 header");
+  const w=(data[2]<<8)|data[3],h=(data[4]<<8)|data[5];
+  if(![[80,50],[160,100],[320,200]].some(s=>s[0]===w&&s[1]===h)||data.length!==8+w*h/8)throw new Error("M1 dimensions");
+  let crc=65535;
+  for(let i=0;i<data.length;i++){if(i===6||i===7)continue;crc^=data[i]<<8;for(let j=0;j<8;j++)crc=((crc<<1)^((crc&32768)?4129:0))&65535;}
+  if(crc!==((data[6]<<8)|data[7]))throw new Error("M1 CRC");
+  const pixels=new Uint8ClampedArray(w*h*4);
+  for(let i=0;i<w*h;i++){const c=(data[8+(i>>3)]&(128>>(i&7)))?0:255;pixels.set([c,c,c,255],i*4);}
+  return {width:w,height:h,pixels};
+}
+
+if(typeof module!=="undefined") module.exports={Robot36Receiver,decodeRobot36Pair,robot36Frequency,decodePCX,decodeMono};

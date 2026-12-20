@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.6 — Network Information Center**
+**WIKI TELNET NIC 1.2.7 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -14,6 +14,15 @@ it was built for: display characters.
 | Browser terminal + graphics monitor | **[telnet.wiki.gd](https://telnet.wiki.gd/)** |
 | Raw Telnet | `telnet telnet.wiki.gd 23` |
 | SIP audio laboratory | `telnet.wiki.gd:5068` (UDP, credentials required; [setup](tools/sip/README.md)) |
+
+### 8-bit serial clients
+
+Download [Z80 CP/M NIC.COM](clients/retro/bin/NIC.COM) or
+[C64 NIC64.PRG](clients/retro/bin/NIC64.PRG). Both understand the new
+`companion mono` picture mode; the C64 displays on its VIC-II bitmap and
+CP/M saves portable bitmaps. [Hardware settings, two-port relay and build guide](clients/retro/README.md).
+The native clients are experimental and require a compatible serial
+adapter/modem or the provided serial-to-Telnet relay.
 
 ### Browser
 

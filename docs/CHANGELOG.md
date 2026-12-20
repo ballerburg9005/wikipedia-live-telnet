@@ -2,6 +2,15 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.7 — native 8-bit graphics channel
+
+- M1 1-bit raster, 80×50 / 160×100 / 320×200, CRC-16 and SHA-256 framing.
+- Downloadable Z80 CP/M COM (portable bitmap disk save) and C64 PRG
+  (native bitmap display), configurable serial ports and baud.
+- Serial-to-Telnet relay with optional independent graphics serial port.
+- Native parser, sim65 and actual COM Z80Ex emulation tests.
+- Browser and companion display support for M1; existing SSTV remains default.
+
 ## 1.2.6 — station navigation and capture
 
 - Draft cancellation via Escape/Ctrl+[/Ctrl+C or :cancel and explicit

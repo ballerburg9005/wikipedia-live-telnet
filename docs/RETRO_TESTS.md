@@ -5,6 +5,20 @@ This supplements the automated screen-model regression suite. No physical
 machine or 86Box instance was used for these tests; the operating system
 and original firmware themselves ran in hardware emulators.
 
+## NIC 1.2.7 native clients (20 December 2026)
+
+- 138 Python tests and 13 browser/Node tests passed on the ARM64 server
+  candidate, including the three M1 resolutions, SHA/CRC validation,
+  fragmented frames, serial-relay framing and browser pixel decoding.
+- Shared C decoder executed on host and sim65 (6502 instruction simulation);
+  all three geometries, corruption rejection and recovery passed.
+- The actual Z80 CP/M binary executed in Z80Ex, with emulated port I/O
+  and BDOS calls. Custom UART setup, incoming frame and every PBM pixel
+  written to disk records passed.
+- The C64 binary compiled. Full C64 hardware/KERNAL and physical wiring
+  remain untested; sim65 tests the shared decoder, not a full C64.
+  See [native client guide](../clients/retro/README.md).
+
 ## NIC 1.2.1 recheck (20 December 2026)
 
 - All 100 Python tests passed inside the deployed ARM64 image, including
