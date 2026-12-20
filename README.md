@@ -13,7 +13,7 @@ Information comes from independent, real-world sources.
 
 ## Connect
 
-- **[Live browser terminal + picture monitor](https://syburg.my.to/telnet/)** — no installation required.
+- **[Live browser terminal + picture monitor](https://telnet.wiki.gd/)** — no installation required.
 - **Direct Telnet:** `telnet telnet.wiki.gd` (port 23)
 - [Original project demonstration (older interface)](https://github.com/user-attachments/assets/06e80101-9ac3-493f-93f4-ce9fd2995af7)
 
@@ -143,7 +143,7 @@ Ordinary clients default to ASCII previews. At the native login, select
 `capture jpeg|gif|pcx|robot36` (terminal receive log). No unsolicited binary image
 data or audio is sent to a Telnet terminal.
 
-The **[live browser demo](https://syburg.my.to/telnet/)** has both screens
+The **[live browser demo](https://telnet.wiki.gd/)** has both screens
 built in. Connect, open `Osborne 1`, press `i`, choose a picture and press
 `f` (full), `t` (tiny) or `g` (huge). Robot36 is the browser default: the
 graphics monitor progressively demodulates the locally generated audio wave,

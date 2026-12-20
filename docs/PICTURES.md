@@ -15,7 +15,7 @@ enable a picture mode.
 
 ## Two-screen demonstration
 
-Use the [live browser demo](https://syburg.my.to/telnet/) or its self-hosted
+Use the [live browser demo](https://telnet.wiki.gd/) or its self-hosted
 equivalent. It is a real Telnet session plus an independent picture receiver.
 There is no simulated article or prerecorded picture. The browser chooses
 the ANSI profile and enables companion mode automatically.
