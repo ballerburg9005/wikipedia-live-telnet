@@ -264,6 +264,21 @@ def wrap_block_of_text(lines_list, width, encoding=None):
 
 # --------------------- CONFIGURE TERMINAL ---------------------
 
+PICTURE_FORMATS=("jpeg","gif","pcx","robot36")
+
+def picture_choice(value):
+    """Explicit capability declaration: never infer graphics support from TERM."""
+    parts=value.lower().split()
+    if not parts or len(parts)>2:return None
+    if len(parts)==1 and parts[0] in PICTURE_FORMATS:return "companion",parts[0]
+    mode="off" if parts[0] in ("none","off") else parts[0]
+    codec=parts[1] if len(parts)==2 else "jpeg"
+    if mode not in ("off","companion","capture") or codec not in PICTURE_FORMATS:return None
+    return mode,codec
+
+def picture_status(writer):
+    return "Picture transfer: "+writer.picture_mode+(" / "+writer.picture_codec if writer.picture_mode!="off" else "")
+
 async def configure_terminal(writer, reader, conf):
     writer.write(f"{get_welcome_logo()}\r\n")
     if conf["AI_ACTIVATED"]:
@@ -313,6 +328,17 @@ async def configure_terminal(writer, reader, conf):
     reader.set_encoding(enc)
     reader.line_mode = writer.line_mode = line_mode
     reader.nav_pending = ""
+    default_graphics="none" if writer.picture_mode=="off" else writer.picture_mode+" "+writer.picture_codec
+    writer.write("\r\nGraphics: none (text only), companion FORMAT (decoder),\r\n"
+                 "capture FORMAT (save terminal log). Formats: jpeg/gif/pcx/robot36.\r\n"
+                 f"Graphics channel [{default_graphics}]: ")
+    await writer.drain()
+    choice=picture_choice((await read_line_custom(writer,reader)).strip() or default_graphics)
+    if choice is None:
+        writer.write("Unknown graphics channel; text only.\r\n")
+        choice=("off","jpeg")
+    writer.picture_mode,writer.picture_codec=choice
+    writer.write(picture_status(writer)+"\r\n")
     writer.write("\r\nCommands: :ai :wiki :find :web :term :guestbook :help :quit\r\n")
     writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n\r\n")
     await writer.drain()
@@ -1710,15 +1736,12 @@ async def run_shell(reader, writer):
                 elif c==":kiwix":
                     await show_archive(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 elif c==":pictures":
-                    parts=cmd.partition(" ")[2].lower().split()
-                    mode=parts[0] if parts else ""
-                    codec=parts[1] if len(parts)==2 else "jpeg"
-                    if mode in ("none","off"): mode="off"
-                    if len(parts)<=2 and mode in ("off","companion","capture") and codec in ("jpeg","gif","pcx","robot36"):
-                        writer.picture_mode=mode; writer.picture_codec=codec
-                        writer.write("Picture transfer: "+mode+(" / "+codec if mode!="off" else "")+"\r\n")
+                    choice=picture_choice(cmd.partition(" ")[2])
+                    if choice:
+                        writer.picture_mode,writer.picture_codec=choice
+                        writer.write(picture_status(writer)+"\r\n")
                     else:
-                        writer.write("Picture transfer: "+writer.picture_mode+"\r\nUsage: :pictures off | companion [jpeg|gif|pcx|robot36] | capture [format]\r\n")
+                        writer.write(picture_status(writer)+"\r\nUsage: :pictures off | companion [jpeg|gif|pcx|robot36] | capture [format]\r\n")
                     await writer.drain()
                 elif c in (":image",":frame",":tinyframe",":hugeframe"):
                     url=cmd.partition(" ")[2].strip()

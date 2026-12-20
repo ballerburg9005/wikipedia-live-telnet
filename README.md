@@ -1,6 +1,6 @@
 # Wikipedia Live Telnet
 
-**WIKI TELNET NIC 1.1.0**
+**WIKI TELNET NIC 1.1.1**
 
 An Internet information service for vintage computers, homebrew terminals and
 modern Telnet clients. Inspired by the academic information networks of
@@ -17,7 +17,7 @@ Information comes from independent, real-world sources.
 - **Direct Telnet:** `telnet telnet.wiki.gd` (port 23)
 - [Original project demonstration (older interface)](https://github.com/user-attachments/assets/06e80101-9ac3-493f-93f4-ce9fd2995af7)
 
-Choose your actual screen dimensions and character set, answer the small
+Choose your actual screen dimensions, character set and graphics channel, answer the small
 arithmetic access check, then type a topic at `Wiki>`. The browser demo
 configures its own ANSI screen and selected picture channel; you only answer the
 access check.
@@ -138,13 +138,16 @@ recover an out-of-sync display or use a redraw profile.
 
 ## Pictures on a separate monitor
 
-Ordinary clients show ASCII previews only. No unsolicited binary image
+Ordinary clients default to ASCII previews. At the native login, select
+`none`, `companion jpeg|gif|pcx|robot36` (modified receiver), or
+`capture jpeg|gif|pcx|robot36` (terminal receive log). No unsolicited binary image
 data or audio is sent to a Telnet terminal.
 
 The **[live browser demo](https://syburg.my.to/telnet/)** has both screens
 built in. Connect, open `Osborne 1`, press `i`, choose a picture and press
 `f` (full), `t` (tiny) or `g` (huge). Robot36 is the browser default: the
-graphics monitor progressively demodulates the locally generated audio wave.
+graphics monitor progressively demodulates the locally generated audio wave,
+including mild simulated receiver noise.
 Choose a different picture channel or simulated serial line rate before
 connecting. Press `i` on a PDF for its original page layouts or on a PubMed/PMC
 record with an accessible PMCID for article illustrations.

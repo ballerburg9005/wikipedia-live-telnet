@@ -32,7 +32,12 @@ telnet.wiki.gd:23 by default; `--host` and `--port` select another trusted
 Telnet server. One local terminal session is supported. Both local
 listeners bind only to loopback; no public picture port is opened.
 
-At the Wiki prompt, enter `:pictures companion`. Open a Wikipedia article,
+At the native login, choose `companion jpeg` for the separate monitor or choose
+`capture jpeg` to save a normal terminal receive log. Select GIF, PCX, or
+Robot36 instead by changing the format. Enter at the graphics prompt defaults
+to text-only. Your TERM string does not advertise an image decoder; a modified
+client can answer this prompt automatically. At the Wiki prompt you can change
+the choice with `:pictures companion`. Open a Wikipedia article,
 press `i`, select the desired image, and choose one of:
 
 - `f` — normal reduced JPEG (up to 160×120 pixels, 12,000 bytes).
@@ -108,7 +113,7 @@ path have been tested, but acoustic decoding on actual vintage hardware
 still needs real-device validation.
 
 
-## Browser picture channels (NIC 1.1.0)
+## Browser picture channels (NIC 1.1.1)
 
 Choose the picture channel before connecting. Robot 36 is the browser default;
 J-92 / JPEG is available (J-92 is a station label, not a new codec). GIF uses actual indexed GIF,
@@ -120,7 +125,8 @@ It plays automatically at 12% gain when permitted; adjust Sound before or during
 A phone or another computer running an SSTV decoder can listen to the
 speaker, while the article remains on the first display. The on-screen
 image is demodulated line by line from the local digital PCM signal, using
-known Robot36 scan timing. This is not a microphone receiver. The
+known Robot36 scan timing, with mild simulated receiver hiss added to the
+actual PCM before playback and demodulation. This is not a microphone receiver. The
 audio itself is not sent through Telnet, so a slow modem does not need
 to carry PCM. Actual speaker-to-decoder reception depends on the audio setup.
 
@@ -129,8 +135,10 @@ In the illustration list, choose with j/k (or arrows) and press f (full), t (tin
 and the compression budget. Enter still previews. For a manually configured terminal:
 `:pictures companion gif`, `:pictures companion pcx`,
 `:pictures companion robot36`, or `:pictures off`.
-The browser handles all four formats; the original local companion proxy
-currently expects JPEG. A capture log can be decoded to the corresponding
+Both the browser and the local companion handle all four formats. Pillow is
+needed to display PCX in the local companion; Pillow and PySSTV generate WAV
+for its Robot36 channel. The RNET-R36 payload is a GIF raster, not audio.
+A modified vintage receiver can decode the printable base64 payload locally. A capture log can be decoded to the corresponding
 file extension using picture_receiver.py. Use the Line dropdown to simulate
 300, 1200, 2400, 9600 or 19200 baud, including the printable frame overhead.
 PDFs expose page rasters via i (first 40 pages); publicly accessible PMC

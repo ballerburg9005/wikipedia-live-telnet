@@ -93,3 +93,26 @@ class NicTests(unittest.IsolatedAsyncioTestCase):
         links=pmc_figure_links('<img src="logo.jpg"><figure><img src="https://cdn.ncbi.nlm.nih.gov/pmc/figure.jpg"><figcaption>Figure 1. Data</figcaption></figure>',"https://pmc.ncbi.nlm.nih.gov/articles/PMC123/")
         self.assertEqual(links,[("Figure 1. Data","https://cdn.ncbi.nlm.nih.gov/pmc/figure.jpg")])
         self.assertIn(NIC_BANNER,(Path(__file__).resolve().parents[1]/"tools/web_demo/index.html").read_text())
+
+    def test_explicit_native_graphics_choice(self):
+        for text,expected in [("none",("off","jpeg")),("capture pcx",("capture","pcx")),("robot36",("companion","robot36")),("companion gif",("companion","gif")),("invalid",None)]:
+            self.assertEqual(server.picture_choice(text),expected)
+        setup=Setup(codec="robot36")
+        for prompt in (b"Terminal size [80x24]: ",b"Terminal type [ansi]: ",b"Character set [ASCII]: "):setup.feed(prompt)
+        self.assertIsNone(setup.feed(b"Graphics chan"))
+        self.assertEqual(setup.feed(b"nel [none]: "),b"companion robot36\r\n")
+        self.assertIsNone(setup.feed(b"Access check: 501 + 5 = "))
+        self.assertEqual(setup.feed(b"Wiki> "),b"")
+        self.assertTrue(setup.done)
+
+    async def test_native_companion_display_formats(self):
+        from rnet_proxy import PictureStore
+        image=io.BytesIO();Image.new("RGB",(200,150),(240,40,0)).save(image,format="PNG")
+        store=PictureStore()
+        for codec in ("gif","pcx","robot36"):
+            data=await run_worker(image.getvalue(),"image-"+codec)
+            store.new(data,False,codec)
+            _,display,_,status,mime=store.snapshot_media()
+            self.assertEqual(mime,"image/png" if codec=="pcx" else "image/gif")
+            with Image.open(io.BytesIO(display)) as decoded:self.assertLessEqual(decoded.width,160)
+            self.assertIn(codec.upper(),status)

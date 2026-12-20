@@ -32,6 +32,17 @@ function robot36Samples(rgba, rate=24000) {
   }
   return samples;
 }
+// A little receiver hiss, added to the *actual PCM* before both playback and
+// demodulation. Deterministic seed makes regression tests reproducible.
+function simulateSstvChannel(samples,seed=Date.now()|0,strength=.0015){
+  const noisy=new Float32Array(samples.length);
+  let state=seed>>>0;
+  for(let i=0;i<samples.length;i++){
+    state=(Math.imul(state,1664525)+1013904223)>>>0;
+    noisy[i]=samples[i]*(.985+.008*Math.sin(i/11000))+strength*(2*state/4294967296-1);
+  }
+  return noisy;
+}
 // A clean-channel FM demodulator. Uses the recurrence of three consecutive
 // sine samples, independent of phase, not the original image or tone values.
 // Transmission timing is known (local digital Robot36 loopback), not recovered
@@ -82,4 +93,4 @@ function decodePCX(data) {
   }
   return {width,height,pixels};
 }
-if(typeof module!=="undefined") module.exports={robot36Samples,decodeRobot36Pair,robot36Frequency,decodePCX};
+if(typeof module!=="undefined") module.exports={robot36Samples,simulateSstvChannel,decodeRobot36Pair,robot36Frequency,decodePCX};

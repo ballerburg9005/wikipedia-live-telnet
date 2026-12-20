@@ -131,6 +131,8 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
             await send(profile.encode()+b"\r\0")
             await until(b"Character set")
             await send(b"ASCII\r\n")
+            await until(b"Graphics channel")
+            await send(b"none\r\n")
             await until(b"Wiki> ")
             await send(b"fail\r\n")
             self.assertIn(b"temporarily unavailable", await until(b"Wiki> "))

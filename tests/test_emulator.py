@@ -110,7 +110,7 @@ class EmulatedScreens(unittest.IsolatedAsyncioTestCase):
         wire=UrxvtWire(80,24,"ansi")
         term=Terminal(wire)
         with patch.object(server,"CONF",{"WELCOME_MSG":"Welcome"}):
-            await server.configure_terminal(term,key_data(b"80x24\r\nosborne\r\nascii\r\n"),{"AI_ACTIVATED":False})
+            await server.configure_terminal(term,key_data(b"80x24\r\nosborne\r\nascii\r\nnone\r\n"),{"AI_ACTIVATED":False})
         self.assertEqual(term.profile,"ansi")
         self.assertEqual(await server.select_option(["First","Second"],term,key_data(b"j\r\n"),term.body_rows,""),1)
         self.assertNotIn(b"\x0c",wire.raw)

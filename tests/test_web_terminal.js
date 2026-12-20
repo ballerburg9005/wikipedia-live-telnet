@@ -58,3 +58,15 @@ test("live Robot36 demodulates actual PCM, not source pixels",()=>{
   const muted=decodeRobot36Pair(new Float32Array(samples.length),0);
   assert.notDeepEqual(Array.from(muted.slice(80*4,80*4+4)),[200,40,50,255]);
 });
+
+test("mild channel noise affects the actual demodulated pixels",()=>{
+  const {simulateSstvChannel,decodeRobot36Pair}=require("../tools/web_demo/sstv.js");
+  const source=new Uint8ClampedArray(320*240*4);
+  for(let i=0;i<320*240;i++)source.set([200,40,50,255],i*4);
+  const clean=robot36Samples(source), noisy=simulateSstvChannel(clean,1234);
+  assert.notDeepEqual(noisy.slice(100,200),clean.slice(100,200));
+  const decoded=decodeRobot36Pair(noisy,0);let err=0,max=0;
+  for(let i=0;i<decoded.length;i++){let d=Math.abs(decoded[i]-source[i]);err+=d;max=Math.max(max,d);}
+  assert.ok(err/decoded.length>0&&err/decoded.length<4);
+  assert.ok(max<40);
+});

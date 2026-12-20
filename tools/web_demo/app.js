@@ -18,7 +18,7 @@ function modeUI(){const none=codecSelect.value==="none";receiver.hidden=none;doc
 codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
-const initial = "WIKI TELNET NIC 1.1.0\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nAnswer the access check, then type a topic or :help.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.1.1\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nAnswer the access check, then type a topic or :help.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -119,7 +119,7 @@ async function received(blob,codec) {
         const scale=Math.min(320/image.naturalWidth,240/image.naturalHeight);
         const w=image.naturalWidth*scale,h=image.naturalHeight*scale;
         ctx.drawImage(image,(320-w)/2,(240-h)/2,w,h);
-        const samples=robot36Samples(ctx.getImageData(0,0,320,240).data);
+        const samples=simulateSstvChannel(robot36Samples(ctx.getImageData(0,0,320,240).data));
         decodeLive(samples,gen,label);
       }else{scan.hidden=true;image.hidden=false;waiting.hidden=true;image.style.backgroundColor=edgeColor(image);}
     };

@@ -50,6 +50,8 @@ class Setup:
     def __init__(self, cols=80, rows=24, codec="jpeg"):
         command = ":pictures off" if codec=="none" else ":pictures companion"+(" "+codec if codec!="jpeg" else "")
         self.steps = ((SETUP[0][0], f"{cols}x{rows}\r\n".encode()), *SETUP[1:3], (SETUP[3][0],(command+"\r\n").encode()))
+        self.graphical_reply=("none" if codec=="none" else "companion "+codec).encode()+b"\r\n"
+        self.graphics_negotiated=False
         self.step = 0
         self.pending = b""
 
@@ -68,8 +70,15 @@ class Setup:
             start = self.pending.find(marker)
             if start < 0 or b"]: " not in self.pending[start:]:
                 return None
-        elif marker not in self.pending:
-            return None
+        else:
+            if not self.graphics_negotiated:
+                start=self.pending.find(b"Graphics channel")
+                if start>=0 and b"]: " in self.pending[start:]:
+                    self.graphics_negotiated=True
+                    self.pending=b""
+                    return self.graphical_reply
+            if marker not in self.pending:return None
+            if self.graphics_negotiated:reply=b""
         self.step += 1
         self.pending = b""
         return reply
@@ -151,9 +160,10 @@ class Demo:
                                 await ws.send_json({"type":"picture","codec":fmt})
                                 await ws.send_bytes(picture)
                         command = setup.feed(chunk)
-                        if command:
-                            writer.write(command)
-                            await writer.drain()
+                        if command is not None:
+                            if command:
+                                writer.write(command)
+                                await writer.drain()
                             if setup.done:
                                 await ws.send_json({"type": "status", "text": "Connected / session ready"})
                 if rest := frames.flush():
