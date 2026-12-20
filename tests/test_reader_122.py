@@ -119,3 +119,11 @@ class Comics(unittest.IsolatedAsyncioTestCase):
         with patch("knowledge.fetch",new=AsyncMock(return_value=(xml,"https://www.smbc-comics.com/comic/rss"))):
             result=await comic_search("smbc")
         self.assertEqual(result[0].images[0][1],"https://www.smbc-comics.com/comics/example.webp")
+
+class PublicationDates(unittest.TestCase):
+    def test_metadata_and_footer_date(self):
+        from retrieval import extract_published,dated_contents
+        self.assertEqual(extract_published('<meta property="article:published_time" content="2026-12-19T10:00:00Z">'),"2026-12-19T10:00:00Z")
+        self.assertEqual(extract_published('<meta property="article:modified_time" content="2026-12-20">'),"")
+        self.assertEqual(extract_published('<script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","datePublished":"2026-12-19"}]}</script>'),"2026-12-19")
+        self.assertEqual(dated_contents(Source("Example","https://example.org","A paragraph.\nPublished: 2026-12-19")),("2026-12-19",["A paragraph."]))

@@ -133,6 +133,62 @@ def extract_text(html, query="", max_chars=4000):
         result=BeautifulSoup(unescape(result),"html.parser").get_text(" ",strip=True)
     return title[:300],result[:max_chars]
 
+def extract_published(html):
+    """Publication metadata only: never invent a date or use Last-Modified."""
+    soup=BeautifulSoup(html,"html.parser")
+    def clean(value):
+        if not isinstance(value,str):return ""
+        value=re.sub(r"\s+"," ",value).strip()[:100]
+        if publication_date(value):return value
+        for fmt in ("%B %d, %Y","%b %d, %Y","%d %B %Y","%d %b %Y"):
+            try:return datetime.strptime(value,fmt).date().isoformat()
+            except ValueError:pass
+        return ""
+    fields={"article:published_time","og:published_time","datepublished","pubdate","publishdate","publication_date","dc.date.issued","parsely-pub-date","sailthru.date","citation_publication_date","citation_date"}
+    for m in soup.find_all("meta"):
+        name=str(m.get("property") or m.get("name") or m.get("itemprop") or "").lower()
+        if name in fields and (date:=clean(m.get("content"))):return date
+    # Prefer article JSON-LD. Avoid dates from recommendations and comment lists.
+    def find(obj,depth=0):
+        if depth>5:return ""
+        if isinstance(obj,list):
+            for item in obj[:40]:
+                if date:=find(item,depth+1):return date
+        if isinstance(obj,dict):
+            typ=obj.get("@type",[])
+            typ=[typ] if isinstance(typ,str) else typ
+            if isinstance(typ,list) and any(str(x).lower().endswith(("article","blogposting","report","posting","newsarticle")) for x in typ):
+                if date:=clean(obj.get("datePublished")):return date
+            if "@graph" in obj:return find(obj["@graph"],depth+1)
+        return ""
+    for tag in soup.select('script[type="application/ld+json"]')[:20]:
+        raw=tag.string or tag.get_text()
+        if len(raw)>100000:continue
+        try:
+            if date:=find(json.loads(raw)):return date
+        except (ValueError,TypeError):pass
+    for tag in soup.select('[itemprop="datePublished"], time.published, time.entry-date, time[pubdate], article time[datetime]')[:15]:
+        if date:=clean(tag.get("datetime") or tag.get("content") or tag.get_text(" ",strip=True)):return date
+    # Explicit visible publication label, including dates late in articles.
+    for node in soup.select("article, main")[:2] or [soup]:
+        for match in re.finditer(r"(?im)^(?:published(?: on)?|publication date|posted(?: on)?)[ :]+([^\r\n]{4,80})$",node.get_text("\n",strip=True)):
+            if date:=clean(match.group(1).strip()):return date
+    return ""
+
+def dated_contents(source):
+    """Move a publication line to the header, preserving other body text."""
+    lines=source.text.splitlines()
+    date=source.published
+    kept=[]
+    for line in lines:
+        match=re.fullmatch(r"\s*(?:Published(?: on)?|Publication date)\s*:\s*(.+)",line,re.I)
+        if match and (publication_date(match[1]) or match[1]==date or re.fullmatch(r"\d{4}(?:-\d{1,2})?",match[1])):
+            if not date:date=match[1]
+            continue
+        kept.append(line)
+    return date,kept
+
+
 def parse_results(html):
     soup = BeautifulSoup(html, "html.parser")
     results, seen = [], set()
@@ -525,7 +581,7 @@ async def retrieve(query):
                         return Source("Feed index",final,"Select an entry from the links below.",
                                       [(entry.title,entry.url) for entry in feed_entries],opened=True)
                 title, body = await asyncio.to_thread(extract_text, html, "", 18000)
-                candidate = Source(title or source.title, final, body, published=source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
+                candidate = Source(title or source.title, final, body, published=await asyncio.to_thread(extract_published,html) or source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
                 if not body or generic_page(final, title, body) or urlsplit(final).hostname == "news.google.com" or re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
                     return source if not direct else None
                 if not direct and not relevance(candidate, query):

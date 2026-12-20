@@ -476,6 +476,38 @@ async def space_alerts():
         if msg:out.append(Source("SWPC | "+str(alert.get("issue_datetime",""))[:23]+" UTC","https://www.spaceweather.gov/products/alerts-watches-and-warnings",msg[:5000],kind="feed",opened=True))
     return out
 
+async def solar_status():
+    """Current GOES flare and planetary Kp reports, independent of AI."""
+    async with web_session() as session:
+        async def read(url):
+            try:return json.loads((await fetch(session,url))[0])
+            except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):return []
+        kp,flare,history=await asyncio.gather(read("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"),read("https://services.swpc.noaa.gov/json/goes/primary/xray-flares-latest.json"),read("https://services.swpc.noaa.gov/json/goes/primary/xray-flares-7-day.json"))
+    out=[]
+    if kp and isinstance(kp[-1],dict):
+        last=kp[-1]
+        out.append(Source("Geomagnetic activity / planetary Kp","https://www.swpc.noaa.gov/products/planetary-k-index","Kp: "+str(last.get("Kp","unknown"))+" / 9\nObservation UTC: "+str(last.get("time_tag",""))+"\nGlobal index; not a local aurora visibility prediction.",published=str(last.get("time_tag","")),kind="feed",opened=True))
+    if flare and isinstance(flare[-1],dict):
+        last=flare[-1]
+        body="Current X-ray class: "+str(last.get("current_class","unknown"))+"\nLatest detected flare peak: "+str(last.get("max_class","unknown"))+" at "+str(last.get("max_time",""))+"\n\nRecent recorded flare peaks (UTC):\n"
+        body+="\n".join(str(x.get("max_time",""))+"  "+str(x.get("max_class","unknown")) for x in history[-15:] if isinstance(x,dict))
+        out.append(Source("Solar X-rays / GOES", "https://www.swpc.noaa.gov/products/goes-x-ray-flux",body,published=str(last.get("time_tag","")),kind="feed",opened=True))
+    return out
+
+async def aurora_watch():
+    url="https://aurorawatch-api.lancs.ac.uk/0.2/status/current-status.xml"
+    try:
+        async with web_session() as session:raw,_=await fetch(session,url)
+        # Strip the fixed external DTD; XML entities are not needed.
+        raw=re.sub(r"<!DOCTYPE[^>]*>","",raw)
+        if "<!ENTITY" in raw:return []
+        root=ET.fromstring(raw);node=root.find("site_status")
+        status=node.get("status_id","unknown") if node is not None else "unknown"
+        date=root.findtext("updated/datetime","")
+        meanings={"green":"No significant activity","yellow":"Minor geomagnetic activity","amber":"Possible aurora","red":"Aurora likely in the UK"}
+        return [Source("AuroraWatch UK / current alert","https://aurorawatch.lancs.ac.uk/alerts/",status.upper()+" - "+meanings.get(status,"Status unknown")+"\n\nUK-specific alert; local conditions matter. Data provided by Lancaster University, UK, using the SAMNET and/or AuroraWatchNet magnetometer networks.",published=date,kind="feed",opened=True)]
+    except (aiohttp.ClientError,asyncio.TimeoutError,ET.ParseError,ValueError):return []
+
 COMIC_FEED="https://www.smbc-comics.com/comic/rss"
 _comic_cache={}
 async def comic_search(query):

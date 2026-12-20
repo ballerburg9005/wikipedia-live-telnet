@@ -919,15 +919,12 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0)
     state={}
     selected=0
     while True:
-        # Put readable text before long URLs on narrow serial machines.
-        parts=[source.title,"",*source.text.splitlines(),"","Source URL:",source.url] if source.kind in ("feed","paper") or source.snippet_only else [source.title,source.url,"",*source.text.splitlines()]
-        meta=[]
-        if source.publisher and "Publisher:" not in source.text:
-            meta.append("Publisher: "+source.publisher)
-        if source.published and "Published:" not in source.text:
-            meta.append("Published: "+source.published)
-        if meta:
-            parts[1:1]=meta
+        # Publication comes first, even when the publisher put it in a footer.
+        from retrieval import dated_contents
+        date,body=dated_contents(source)
+        header=[source.title]+(["Published: "+date] if date else [])
+        if source.publisher and "Publisher:" not in source.text:header.append("Publisher: "+source.publisher)
+        parts=header+[""]+body+["","Source URL:",source.url] if source.kind in ("feed","paper") or source.snippet_only else header+[source.url,""]+body
         lines=wrap_block_of_text(parts,width,writer.encoding)
         images=getattr(source,"images",[])
         keys={}
@@ -1767,7 +1764,7 @@ async def show_learn(conf,writer,reader,topic,width,page_size):
         elif await browse_web(conf,writer,reader,query,width,page_size):return True
 
 async def show_situation(conf,writer,reader,width,page_size):
-    entries=[("Space sciences / NOAA bulletin",":spacealerts"),("Earthquakes / USGS latest",":feed https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.atom"),("Network incidents / Cloudflare Radar","https://radar.cloudflare.com/outage-center"),("AI capability research / METR",":feed https://metr.org/feed.xml"),("AI development indicators / LifeArchitect","https://lifearchitect.ai/asi/"),("Technology dispatch / HN",":feed https://news.ycombinator.com/rss"),("Radio and communications reference","amateur radio digital modes"),("Disaster updates / ReliefWeb","https://reliefweb.int/updates")]
+    entries=[("Space sciences / NOAA bulletin",":spacealerts"),("Earthquakes / USGS latest",":feed https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.atom"),("Network incidents / Cloudflare status",":feed https://www.cloudflarestatus.com/api/v3/incidents.rss"),("AI capability research / METR",":feed https://metr.org/feed.xml"),("AI development indicators / LifeArchitect","https://lifearchitect.ai/asi/"),("Technology dispatch / HN",":feed https://news.ycombinator.com/rss"),("Radio and communications reference","amateur radio digital modes"),("Disaster updates / GDACS",":feed https://www.gdacs.org/xml/rss.xml"),("AuroraWatch UK",":aurora"),("Solar X-rays and Kp / NOAA",":solar")]
     selected=0
     while True:
         selected=await select_option([e[0] for e in entries],writer,reader,page_size,"Network wire / current sources",initial_index=selected)
@@ -1977,6 +1974,8 @@ async def run_shell(reader, writer):
                         writer.write("Public JPEG/PNG/GIF/WebP URL: "); await writer.drain()
                         url=(await read_line_custom(writer,reader)).strip()
                     if url: await show_picture(writer,reader,url,article_width,page_size,send=c in (":frame",":tinyframe",":hugeframe"),tiny=c==":tinyframe",huge=c==":hugeframe")
+                elif c in (":aurora",":solar",":spacealerts"):
+                    await browse_web(CONF,writer,reader,c,article_width,page_size)
                 elif c==":brief":
                     await show_brief(CONF,writer,reader,article_width,page_size)
                 elif c in (":situation",":wire"):

@@ -53,8 +53,7 @@ function online(active) {
   inputEnabled(active&&!voiceBusy);
 }
 function inputEnabled(active){
-  line.disabled = !active; $("send").disabled = !active;
-  document.querySelectorAll("[data-key]").forEach(button => button.disabled = !active);
+  line.disabled = !active;
   cursor.classList.toggle("active",active);
 }
 function setStatus(text, mode = "") { status.textContent = text; lamp.className = "lamp " + mode; }
@@ -225,7 +224,4 @@ terminal.addEventListener("paste", async event => {
   }
   send(raw.replace(/[\r\n\x00-\x1f\x7f]/g," ").slice(0,768));
 });
-document.querySelectorAll("[data-key]").forEach(button => button.addEventListener("click", () => {
-  send(button.dataset.key === "enter" ? "\r\n" : button.dataset.key); terminal.focus();
-}));
 window.addEventListener("pagehide", () => { if (socket) socket.close(); if (imageURL) URL.revokeObjectURL(imageURL); });

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, parse_qs, quote, urljoin, unquote
 from dataclasses import replace
 from bs4 import BeautifulSoup
 import aiohttp
-from retrieval import Source, fetch, web_session, validate_url, parse_feed, extract_text, extract_links, generic_page, parse_results, parse_bing, parse_lite, feed_content
+from retrieval import Source, fetch, web_session, validate_url, parse_feed, extract_text, extract_published, extract_links, generic_page, parse_results, parse_bing, parse_lite, feed_content
 
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 ARXIV = "https://export.arxiv.org/api/query"
@@ -502,7 +502,7 @@ async def article_page(session, item, original_title=None):
         links=[(l,u) for l,u in item.links if u!=final]+[(l,u) for l,u in links if u!=final and all(u!=old for _,old in item.links)]
         from media_station import image_links
         images=list(item.images)+[(l,u) for l,u in await asyncio.to_thread(image_links,raw,final) if all(u!=old for _,old in item.images)]
-        return replace(item,title=title or item.title,url=final,text=body,links=links,images=images,snippet_only=False,opened=True)
+        return replace(item,title=title or item.title,url=final,text=body,links=links,images=images,published=await asyncio.to_thread(extract_published,raw) or item.published,snippet_only=False,opened=True)
     except (ValueError, aiohttp.ClientError, asyncio.TimeoutError):
         return None
 

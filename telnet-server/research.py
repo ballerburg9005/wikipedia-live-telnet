@@ -324,12 +324,12 @@ class ResearchService:
                     return await asyncio.wait_for(science_search(mode,term), 28)
                 if mode == "fulltext":
                     return await asyncio.wait_for(open_fulltext(term), 18)
-                from stations import internet_archive,archive_text,wiby_search,space_alerts,comic_search
+                from stations import internet_archive,archive_text,wiby_search,space_alerts,comic_search,solar_status,aurora_watch
                 for command,fn in ((":archive",internet_archive),(":ia-text",archive_text),(":wiby",wiby_search),(":comics",comic_search),(":memes",comic_search)):
                     if query==command or query.startswith(command+" "):
                         return await asyncio.wait_for(fn(query.partition(" ")[2].strip()),24)
-                if query==":spacealerts":
-                    return await asyncio.wait_for(space_alerts(),12)
+                if query in (":spacealerts",":solar",":aurora"):
+                    return await asyncio.wait_for({":spacealerts":space_alerts,":solar":solar_status,":aurora":aurora_watch}[query](),12)
                 if query.startswith(":seanswers "):
                     from stations import stack_answers
                     return await asyncio.wait_for(stack_answers(query.partition(" ")[2]),12)
