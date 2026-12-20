@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Same-origin browser Telnet demo and verified JPEG side channel.
+"""Same-origin browser Telnet demo and switched Robot36 voice channel.
 
 The listener is loopback-only. Clients can never choose an upstream address.
 Use a TLS reverse proxy for public hosting. No traffic or pictures are stored.
@@ -14,6 +14,7 @@ import time
 from aiohttp import WSMsgType, web
 import telnetlib3
 from rnet_proxy import FrameFilter
+from sstv_tx import RATE, SAMPLES, CHUNK_SAMPLES, encode_frame
 
 ASSETS = Path(__file__).with_name("web_demo")
 MAX_SESSIONS = 4
@@ -42,6 +43,37 @@ async def paced_chunks(data,baud):
         chunk=data[start:start+step]
         await asyncio.sleep(len(chunk)*10/baud)
         yield chunk
+
+
+async def stream_pcm(ws, pcm, rate=RATE, chunk_samples=CHUNK_SAMPLES):
+    """Clock a signed little-endian PCM stream at the analogue sample rate.
+
+    The first small chunk is available for receiver buffering immediately;
+    the final carrier transition cannot occur before the full duration.
+    """
+    if len(pcm) % 2:
+        raise ValueError("Invalid PCM byte count")
+    clock = asyncio.get_running_loop().time
+    start = clock()
+    for offset in range(0, len(pcm), 2 * chunk_samples):
+        await asyncio.sleep(max(0, start + offset / (2 * rate) - clock()))
+        await ws.send_bytes(pcm[offset:offset + 2 * chunk_samples])
+    await asyncio.sleep(max(0, start + len(pcm) / (2 * rate) - clock()))
+
+
+async def transmit_robot36(ws, raster):
+    """Switch to the simulated phone voice channel; never send a raster."""
+    await ws.send_json({"type": "sstv_start", "rate": RATE, "samples": SAMPLES,
+                        "format": "s16le", "mode": "Robot36"})
+    try:
+        pcm = await asyncio.to_thread(encode_frame, raster)
+        if len(pcm) != 2 * SAMPLES:
+            raise ValueError("Invalid Robot36 signal length")
+        await stream_pcm(ws, pcm)
+    except (OSError, ValueError):
+        await ws.send_json({"type": "sstv_end", "ok": False})
+    else:
+        await ws.send_json({"type": "sstv_end", "ok": True})
 
 
 class Setup:
@@ -144,21 +176,39 @@ class Demo:
                 connect_minwait=0.1, connect_maxwait=2), 10)
             setup, frames = Setup(cols, rows, codec), FrameFilter(typed=True)
             last_input=time.monotonic()
+            line_busy=False
             await ws.send_json({"type": "status", "text": "Connected / answer access check"})
 
+            async def visible_output(data):
+                # For Robot36 the backend raster is internal station data.
+                # Pace terminal characters only, not the hidden raster.
+                async for part in paced_chunks(data, baud if codec=="robot36" else 0):
+                    await ws.send_json({"type": "output", "text": part.decode("ascii", "replace")})
+
             async def upstream():
+                nonlocal line_busy, last_input
                 while True:
                     chunk = await reader.read(4096)
                     if not chunk:
                         break
-                    async for chunk in paced_chunks(chunk,baud):
-                        visible, pictures = frames.feed(chunk)
-                        if visible:
-                            await ws.send_json({"type": "output", "text": visible.decode("ascii", "replace")})
-                        for fmt,picture in pictures:
-                            if codec!="none":
-                                await ws.send_json({"type":"picture","codec":fmt})
-                                await ws.send_bytes(picture)
+                    async for chunk in paced_chunks(chunk, 0 if codec=="robot36" else baud):
+                        # Preserve wire order so the next page cannot appear
+                        # until the voice transmission has actually finished.
+                        for kind, value in frames.feed_events(chunk):
+                            if kind=="text":
+                                await visible_output(value)
+                            elif codec!="none":
+                                fmt,picture=value
+                                if fmt=="robot36":
+                                    line_busy=True
+                                    try:
+                                        await transmit_robot36(ws, picture)
+                                    finally:
+                                        line_busy=False
+                                        last_input=time.monotonic()
+                                else:
+                                    await ws.send_json({"type":"picture","codec":fmt})
+                                    await ws.send_bytes(picture)
                         command = setup.feed(chunk)
                         if command is not None:
                             if command:
@@ -167,7 +217,7 @@ class Demo:
                             if setup.done:
                                 await ws.send_json({"type": "status", "text": "Connected / session ready"})
                 if rest := frames.flush():
-                    await ws.send_json({"type": "output", "text": rest.decode("ascii", "replace")})
+                    await visible_output(rest)
 
             async def downstream():
                 tokens = 2048.0
@@ -200,9 +250,11 @@ class Demo:
                         await ws.close(code=1008, message=b"Input rate exceeded")
                         break
                     tokens -= len(raw)
-                    if setup.step < 3:
+                    if setup.step < 3 or line_busy:
                         continue
                     async for chunk in paced_chunks(raw,baud):
+                        if line_busy:
+                            break
                         writer.write(chunk)
                         await writer.drain()
                     last_input = time.monotonic()

@@ -130,3 +130,97 @@ class BrowserDemoTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(msg.type, (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING))
                 await asyncio.sleep(0.04)
                 self.assertEqual(demo.active, 0)
+
+    async def test_robot36_switches_to_voice_and_drops_data_until_carrier_returns(self):
+        from io import BytesIO
+        from PIL import Image
+        from unittest.mock import patch
+        from sstv_tx import SAMPLES, RATE
+        buf=BytesIO()
+        Image.new("RGB",(32,24),(200,40,50)).save(buf,format="GIF")
+        raster=buf.getvalue()
+        frame=(b"BEGIN RNET-R36 "+str(len(raster)).encode()+b" "+
+               hashlib.sha256(raster).hexdigest().encode()+b"\r\n"+
+               base64.b64encode(raster)+b"\r\nEND RNET-R36")
+        got=asyncio.Future()
+        release=asyncio.Event()
+
+        async def line(reader):
+            value=b""
+            while (c:=await reader.read(1)):
+                value+=c
+                if c==b"\n":break
+            return value
+
+        async def shell(reader,writer):
+            try:
+                for prompt in (b"Terminal size [80x24]: ",b"Terminal type [ansi]: ",
+                               b"Character set [ASCII]: ",b"Access check: 2 + 3 = ",b"Wiki> "):
+                    writer.write(prompt);await writer.drain();await line(reader)
+                writer.write(b"Before\r\n"+frame+b"\r\nAfter\r\n");await writer.drain()
+                got.set_result(await asyncio.wait_for(reader.read(1),8))
+            finally:
+                writer.close()
+
+        async def accelerated_stream(ws,pcm):
+            # Real encoder and framing, shortened playback for the regression.
+            await ws.send_bytes(pcm[:9600])
+            await release.wait()
+            for at in range(9600,len(pcm),9600):await ws.send_bytes(pcm[at:at+9600])
+
+        gateway=await telnetlib3.create_server(host="127.0.0.1",port=0,shell=shell,
+                                               encoding=False,connect_maxwait=.3)
+        port=gateway.sockets[0].getsockname()[1]
+        try:
+            with patch("web_demo.stream_pcm",new=accelerated_stream):
+                async with TestClient(TestServer(Demo(["http://test.local"],port).app())) as client:
+                    async with client.ws_connect("/ws?picture=robot36",headers={"Origin":"http://test.local"}) as ws:
+                        shown="";answered=False;pcm=bytearray();finished=False
+                        while not finished:
+                            msg=await asyncio.wait_for(ws.receive(),8)
+                            if msg.type==WSMsgType.BINARY:
+                                self.assertFalse(msg.data.startswith(b"GIF"))
+                                pcm.extend(msg.data)
+                                if len(pcm)==9600:
+                                    await ws.send_str("j")
+                                    await asyncio.sleep(.15)
+                                    self.assertFalse(got.done(),"Data passed to gateway during SSTV")
+                                    release.set()
+                            elif msg.type==WSMsgType.TEXT:
+                                d=json.loads(msg.data)
+                                if d["type"]=="output":
+                                    shown+=d["text"]
+                                    if "Access check:" in shown and not answered:
+                                        await ws.send_str("5\r\n");answered=True
+                                elif d["type"]=="sstv_start":
+                                    self.assertEqual((d["rate"],d["samples"],d["format"]),(RATE,SAMPLES,"s16le"))
+                                    self.assertIn("Before",shown)
+                                    self.assertNotIn("After",shown)
+                                elif d["type"]=="sstv_end":
+                                    self.assertTrue(d["ok"]);self.assertNotIn("After",shown);finished=True
+                                elif d["type"]=="picture":
+                                    self.fail("A Robot36 raster was sent to the browser")
+                            else:self.fail("Connection closed during SSTV")
+                        self.assertEqual(len(pcm),2*SAMPLES)
+                        while "After" not in shown:
+                            msg=await asyncio.wait_for(ws.receive(),3)
+                            self.assertEqual(msg.type,WSMsgType.TEXT)
+                            d=json.loads(msg.data)
+                            if d["type"]=="output":shown+=d["text"]
+                        await ws.send_str("k")
+                        self.assertEqual(await asyncio.wait_for(got,3),b"k")
+        finally:
+            release.set()
+            gateway.close();await gateway.wait_closed()
+
+    async def test_voice_clock_sends_samples_at_real_signal_rate(self):
+        from web_demo import stream_pcm
+        clock=asyncio.get_running_loop().time
+        packets=[]
+        class Sink:
+            async def send_bytes(self,data):packets.append((clock(),data))
+        start=clock()
+        await stream_pcm(Sink(),b"\x00\x00"*80,rate=1000,chunk_samples=20)
+        self.assertEqual([len(data) for _,data in packets],[40]*4)
+        self.assertGreaterEqual(packets[-1][0]-packets[0][0],.055)
+        self.assertGreaterEqual(clock()-start,.075)

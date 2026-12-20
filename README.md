@@ -146,8 +146,10 @@ data or audio is sent to a Telnet terminal.
 The **[live browser demo](https://telnet.wiki.gd/)** has both screens
 built in. Connect, open `Osborne 1`, press `i`, choose a picture and press
 `f` (full), `t` (tiny) or `g` (huge). Robot36 is the browser default: the
-graphics monitor progressively demodulates the locally generated audio wave,
-including mild simulated receiver noise.
+station streams an actual Robot36 audio waveform over the simulated phone
+line, and the graphics monitor progressively demodulates the arriving PCM.
+Modem data and keyboard input pause during the 37-second voice transmission,
+then resume automatically. Other picture formats use ordinary data mode.
 Choose a different picture channel or simulated serial line rate before
 connecting. Press `i` on a PDF for its original page layouts or on a PubMed/PMC
 record with an accessible PMCID for article illustrations.

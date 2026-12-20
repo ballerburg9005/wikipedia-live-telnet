@@ -8,11 +8,15 @@ const terminal = $("terminal"), output = $("screen"), cursor = $("cursor");
 const line = $("line"), status = $("status"), lamp = $("lamp");
 const image = $("picture"), waiting = $("no-picture"), bytes = $("bytes");
 const codecSelect=$("codec"), receiver=document.querySelector(".receiver"), scan=$("scan"), volume=$("volume"), baud=$("baud");
-let frameCodec="jpeg", generation=0, audioContext=null, audioSource=null, gain=null, animation=0;
+let frameCodec="jpeg", generation=0, audioContext=null, gain=null, voice=null, voiceBusy=false, voiceUnlock=0;
+const audioSources=new Set();
+let pendingTerminal="";
 function stopAudio(){
-  if(animation)cancelAnimationFrame(animation);animation=0;
-  if(audioSource){try{audioSource.stop();audioSource.disconnect();}catch(_){} audioSource=null;}
+  if(voiceUnlock)clearTimeout(voiceUnlock);voiceUnlock=0;
+  for(const source of audioSources){try{source.stop();source.disconnect();}catch(_){}}
+  audioSources.clear();
   if(gain){try{gain.disconnect();}catch(_){}gain=null;}
+  voice=null;voiceBusy=false;pendingTerminal="";
 }
 function modeUI(){const none=codecSelect.value==="none";receiver.hidden=none;document.querySelector(".station").classList.toggle("no-receiver",none);$("format-label").textContent=codecSelect.selectedOptions[0].textContent;$("volume-control").hidden=codecSelect.value!=="robot36";}
 codecSelect.addEventListener("change",modeUI);modeUI();
@@ -45,9 +49,12 @@ function fit() {
 new ResizeObserver(fit).observe(terminal); fit(); draw();
 function online(active) {
   sizeSelect.disabled = active; codecSelect.disabled=active; baud.disabled=active; $("connect").disabled = active; $("disconnect").disabled = !active;
+  inputEnabled(active&&!voiceBusy);
+}
+function inputEnabled(active){
   line.disabled = !active; $("send").disabled = !active;
   document.querySelectorAll("[data-key]").forEach(button => button.disabled = !active);
-  cursor.classList.toggle("active", active);
+  cursor.classList.toggle("active",active);
 }
 function setStatus(text, mode = "") { status.textContent = text; lamp.className = "lamp " + mode; }
 function resetImage() {
@@ -64,37 +71,61 @@ function edgeColor(img){
   const rgb=[0,1,2].map(n=>Math.round((a[n]+a[n+4]+a[n+8]+a[n+12])/4));
   return "rgb("+rgb.join(",")+")";
 }
-function decodeLive(samples,gen,baseLabel){
-  const ctx=scan.getContext("2d");
-  scan.hidden=false;image.hidden=true;waiting.hidden=true;
-  ctx.fillStyle="#101811";ctx.fillRect(0,0,320,240);
-  let start=performance.now()/1000, clock=()=>performance.now()/1000;
-  let row=0;
-  if(audioContext&&audioContext.state==="running"){
-    try{
-      const buffer=audioContext.createBuffer(1,samples.length,24000);buffer.copyToChannel(samples,0);
-      audioSource=audioContext.createBufferSource();audioSource.buffer=buffer;
-      gain=audioContext.createGain();gain.gain.value=Number(volume.value)/100;
-      audioSource.connect(gain);gain.connect(audioContext.destination);
-      start=audioContext.currentTime+.025;clock=()=>audioContext.currentTime;audioSource.start(start);
-    }catch(_){}
-  }
-  function tick(){
+function startVoice(data){
+  generation++;stopAudio();
+  voiceBusy=true;inputEnabled(false);
+  setStatus("SSTV / voice channel - modem paused","online");
+  if(imageURL)URL.revokeObjectURL(imageURL);imageURL=null;
+  image.removeAttribute("src");image.hidden=true;waiting.hidden=true;scan.hidden=false;
+  const ctx=scan.getContext("2d");ctx.fillStyle="#101811";ctx.fillRect(0,0,320,240);
+  count++;bytes.textContent="#"+count+" · SSTV RX 0/240";
+  $("picture-lamp").classList.add("on");
+  try{
+    if(data.format!=="s16le")throw new Error("Unknown PCM encoding");
+    voice={rx:new Robot36Receiver(data.rate,data.samples),ctx,nextAt:0};
+  }catch(_){voice=null;bytes.textContent="SSTV SIGNAL INVALID";}
+}
+function playPcm(samples,v){
+  if(!audioContext||audioContext.state!=="running")return;
+  try{
+    if(!gain){gain=audioContext.createGain();gain.gain.value=Number(volume.value)/100;gain.connect(audioContext.destination);}
+    const buffer=audioContext.createBuffer(1,samples.length,v.rx.rate);buffer.copyToChannel(samples,0);
+    const source=audioContext.createBufferSource();source.buffer=buffer;source.connect(gain);audioSources.add(source);
+    source.onended=()=>{audioSources.delete(source);try{source.disconnect();}catch(_){}};
+    // A small jitter buffer permits unbroken voice playback on normal links.
+    const start=v.nextAt?Math.max(v.nextAt,audioContext.currentTime+.015):audioContext.currentTime+.30;
+    source.start(start);v.nextAt=start+buffer.duration;
+  }catch(_){}
+}
+function receivePcm(buffer){
+  if(!voice)return;
+  try{
+    const v=voice;
+    const samples=v.rx.push(new Uint8Array(buffer),(row,pixels)=>v.ctx.putImageData(new ImageData(pixels,320,2),0,row));
+    playPcm(samples,v);
+    bytes.textContent="#"+count+" · SSTV RX "+v.rx.row+"/240";
+  }catch(_){voice=null;bytes.textContent="SSTV SIGNAL INVALID";}
+}
+function finishVoice(ok){
+  if(!voiceBusy)return;
+  const v=voice,complete=!!(ok&&v&&v.rx.complete);
+  // A receiver may be ~300 ms behind the physical stream. Keep input off
+  // until the final scheduled audio actually finishes, not just its upload.
+  const tail=v&&audioContext&&audioContext.state==="running"?Math.max(0,v.nextAt-audioContext.currentTime):0;
+  const gen=generation;
+  voiceUnlock=setTimeout(()=>{
     if(gen!==generation)return;
-    const elapsed=clock()-start;
-    const due=Math.min(240,Math.max(0,2*Math.floor((elapsed-.91)/.3)));
-    while(row<due){
-      const pixels=decodeRobot36Pair(samples,row);
-      ctx.putImageData(new ImageData(pixels,320,2),0,row);row+=2;
+    const queued=pendingTerminal;
+    stopAudio();
+    bytes.textContent=complete?"#"+count+" · SSTV RX 240/240 · COMPLETE":"SSTV SIGNAL INCOMPLETE";
+    if(queued){screen.write(queued);schedule();}
+    if(socket&&socket.readyState===WebSocket.OPEN){
+      setStatus("Connected / modem data restored","online");inputEnabled(true);terminal.focus();
     }
-    bytes.textContent=baseLabel+" · RX "+row+"/240";
-    if(row<240)animation=requestAnimationFrame(tick);
-    else{animation=0;bytes.textContent=baseLabel+" · COMPLETE";}
-  }
-  tick();
+  },Math.ceil((tail+.02)*1000));
 }
 async function received(blob,codec) {
-  if(codecSelect.value==="none"||blob.size<4||blob.size>48000)return;
+  if(codecSelect.value==="none"||codec==="robot36"||blob.size<4||blob.size>48000)return;
   const gen=++generation;stopAudio();
   let display=blob;
   try{
@@ -113,21 +144,13 @@ async function received(blob,codec) {
       count++;const label="#"+count+" · "+blob.size.toLocaleString("en-US")+" BYTES";
       bytes.textContent=label;
       $("picture-lamp").classList.add("on");
-      if(codec==="robot36"){
-        const c=document.createElement("canvas"); c.width=320;c.height=240;
-        const ctx=c.getContext("2d");ctx.fillStyle=edgeColor(image);ctx.fillRect(0,0,320,240);
-        const scale=Math.min(320/image.naturalWidth,240/image.naturalHeight);
-        const w=image.naturalWidth*scale,h=image.naturalHeight*scale;
-        ctx.drawImage(image,(320-w)/2,(240-h)/2,w,h);
-        const samples=simulateSstvChannel(robot36Samples(ctx.getImageData(0,0,320,240).data));
-        decodeLive(samples,gen,label);
-      }else{scan.hidden=true;image.hidden=false;waiting.hidden=true;image.style.backgroundColor=edgeColor(image);}
+      scan.hidden=true;image.hidden=false;waiting.hidden=true;image.style.backgroundColor=edgeColor(image);
     };
     image.src=imageURL;
   }catch(_){bytes.textContent="FRAME INVALID";}
 }
 function send(data) {
-  if (socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 4096) socket.send(data);
+  if (!voiceBusy && socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 4096) socket.send(data);
 }
 $("connect").addEventListener("click", () => {
   if (socket) return;
@@ -135,16 +158,24 @@ $("connect").addEventListener("click", () => {
   screen.reset(); screen.write("Connecting to telnet.wiki.gd...\r\n"); schedule(); resetImage();
   setStatus("Dialing NIC...", "connecting"); online(true);
   const url = new URL("ws", location.href); url.searchParams.set("size", sizeSelect.value); url.searchParams.set("picture",codecSelect.value); url.searchParams.set("baud",baud.value); url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(url); socket = ws; ws.binaryType = "blob";
+  const ws = new WebSocket(url); socket = ws; ws.binaryType = "arraybuffer";
   ws.addEventListener("open", () => terminal.focus());
   ws.addEventListener("message", event => {
     if (ws !== socket) return;
-    if (event.data instanceof Blob) { received(event.data,frameCodec); return; }
+    if (event.data instanceof ArrayBuffer) {
+      if(voiceBusy)receivePcm(event.data);else received(new Blob([event.data]),frameCodec);
+      return;
+    }
     try {
       const data = JSON.parse(event.data);
       if(data.type==="picture")frameCodec=data.codec;
-      if (data.type === "output") { screen.write(String(data.text)); schedule(); }
-      if (data.type === "status") setStatus(String(data.text), data.text.startsWith("Connected") ? "online" : "connecting");
+      else if(data.type==="sstv_start")startVoice(data);
+      else if(data.type==="sstv_end")finishVoice(data.ok);
+      else if (data.type === "output") {
+        if(voiceBusy)pendingTerminal=(pendingTerminal+String(data.text)).slice(-262144);
+        else{screen.write(String(data.text));schedule();}
+      }
+      else if (data.type === "status"&&!voiceBusy) setStatus(String(data.text), data.text.startsWith("Connected") ? "online" : "connecting");
     } catch (_) { /* Invalid control messages never reach the DOM. */ }
   });
   ws.addEventListener("error", () => setStatus("Unable to connect / retry later"));
@@ -162,6 +193,7 @@ $("command").addEventListener("submit", event => {
 const keys = {Enter:"\r\n",Backspace:"\x7f",Tab:"\t",ArrowUp:"\x1b[A",ArrowDown:"\x1b[B",ArrowRight:"\x1b[C",ArrowLeft:"\x1b[D",Escape:"\x1b"};
 terminal.addEventListener("keydown", event => {
   if (!socket || socket.readyState !== WebSocket.OPEN || event.metaKey || event.altKey) return;
+  if(voiceBusy){event.preventDefault();return;}
   let data = keys[event.key];
   if (event.ctrlKey) data = {a:"\x01",e:"\x05",u:"\x15"}[event.key.toLowerCase()];
   else if (!data && event.key.length === 1) data = event.key;

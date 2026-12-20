@@ -28,14 +28,31 @@ test("untrusted escape sequences do not render as markup", () => {
   assert.equal(s.text().split("\n")[0].trim(), "<script>text");
 });
 
-const {robot36Samples,decodePCX}=require("../tools/web_demo/sstv.js");
-test("Robot36 has correct duration and VIS leader frequency",()=>{
-  const samples=robot36Samples(new Uint8ClampedArray(320*240*4),24000);
-  assert.equal(samples.length,885840);
+const {Robot36Receiver,decodePCX,decodeRobot36Pair}=require("../tools/web_demo/sstv.js");
+const {spawnSync}=require("node:child_process");
+const path=require("node:path");
+// Use the actual Python station transmitter, not a local browser generator.
+function wave(noise,split=true){
+  const code=`from sstv_tx import encode_rgb
+import sys
+left=bytes([200,40,50])
+right=bytes([35,200,70]) if ${split?"True":"False"} else left
+sys.stdout.buffer.write(encode_rgb((left*160+right*160)*240,seed=1234,noise=${noise}))`;
+  const result=spawnSync("python3",["-c",code],{env:{...process.env,PYTHONPATH:path.join(__dirname,"../tools")},maxBuffer:3*1024*1024});
+  assert.equal(result.status,0,result.stderr?.toString());
+  return result.stdout;
+}
+let clean;
+test("station Robot36 signal has correct duration and VIS leader frequency",()=>{
+  clean=wave(0);
+  assert.equal(clean.length,885840*2);
+  const rx=new Robot36Receiver();
+  const head=rx.push(clean.subarray(0,4800));
   let crossings=0;
-  for(let i=1;i<2400;i++)if(samples[i-1]<0&&samples[i]>=0)crossings++;
+  for(let i=1;i<head.length;i++)if(head[i-1]<0&&head[i]>=0)crossings++;
   assert.ok(crossings>=189&&crossings<=191);
-  assert.ok(samples.every(Number.isFinite));
+  assert.ok(head.every(Number.isFinite));
+  assert.equal(rx.row,0);
 });
 test("PCX RLE palette decoder",()=>{
   const data=new Uint8Array(128+4+769);
@@ -44,29 +61,43 @@ test("PCX RLE palette decoder",()=>{
   data.set([255,0,0],data.length-768+3);data.set([0,255,0],data.length-768+6);
   assert.deepEqual(Array.from(decodePCX(data).pixels),[255,0,0,255,0,255,0,255]);
 });
-
-test("live Robot36 demodulates actual PCM, not source pixels",()=>{
-  const {decodeRobot36Pair}=require("../tools/web_demo/sstv.js");
-  const source=new Uint8ClampedArray(320*240*4);
-  for(let i=0;i<320*240;i++) source.set(i%320<160?[200,40,50,255]:[35,200,70,255],4*i);
-  const samples=robot36Samples(source);
+test("stream receiver demodulates actual incoming PCM only when full scan pairs arrive",()=>{
+  const rx=new Robot36Receiver(), decoded=[];
+  const onPair=(y,pixels)=>decoded.push([y,pixels]);
+  const firstPair=(910+300)*24*2;
+  rx.push(clean.subarray(0,firstPair-2),onPair);
+  assert.equal(rx.row,0);
+  rx.push(clean.subarray(firstPair-2,firstPair),onPair);
+  assert.equal(rx.row,2);
+  for(let offset=firstPair;offset<clean.length;offset+=9600)rx.push(clean.subarray(offset,offset+9600),onPair);
+  assert.equal(rx.complete,true);
+  assert.equal(decoded.length,120);
   for(const y of [0,2,100,238]){
-    const decoded=decodeRobot36Pair(samples,y);
-    assert.deepEqual(Array.from(decoded.slice(80*4,80*4+4)),[200,40,50,255]);
-    assert.deepEqual(Array.from(decoded.slice(240*4,240*4+4)),[35,200,70,255]);
+    const pixels=decoded[y/2][1];
+    // Quantization to the transmitted 16-bit waveform changes at most one unit.
+    for(const [x,expected] of [[80,[200,40,50,255]],[240,[35,200,70,255]]]){
+      const actual=Array.from(pixels.slice(x*4,x*4+4));
+      assert.ok(actual.every((v,i)=>Math.abs(v-expected[i])<=1),actual);
+    }
   }
-  const muted=decodeRobot36Pair(new Float32Array(samples.length),0);
-  assert.notDeepEqual(Array.from(muted.slice(80*4,80*4+4)),[200,40,50,255]);
+  assert.notDeepEqual(Array.from(decodeRobot36Pair(new Float32Array(885840),0).slice(80*4,80*4+4)),[200,40,50,255]);
 });
-
-test("mild channel noise affects the actual demodulated pixels",()=>{
-  const {simulateSstvChannel,decodeRobot36Pair}=require("../tools/web_demo/sstv.js");
-  const source=new Uint8ClampedArray(320*240*4);
-  for(let i=0;i<320*240;i++)source.set([200,40,50,255],i*4);
-  const clean=robot36Samples(source), noisy=simulateSstvChannel(clean,1234);
-  assert.notDeepEqual(noisy.slice(100,200),clean.slice(100,200));
-  const decoded=decodeRobot36Pair(noisy,0);let err=0,max=0;
-  for(let i=0;i<decoded.length;i++){let d=Math.abs(decoded[i]-source[i]);err+=d;max=Math.max(max,d);}
+test("noise affects the transmitted signal and actual demodulated pixels",()=>{
+  const noisy=wave(.0015),rx=new Robot36Receiver();
+  assert.notDeepEqual(noisy.subarray(100,200),clean.subarray(100,200));
+  let decoded;
+  rx.push(noisy.subarray(0,(910+300)*24*2),(y,pixels)=>{decoded=pixels;});
+  let err=0,max=0;
+  for(let i=0;i<decoded.length;i++){
+    const expected=(Math.floor(i/4)%320<160?[200,40,50,255]:[35,200,70,255])[i%4];
+    const d=Math.abs(decoded[i]-expected);err+=d;max=Math.max(max,d);
+  }
   assert.ok(err/decoded.length>0&&err/decoded.length<4);
   assert.ok(max<40);
+});
+test("receiver refuses partial sample and overflow frames",()=>{
+  const rx=new Robot36Receiver();
+  assert.throws(()=>rx.push(new Uint8Array(3)));
+  assert.throws(()=>rx.push(new Uint8Array(885840*2+2)));
+  assert.equal(rx.offset,0);
 });

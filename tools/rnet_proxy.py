@@ -23,45 +23,52 @@ class FrameFilter:
         self.in_frame=False
         self.typed=typed
 
-    def feed(self,data):
+    def feed_events(self,data):
+        """Return text and verified frames in original wire order."""
         prefix=b'BEGIN RNET-'
         self.pending+=data
-        out=[]; pictures=[]
+        events=[]
+        def output(value):
+            if value: events.append(('text',value))
         while self.pending:
             if not self.in_frame:
                 start=self.pending.find(prefix)
                 if start<0:
                     keep=next((n for n in range(min(len(prefix)-1,len(self.pending)),0,-1) if self.pending.endswith(prefix[:n])),0)
-                    if keep:out.append(self.pending[:-keep]);self.pending=self.pending[-keep:]
-                    else:out.append(self.pending);self.pending=b''
+                    if keep:output(self.pending[:-keep]);self.pending=self.pending[-keep:]
+                    else:output(self.pending);self.pending=b''
                     break
-                out.append(self.pending[:start]);self.pending=self.pending[start:];self.in_frame=True
+                output(self.pending[:start]);self.pending=self.pending[start:];self.in_frame=True
             newline=self.pending.find(b'\n')
             if newline<0 and len(self.pending)<=110:break
             header=re.fullmatch(rb'BEGIN RNET-(JPEG|GIF|PCX|R36) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
             if not header:
-                out.append(self.pending[:len(prefix)]);self.pending=self.pending[len(prefix):];self.in_frame=False;continue
+                output(self.pending[:len(prefix)]);self.pending=self.pending[len(prefix):];self.in_frame=False;continue
             end_marker=b'END RNET-'+header[1]
             end=self.pending.find(end_marker,newline)
             restart=self.pending.find(prefix,newline)
             if restart>=0 and (end<0 or restart<end):
-                out.append(self.pending[:restart]);self.pending=self.pending[restart:];continue
+                output(self.pending[:restart]);self.pending=self.pending[restart:];continue
             if end<0:
                 if len(self.pending)>MAX_FRAME:
-                    out.append(self.pending);self.pending=b'';self.in_frame=False
+                    output(self.pending);self.pending=b'';self.in_frame=False
                 break
             stop=end+len(end_marker)
             frame,self.pending=self.pending[:stop],self.pending[stop:]
             self.in_frame=False
             try:codec,picture=decode_frame_packet(frame)
             except ValueError:
-                out.append(frame);continue
+                output(frame);continue
             if not self.typed and codec!='jpeg':
                 # The simple local legacy monitor accepts JPEG only.
-                out.append(frame);continue
-            pictures.append((codec,picture) if self.typed else picture)
-            out.append(b'[Picture received on companion display]')
-        return b''.join(out),pictures
+                output(frame);continue
+            events.append(('picture',(codec,picture) if self.typed else picture))
+            output(b'[Picture received on companion display]')
+        return events
+
+    def feed(self,data):
+        events=self.feed_events(data)
+        return b''.join(value for kind,value in events if kind=='text'),[value for kind,value in events if kind=='picture']
 
     def flush(self):
         pending,self.pending=self.pending,b''

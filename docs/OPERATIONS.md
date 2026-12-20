@@ -124,8 +124,12 @@ python3 tools/web_demo.py --telnet-port 8023
 Open [http://127.0.0.1:8786](http://127.0.0.1:8786). The bridge binds
 exclusively to loopback. It configures ANSI/ASCII on the selected screen,
 leaves the real access check for the user, and enables companion mode once
-the Wiki prompt appears. It verifies JPEG frames using the same receiver
-as the local companion and relays only the decoded JPEG to the browser.
+the Wiki prompt appears. It verifies all bounded picture frames using the
+same receiver as the local companion. In Robot36 mode the station generates
+a 24 kHz signed 16-bit mono audio stream, clocks its samples over the
+WebSocket for 36.91 seconds, and suspends the text and input channel until
+the voice transmission ends. The raster never reaches the browser in that
+mode. The ordinary data-mode formats remain compact.
 
 The project demo is served directly at **[https://telnet.wiki.gd/](https://telnet.wiki.gd/)**.
 HTTP and the former `https://syburg.my.to/telnet/` address redirect there.
@@ -238,5 +242,6 @@ modem or screen emulator). Osborne reference: [Osborne 1 Technical Manual
 | `telnet-server/stations.py` | Archive search and market charts |
 | `telnet-server/media_station.py`, `media_worker.py` | Public image/PDF extraction and reduction |
 | `tools/rnet_proxy.py`, `picture_receiver.py` | Local picture companion, verified capture and optional Robot36 |
+| `tools/sstv_tx.py` | Station-side Robot36 PCM encoder for the browser voice channel |
 | `tools/web_demo.py`, `tools/web_demo/` | Optional WebSocket bridge and browser client |
 | `tests/`, `.github/workflows/` | Regression tests and multi-platform container CI |
