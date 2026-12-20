@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>WIKI TELNET NIC 1.2.3</title>
+  <title>WIKI TELNET NIC 1.2.4</title>
   <meta name="description" content="Connect to Wikipedia Live Telnet in a retro terminal, with a separate live picture receiver.">
   <link rel="stylesheet" href="style.css">
   <script src="terminal.js" defer></script>
@@ -15,7 +15,7 @@
 <header>
   <div class="identity">
     <div class="network-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-    <div><h1>WIKI TELNET NIC 1.2.3</h1><p>Network Information Center · telnet.wiki.gd</p></div>
+    <div><h1>WIKI TELNET NIC 1.2.4</h1><p>Network Information Center · telnet.wiki.gd</p></div>
   </div>
   <a class="source" href="https://github.com/ballerburg9005/wikipedia-live-telnet">Source &amp; manual ↗</a>
 </header>
@@ -36,15 +36,10 @@
       <div class="terminal-bezel">
         <div id="terminal" class="terminal" tabindex="0" role="region" aria-label="Terminal screen. Focus here to type.">
           <pre id="screen" aria-label="Terminal output"></pre><span id="cursor" class="cursor" aria-hidden="true"></span>
+          <textarea id="terminal-keyboard" class="terminal-keyboard" tabindex="-1" aria-label="Terminal keyboard" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" rows="1" disabled></textarea>
         </div>
       </div>
       <div class="terminal-base"><span><i></i> POWER</span><span>TEXT DISPLAY</span></div>
-      <div class="input-group">
-        <form id="command" autocomplete="off">
-          <label class="sr-only" for="line">Command or access-check answer</label>
-          <input id="line" type="text" placeholder="Type a command or answer" maxlength="768" autocapitalize="off" spellcheck="false" disabled>
-        </form>
-      </div>
     </section>
     <aside class="receiver" aria-label="Separate picture receiver">
       <div class="hardware-heading"><span>GRAPHICS TERMINAL / 02</span><span id="format-label">Robot 36 / SSTV</span></div>
@@ -59,7 +54,7 @@
     </aside>
   </div>
   <section class="guide">
-    <div><h2>Explore the network</h2><p>Type any Wikipedia topic, or try a station command.</p><div class="examples"><code>:science quantum</code><code>:web AGI news</code><code>:market gold</code><code>:ai</code></div></div>
+    <div><h2>Explore the network</h2><p>Type any Wikipedia topic, or try a station command.</p><div class="examples"><code>:science quantum</code><code>:web AGI news</code><code>:market gold</code><code>:ai</code><code>:asmr</code></div></div>
     <div><h2>Use your own terminal</h2><p>These screens are connected to the real gateway. A vintage or modern client can connect directly:</p><code class="connect-command">telnet telnet.wiki.gd</code></div>
     <div><h2>SIP modem lab</h2><p>Authenticated SIP: telnet.wiki.gd:5068 (UDP), G.711. Bell 103: 103; V.21: 21; SSTV test: 24, 36, 72. Ask the operator for credentials. No PSTN number.</p><a href="https://github.com/ballerburg9005/wikipedia-live-telnet/tree/main/tools/sip">Dial-in setup</a></div>
   </section>
@@ -82,6 +77,6 @@
     <p>You can revoke the key at OpenRouter at any time. Never paste keys into Telnet.</p>
   </details>
 </main>
-<footer>NIC 1.2.3 · Idle sessions expire after 45 minutes.</footer>
+<footer>NIC 1.2.4 · Idle sessions expire after 45 minutes.</footer>
 </body>
 </html>

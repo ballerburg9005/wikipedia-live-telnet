@@ -996,7 +996,7 @@ HOME_LINES=[
     "LIBRARY    :library  :archive  :learn",
     "MARKETS    :market  :quotes",
     "NETWORK    :web  :wiby  :ai  :pictures  :donate",
-    "COMMUNITY  :board  :exchange  :comics",
+    "COMMUNITY  :board  :exchange  :comics  :asmr",
     "CONSOLE    :term  :history  :morehelp  :quit",
 ]
 LEARN_TOPICS=["AGI","Physics","Chemistry","Biology","Astronomy","Mathematics","Earth science","Computer science","Scientific method","Statistics","History of science"]
@@ -1604,6 +1604,47 @@ async def show_comics(conf,writer,reader,query,width,page_size):
         else:
             writer.write("No comic at that number.\r\n");await writer.drain()
 
+async def show_asmr(writer,reader,query,width,page_size):
+    """Video stills and caption previews use the existing reader and picture channel."""
+    from asmr_station import videos,video_card,CHANNEL_NAME
+    writer.finish_line()
+    writer.write("Tuning ASMR station...\r\n");await writer.drain()
+    try:items=await asyncio.wait_for(videos(query),10)
+    except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):items=[]
+    if not items:
+        writer.write("No matching recent videos, or channel feed unavailable. Try :asmr.\r\n")
+        await writer.drain();return False
+    index=0
+    cards={}
+    while True:
+        choice=await select_option([v.title for v in items],writer,reader,page_size,
+            CHANNEL_NAME,initial_index=index,action_keys=("f","t","g") if writer.picture_mode!="off" else ())
+        if choice=="superquit":return True
+        if not isinstance(choice,(int,tuple)):return False
+        action,index=choice if isinstance(choice,tuple) else ("",choice)
+        video=items[index]
+        if action and await show_picture(writer,reader,video.thumbnail,width,page_size,send=True,
+                tiny=action=="t",huge=action=="g",label=video.title):return True
+        while True:
+            video=items[index]
+            if video.ident not in cards:
+                writer.finish_line()
+                writer.write("Checking public captions...\r\n");await writer.drain()
+                cards[video.ident]=await video_card(video)
+            keys={"p":"previous","n":"next","i":"picture"}
+            if writer.picture_mode!="off":keys.update({"f":"frame","t":"tiny","g":"huge"})
+            result=await paginate(wrap_block_of_text(cards[video.ident],width,writer.encoding),
+                writer,reader,page_size,enter_label="back",extra_keys=keys,
+                extra_hint="p/n:video i:pic"+(" f/t/g:send" if "f" in keys else ""))
+            if result in ("picture","frame","tiny","huge"):
+                if await show_picture(writer,reader,video.thumbnail,width,page_size,
+                    send=result!="picture",tiny=result=="tiny",huge=result=="huge",label=video.title):return True
+                continue
+            if result in ("previous","next"):
+                index=(index+(-1 if result=="previous" else 1))%len(items);continue
+            if result is True:return True
+            break
+
 async def show_library(conf,writer,reader,query,width,page_size):
     selected=0
     while True:
@@ -1736,6 +1777,7 @@ MORE_HELP={
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally and published with the post.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
     "donate":"Use :donate for the HTTPS contribution page. Only dedicated zero-credit OpenRouter inference keys are accepted; never paste credentials into Telnet.",
+    "asmr":"Use :asmr for Rapunzel ASMR recent videos, or :asmr followed by a title fragment. Enter checks public captions; i previews the thumbnail, f/t/g transmits, p/n changes video. When captions are inaccessible an explicitly station-generated text interlude appears.",
     "comics":"Use :comics to choose xkcd or Saturday Morning Breakfast Cereal. :comics 123 jumps to an xkcd comic, p/n previous/next, z random, i preview, f/t/g transmit. :guestbook opens the older guestbook."
 }
 
@@ -2003,6 +2045,8 @@ async def run_shell(reader, writer):
                     # Browser bridge supplies only a coarse optional preference, never an IP.
                     loc=cmd.partition(" ")[2].strip()
                     if board.board_key(loc):writer.board_hint=loc
+                elif c==":asmr":
+                    await show_asmr(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 elif c in (":comics",":memes"):
                     await show_comics(CONF,writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
                 elif c in (":archive",":wiby"):

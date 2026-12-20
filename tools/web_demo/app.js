@@ -5,7 +5,7 @@ if (window.innerWidth < 570) sizeSelect.value = "40x16";
 else if (window.innerWidth < 900) sizeSelect.value = "52x24";
 let screen;
 const terminal = $("terminal"), output = $("screen"), cursor = $("cursor");
-const line = $("line"), status = $("status"), lamp = $("lamp");
+const keyboard = $("terminal-keyboard"), status = $("status"), lamp = $("lamp");
 const image = $("picture"), waiting = $("no-picture"), bytes = $("bytes");
 const codecSelect=$("codec"), receiver=document.querySelector(".receiver"), scan=$("scan"), volume=$("volume"), baud=$("baud");
 let frameCodec="jpeg", generation=0, audioContext=null, gain=null, voice=null, voiceBusy=false, voiceUnlock=0;
@@ -23,7 +23,7 @@ codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
 let uploadPrompt=false,outputTail="",uploading=false;
-const initial = "WIKI TELNET NIC 1.2.3\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nAnswer the access check, then type a topic or :help.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.4\r\n\r\nLive Wikipedia / scientific literature / news / markets\r\n\r\nPress CONNECT to open a real Telnet session.\r\nTap/click the terminal to type. Answer the access check, then type a topic or :help.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -53,7 +53,7 @@ function online(active) {
   inputEnabled(active&&!voiceBusy);
 }
 function inputEnabled(active){
-  line.disabled = !active;
+  keyboard.disabled = !active;
   cursor.classList.toggle("active",active);
 }
 function setStatus(text, mode = "") { status.textContent = text; lamp.className = "lamp " + mode; }
@@ -192,13 +192,47 @@ $("connect").addEventListener("click", () => {
 });
 sizeSelect.addEventListener("change", () => { newScreen(); fit(); draw(); });
 $("disconnect").addEventListener("click", () => { if (socket) socket.close(); });
-$("command").addEventListener("submit", event => {
-  event.preventDefault(); if (!line.value) { send("\r\n"); return; }
-  send(line.value + "\r\n"); line.value = ""; terminal.focus();
+// The CRT is the only visible input surface. On touch devices an invisible
+// textarea within it summons the system keyboard; no second command field.
+const softKeyboard = () => window.matchMedia("(pointer: coarse)").matches;
+const sentinel = "\u200b";
+function resetKeyboard(){
+  keyboard.value=sentinel;
+  try {keyboard.setSelectionRange(1,1);}catch(_){}
+}
+function focusKeyboard(){
+  if(!keyboard.disabled&&softKeyboard()) {
+    keyboard.focus({preventScroll:true});
+    resetKeyboard();
+  } else terminal.focus({preventScroll:true});
+}
+terminal.addEventListener("click",focusKeyboard);
+keyboard.addEventListener("focus",resetKeyboard);
+function flushKeyboard(){
+  if(keyboard.disabled||voiceBusy||uploading){resetKeyboard();return;}
+  const raw=keyboard.value.split(sentinel).join("");
+  resetKeyboard();
+  if(raw)send(raw.replace(/\r\n|\r|\n/g,"\r\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"").slice(0,768));
+}
+keyboard.addEventListener("beforeinput",event=>{
+  if(event.isComposing)return;
+  if(event.inputType==="deleteContentBackward"||event.inputType==="insertLineBreak"||event.inputType==="insertParagraph"){
+    if(event.cancelable){
+      event.preventDefault();
+      send(event.inputType==="deleteContentBackward"?"\x7f":"\r\n");
+      resetKeyboard();
+    }
+  }
 });
+keyboard.addEventListener("input",event=>{
+  if(event.isComposing)return;
+  if(event.inputType==="deleteContentBackward"){send("\x7f");resetKeyboard();}
+  else flushKeyboard();
+});
+keyboard.addEventListener("compositionend",flushKeyboard);
 const keys = {Enter:"\r\n",Backspace:"\x7f",Tab:"\t",ArrowUp:"\x1b[A",ArrowDown:"\x1b[B",ArrowRight:"\x1b[C",ArrowLeft:"\x1b[D",Escape:"\x1b"};
 terminal.addEventListener("keydown", event => {
-  if (!socket || socket.readyState !== WebSocket.OPEN || event.metaKey || event.altKey) return;
+  if (!socket || socket.readyState !== WebSocket.OPEN || event.metaKey || event.altKey || event.isComposing) return;
   if(voiceBusy||uploading){event.preventDefault();return;}
   let data = keys[event.key];
   if (event.ctrlKey) data = {a:"\x01",e:"\x05",u:"\x15"}[event.key.toLowerCase()];

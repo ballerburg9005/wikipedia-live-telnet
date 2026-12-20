@@ -1,6 +1,6 @@
 # Wikipedia Live Telnet
 
-**WIKI TELNET NIC 1.2.3**
+**WIKI TELNET NIC 1.2.4**
 
 An Internet information service for vintage computers, homebrew terminals and
 modern Telnet clients. Inspired by the academic information networks of
@@ -257,6 +257,16 @@ GPLv3. Contributions and improvements welcome.
   Missing data falls back to manually selecting a country or area.
 - [SIP voice-line lab](tools/sip/README.md): authentic SSTV WAV files and
   authenticated local test extensions for actual voice hardware. The separate 1.2.2 modem bridge supports 300-baud data.
+
+## NIC 1.2.4
+
+- `:asmr` lists recent Rapunzel ASMR uploads from the official channel feed.
+  `:asmr ear` filters that list. Select a video for a short timestamped preview
+  of captions if the unauthed public player exposes them. Press i to preview
+  the thumbnail, f/t/g to send it, p/n for another video. If YouTube restricts
+  the captions, the station shows an original text-mode ASMR interlude,
+  explicitly labeled as not the creator's dialogue. No media downloading,
+  paid API, access bypass or AI inference is used.
 
 ## NIC 1.2.3
 

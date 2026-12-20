@@ -115,3 +115,11 @@ sys.stdout.buffer.write(encode_rgb(bytes([30,140,220])*(${w}*${h}),mode="${mode}
     assert.ok(Array.from(last.slice(40*4,40*4+4)).every((v,i)=>Math.abs(v-[30,140,220,255][i])<=2));
   }
 });
+
+test("CRT is the primary keyboard surface, with no secondary command field",()=>{
+  const fs=require("node:fs");
+  const html=fs.readFileSync(path.join(__dirname,"../tools/web_demo/index.html"),"utf8");
+  assert.doesNotMatch(html,/id="(?:command|line|send)"|Type a command or answer/);
+  assert.match(html,/id="terminal-keyboard"[^>]*tabindex="-1"/);
+  assert.match(html,/id="terminal"[^>]*tabindex="0"/);
+});
