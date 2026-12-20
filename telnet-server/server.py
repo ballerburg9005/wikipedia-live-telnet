@@ -457,6 +457,7 @@ async def paginate_article(
     digit_buffer = ""
 
     page = article
+    article_pictures = None
     links = [l for l in (page.links if page else []) if len(l) > 1]
     link_positions = []
 
@@ -727,11 +728,13 @@ async def paginate_article(
 
         elif key == "i" and page_title:
             writer.finish_line()
-            writer.write("Loading article illustrations...\r\n"); await writer.drain()
-            try:
-                images=await WikiService(conf['LANG']).images(page_title)
-            except (WikiError,ValueError,AttributeError):
-                images=[]
+            if article_pictures is None:
+                writer.write("Loading article illustrations...\r\n"); await writer.drain()
+                try:
+                    article_pictures=await WikiService(conf['LANG']).images(page_title)
+                except (WikiError,ValueError,AttributeError):
+                    article_pictures=[]
+            images=article_pictures
             if images:
                 choice=await select_option([f"{im.section[:22]}: {im.caption}" for im in images],writer,reader,page_size,"Article illustrations")
                 if choice=="superquit": return True
@@ -1027,7 +1030,7 @@ async def show_ai_conversation_overlay(
         reply+=(" [Canceled]" if canceled else "")
         conversation.extend([(datetime.now().timestamp(),"You",question),(datetime.now().timestamp(),"AI",reply)])
         conversation=conversation[-24:]
-        lines=wrap_block_of_text(["You: "+question,"",*("AI: "+reply).splitlines()],line_width,writer.encoding)
+        lines=wrap_block_of_text((["Document: "+article_title,""] if article_title else [])+["You: "+question,"",*("AI: "+reply).splitlines()],line_width,writer.encoding)
         state={}
         links=answer_sources(reply)
         keys={"b":"transcript"}

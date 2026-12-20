@@ -3,7 +3,7 @@ import asyncio
 import re
 from dataclasses import dataclass
 import aiohttp
-from urllib.parse import unquote, urlsplit, urljoin
+from urllib.parse import unquote, urlsplit, urljoin, urlunsplit
 from bs4 import BeautifulSoup
 
 USER_AGENT = "wikipedia-live-telnet/2 (https://github.com/ballerburg9005/wikipedia-live-telnet)"
@@ -43,8 +43,9 @@ def article_images(html):
             continue
         url=urljoin("https://upload.wikimedia.org",node.get("src") or "")
         parsed=urlsplit(url)
-        if parsed.scheme!="https" or parsed.hostname!="upload.wikimedia.org" or not parsed.path.startswith("/wikipedia/"):
+        if parsed.scheme!="https" or parsed.hostname not in ("upload.wikimedia.org","thumb.wikimedia.org") or not parsed.path.startswith("/wikipedia/"):
             continue
+        url=urlunsplit((parsed.scheme,parsed.netloc,parsed.path,"",""))
         if not re.search(r"\.(?:jpeg|jpg|png|gif|webp)$",parsed.path,re.I):
             continue
         try:
@@ -55,12 +56,12 @@ def article_images(html):
         ident=re.sub(r"^.*?/(?:thumb/)?([0-9a-f]/[0-9a-f]{2}/[^/]+)(?:/.*)?$",r"\1",parsed.path)
         if ident in seen:continue
         seen.add(ident)
-        figure=node.find_parent("figure") or node.find_parent(class_="thumb")
-        caption=figure.select_one("figcaption,.thumbcaption") if figure else None
+        figure=node.find_parent("figure") or node.find_parent(class_="gallerybox") or node.find_parent(class_="tsingle") or node.find_parent(class_="thumb")
+        caption=figure.select_one("figcaption,.thumbcaption,.gallerytext") if figure else None
         label=(caption.get_text(" ",strip=True) if caption else "") or node.get("alt") or file_name
         label=re.sub(r"\s+"," ",label).strip()
         out.append(ArticleImage(section,label[:180],url))
-        if len(out)>=50:break
+        if len(out)>=100:break
     return out
 
 class WikiService:

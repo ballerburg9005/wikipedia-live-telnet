@@ -66,7 +66,7 @@ def source_excerpt(source,question,limit=650):
     # publisher order; no synthesized claims or paraphrased evidence.
     definition=bool(re.match(r"\s*(?:what (?:is|are)|who (?:is|was)|define)\b",question,re.I))
     title_terms=set(re.findall(r"\w{3,}",source.title.casefold()))
-    if definition and terms & title_terms and len(chunks[0])>30:
+    if definition and (terms & title_terms or re.search(r"\b(?:this article|this document|this page|this paper|what is this)\b",question,re.I)) and len(chunks[0])>30:
         best=0
     else:
         best=max(range(len(chunks)),key=lambda i:(scores[i],min(len(chunks[i]),120),-i))

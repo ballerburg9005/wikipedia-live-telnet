@@ -49,10 +49,10 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('11,13β-dihydrokaratanolide',printable(actual,'utf-8'))
         self.assertEqual(printable('5 ± 1 µg, 37°C; x ≤ 5','ascii'),'5 +/- 1 ug, 37 degC; x <= 5')
     def test_images_grouped_and_labeled(self):
-        html='<div class="mw-parser-output"><figure><img width=200 height=150 src="//upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Pirate.svg/200px-Pirate.svg.png"><figcaption>Jolly Roger</figcaption></figure><h2>History</h2><figure><img src="//upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Flag.jpg/220px-Flag.jpg" width=220 height=140><figcaption>A historical flag</figcaption></figure><div class="navbox"><img src="//upload.wikimedia.org/wikipedia/commons/a/a3/X.jpg"></div><img src="https://example.org/file.jpg"><img src="//upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Pirate.svg/400px-Pirate.svg.png" width=400 height=300></div>'
+        html='<div class="mw-parser-output"><figure><img width=200 height=150 src="//thumb.wikimedia.org/wikipedia/commons/thumb/a/a1/Pirate.svg/200px-Pirate.svg.png?utm_source=en.wikipedia.org"><figcaption>Jolly Roger</figcaption></figure><h2>History</h2><figure><img src="//upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Flag.jpg/220px-Flag.jpg" width=220 height=140><figcaption>A historical flag</figcaption></figure><div class="navbox"><img src="//upload.wikimedia.org/wikipedia/commons/a/a3/X.jpg"></div><img src="https://example.org/file.jpg"><img src="//upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Pirate.svg/400px-Pirate.svg.png" width=400 height=300></div>'
         items=article_images(html)
         self.assertEqual([(im.section,im.caption) for im in items],[('Introduction','Jolly Roger'),('History','A historical flag')])
-        self.assertTrue(items[0].url.endswith('.svg.png'))
+        self.assertTrue(items[0].url.endswith('.svg.png'));self.assertIn('thumb.wikimedia.org',items[0].url)
     async def test_picture_default_off_and_companion_returns(self):
         from PIL import Image
         b=io.BytesIO();Image.new('RGB',(160,100),'black').save(b,format='JPEG');jpeg=b.getvalue()
