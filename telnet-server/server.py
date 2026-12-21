@@ -14,6 +14,9 @@ import uuid
 import configparser
 import sqlite3
 import secrets
+import ipaddress
+from collections import Counter
+import time
 import aiohttp
 from stations import ARCHIVE_TOPICS, LIBRARY_COLLECTIONS, library_search, catalog, archive_search, market_data, chart_lines, symbol_for, market_query, market_hint, quote_label, MARKET_MENU, MARKET_SYMBOLS
 from media_station import picture, frame_lines, preview_lines
@@ -1141,21 +1144,32 @@ def init_guestbook_db():
         print(f"[ERROR] Guestbook DB init failed: {e}")
 
 def add_guestbook_entry(name, comment):
+    if not (1 <= len(name) <= 20 and 1 <= len(comment) <= 1200):
+        return False
+    if not board.precheck(name, comment):
+        return False
     try:
-        conn = sqlite3.connect(os.environ.get("GUESTBOOK_DB", "guestbook.db"), timeout=3)
-        c = conn.cursor()
-        date = datetime.now().strftime("%Y-%m-%d %H:%M")
-        c.execute("INSERT INTO entries (date, name, comment) VALUES (?, ?, ?)", (date, name, comment))
-        conn.commit()
-        conn.close()
-    except sqlite3.Error as e:
-        print(f"[ERROR] Guestbook entry add failed: {e}")
+        from contextlib import closing
+        with closing(sqlite3.connect(os.environ.get("GUESTBOOK_DB", "guestbook.db"), timeout=3)) as conn:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0] >= 10000:
+                    return False
+                if conn.execute("SELECT COUNT(*) FROM entries WHERE date>=datetime('now','localtime','-1 hour')").fetchone()[0] >= 30:
+                    return False
+                if conn.execute("SELECT 1 FROM entries WHERE name=? AND comment=? LIMIT 1", (name,comment)).fetchone():
+                    return False
+                date = datetime.now().strftime("%Y-%m-%d %H:%M")
+                conn.execute("INSERT INTO entries (date, name, comment) VALUES (?, ?, ?)", (date, name, comment))
+        return True
+    except sqlite3.Error:
+        return False
 
 def get_guestbook_entries():
     try:
         conn = sqlite3.connect(os.environ.get("GUESTBOOK_DB", "guestbook.db"), timeout=3)
         c = conn.cursor()
-        c.execute("SELECT date, name, comment FROM entries ORDER BY id DESC")
+        c.execute("SELECT date, name, comment FROM entries ORDER BY id DESC LIMIT 500")
         entries = c.fetchall()
         conn.close()
         return entries
@@ -1168,7 +1182,7 @@ async def show_guestbook(writer, reader, line_width, page_size):
         return False
     await asyncio.to_thread(init_guestbook_db)
     entries = await asyncio.to_thread(get_guestbook_entries)
-    max_comment_len = line_width * (page_size * 2 // 3)
+    max_comment_len = min(1200, line_width * (page_size * 2 // 3))
     lines_for_pagination = []
     for date, name, comment in entries:
         lines_for_pagination.append(f"{date} | {name}")
@@ -1246,9 +1260,9 @@ async def show_guestbook(writer, reader, line_width, page_size):
                     comment = await read_line_custom(writer, reader)
                     comment = comment.strip()[:max_comment_len]
                     if name and comment:
-                        await asyncio.to_thread(add_guestbook_entry, name, comment)
+                        added = await asyncio.to_thread(add_guestbook_entry, name, comment)
                         try:
-                            writer.write("Entry added!\r\n")
+                            writer.write("Entry added!\r\n" if added else "Entry rejected, duplicate, or posting limit reached.\r\n")
                             await writer.drain()
                         except (BrokenPipeError, ConnectionError):
                             return False
@@ -2368,6 +2382,72 @@ async def run_shell(reader, writer):
     finally:
         writer.close()
 
+# --------------------- ADMISSION CONTROL ---------------------
+
+class BoundedTelnetServer(telnetlib3.TelnetServer):
+    """Bound TCP sessions before negotiation, including stalled clients."""
+    active = set()
+    per_ip = Counter()
+    MAX_SESSIONS = 32
+    MAX_PER_IP = 8
+    INPUT_BURST = 65536
+    INPUT_RATE = 8192
+
+    def connection_made(self, transport):
+        self.admitted = False
+        peer = transport.get_extra_info("peername")
+        try:
+            address = ipaddress.ip_address(peer[0])
+            if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                address = address.ipv4_mapped
+            # Group clients in a v6 /64; rotating addresses cannot bypass the cap.
+            key = str(ipaddress.ip_network((address, 64), strict=False)) if address.version == 6 else str(address)
+        except (ValueError, TypeError, IndexError):
+            key = "unknown"
+        if len(self.active) >= self.MAX_SESSIONS or self.per_ip[key] >= self.MAX_PER_IP:
+            self._waiter_connected.cancel()
+            transport.write(b"Station busy. Try again later.\r\n")
+            transport.close()
+            return
+        self.admitted = True
+        self.peer_key = key
+        self.active.add(self)
+        self.per_ip[key] += 1
+        self.input_tokens = self.INPUT_BURST
+        self.input_stamp = time.monotonic()
+        try:
+            super().connection_made(transport)
+        except Exception:
+            transport.close()
+            raise
+
+    def data_received(self, data):
+        if not self.admitted:
+            return
+        now = time.monotonic()
+        self.input_tokens = min(self.INPUT_BURST, self.input_tokens + (now-self.input_stamp)*self.INPUT_RATE)
+        self.input_stamp = now
+        if len(data) > self.input_tokens:
+            if self._transport:
+                self._transport.close()
+            return
+        self.input_tokens -= len(data)
+        super().data_received(data)
+        # A partial Telnet option must never grow without bound.
+        if len(getattr(self.writer, "_sb_buffer", ())) > 8192:
+            if self._transport:
+                self._transport.close()
+
+    def connection_lost(self, exc):
+        if not getattr(self, "admitted", False):
+            return
+        self.admitted = False
+        self.active.discard(self)
+        self.per_ip[self.peer_key] -= 1
+        if self.per_ip[self.peer_key] <= 0:
+            del self.per_ip[self.peer_key]
+        super().connection_lost(exc)
+
 # --------------------- MAIN ---------------------
 
 def main():
@@ -2377,7 +2457,11 @@ def main():
         print("[DEBUG] Configuration loaded")
     port = CONF["PORT"]
     async def serve():
-        server = await telnetlib3.create_server(port=port, shell=shell, encoding=False, timeout=CONF["IDLE_SECONDS"])
+        # Use the asyncio listener directly: telnetlib3 2.6.1's convenience
+        # wrapper retains every connected protocol in an unconsumed queue.
+        server = await asyncio.get_running_loop().create_server(
+            lambda: BoundedTelnetServer(shell=shell, encoding=False, timeout=CONF["IDLE_SECONDS"], limit=32768),
+            port=port, host=None)
         print(f"Telnet server running on port {port}")
         from donations import get_vault,refresh_loop
         vault=get_vault()
@@ -2389,6 +2473,9 @@ def main():
                 checks.cancel()
                 await asyncio.gather(checks,return_exceptions=True)
             server.close()
+            for protocol in tuple(BoundedTelnetServer.active):
+                if protocol._transport:
+                    protocol._transport.close()
             await server.wait_closed()
     try:
         asyncio.run(serve())

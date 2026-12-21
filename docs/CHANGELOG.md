@@ -2,6 +2,14 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.9 — security and availability
+
+- Bound raw Telnet admission and input, including incomplete negotiation; avoid retaining closed protocol objects.
+- Harden public URL checks and block IPv6 transition destinations.
+- Limit and deduplicate guestbook submissions and bound the read window.
+- Refresh the image-decoding dependency and packaging tools.
+- Document alternate TCP port 10023 where the operator publishes it.
+
 ## 1.2.8 — observatory and keyboard compatibility
 
 - RainViewer radar observations with historical frames, range control, coverage mask and Natural Earth geography.

@@ -1,6 +1,6 @@
 # Operator and developer guide
 
-[Back to the user guide](../README.md) · [Picture protocol](PICTURES.md)
+[Back to the user guide](../README.md) · [Picture protocol](PICTURES.md) · [Security](SECURITY.md)
 
 ## Install and configure
 
@@ -21,6 +21,8 @@ The default host port is 8023. To listen on port 23:
 ```sh
 TELNET_PORT=23 docker compose up --build -d
 ```
+
+To offer an alternative port for networks blocking TCP 23, a Docker deployment can publish both `-p 23:23 -p 10023:23`. Allow TCP 10023 in the cloud firewall as well as the host firewall. Both ports connect to the same process.
 
 Use a private copy of [server.cfg](../telnet-server/server.cfg) if you need
 to change settings. Never commit real keys or copy them into a build context.

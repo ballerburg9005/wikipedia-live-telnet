@@ -12,6 +12,7 @@ from html import unescape
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urljoin, urlsplit
 import aiohttp
+from yarl import URL
 from bs4 import BeautifulSoup
 
 UA = "wikipedia-live-telnet/2 (https://github.com/ballerburg9005/wikipedia-live-telnet)"
@@ -41,17 +42,25 @@ def public_ip(address):
         # Mapped addresses must pass the underlying IPv4 policy.
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
             ip = ip.ipv4_mapped
+        if isinstance(ip, ipaddress.IPv6Address):
+            if ip.sixtofour or ip.teredo or ip in ipaddress.ip_network("64:ff9b::/96") or ip in ipaddress.ip_network("64:ff9b:1::/48"):
+                return False
         return ip.is_global and not ip.is_multicast and not ip.is_reserved
     except ValueError:
         return False
 
 def validate_url(url):
+    if not isinstance(url,str) or len(url)>4096 or any(ord(c)<32 or ord(c)==127 or c=="\\" for c in url):
+        raise ValueError("Invalid web URL")
     parsed = urlsplit(url)
+    canonical = URL(url)
+    if canonical.raw_host is None or canonical.user is not None or canonical.password is not None or canonical.scheme != parsed.scheme:
+        raise ValueError("Invalid web URL")
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("Only public HTTP(S) URLs are permitted")
     if parsed.port not in (None, 80, 443):
         raise ValueError("Only standard web ports are permitted")
-    host = parsed.hostname.rstrip(".")
+    host = canonical.raw_host.rstrip(".")
     try:
         ipaddress.ip_address(host)
     except ValueError:

@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.8 — Network Information Center**
+**WIKI TELNET NIC 1.2.9 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -12,7 +12,7 @@ it was built for: display characters.
 | Interface | Address |
 | --- | --- |
 | Browser terminal + graphics monitor | **[telnet.wiki.gd](https://telnet.wiki.gd/)** |
-| Raw Telnet | `telnet telnet.wiki.gd 23` |
+| Raw Telnet | `telnet telnet.wiki.gd 23` (alternative: `telnet telnet.wiki.gd 10023`) |
 | SIP audio laboratory | `telnet.wiki.gd:5068` (UDP, credentials required; [setup](tools/sip/README.md)) |
 
 ### 8-bit serial clients
