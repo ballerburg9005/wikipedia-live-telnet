@@ -155,7 +155,7 @@ class Demo:
         if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js", "sw.js", "manifest.webmanifest", "nic.svg", "nic-192.png", "nic-512.png"):
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS / name, headers={
-            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.14" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
+            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.15" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -222,7 +222,7 @@ class Demo:
             raise web.HTTPBadRequest(text="Unsupported terminal size")
         cols, rows = sizes[size]
         codec=request.query.get("picture","jpeg")
-        if codec not in ("jpeg","gif","pcx","robot36","mono","none"): raise web.HTTPBadRequest(text="Unsupported picture mode")
+        if codec not in ("jpeg","webp","gif","pcx","robot36","mono","none"): raise web.HTTPBadRequest(text="Unsupported picture mode")
         try:baud=int(request.query.get("baud","0"))
         except ValueError:raise web.HTTPBadRequest(text="Unsupported baud rate")
         if baud not in BAUD_RATES:raise web.HTTPBadRequest(text="Unsupported baud rate")

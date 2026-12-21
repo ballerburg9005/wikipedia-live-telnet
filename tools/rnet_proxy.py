@@ -65,7 +65,7 @@ class FrameFilter:
                 output(self.pending[:start]);self.pending=self.pending[start:];self.in_frame=True
             newline=self.pending.find(b'\n')
             if newline<0 and len(self.pending)<=110:break
-            header=re.fullmatch(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72|M1) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
+            header=re.fullmatch(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
             if not header:
                 output(self.pending[:len(prefix)]);self.pending=self.pending[len(prefix):];self.in_frame=False;continue
             end_marker=b'END RNET-'+header[1]
@@ -105,7 +105,7 @@ class FrameFilter:
         if self.drop_tag:
             self.drop_tag=None
             return b''
-        if self.drop_invalid and re.match(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72|M1) [0-9]{1,5} [a-f0-9]{64}\r?\n',pending):
+        if self.drop_invalid and re.match(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1) [0-9]{1,5} [a-f0-9]{64}\r?\n',pending):
             return b'[Incomplete picture dropped]'
         return pending
 
@@ -119,7 +119,7 @@ class PictureStore:
 
     def new(self,jpeg,want_audio,codec="jpeg"):
         payload=jpeg
-        mime={"jpeg":"image/jpeg","gif":"image/gif","robot24":"image/gif","robot36":"image/gif","robot72":"image/gif","pcx":"image/png","mono":"image/png"}[codec]
+        mime={"jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif","robot24":"image/gif","robot36":"image/gif","robot72":"image/gif","pcx":"image/png","mono":"image/png"}[codec]
         note=""
         if codec in ("pcx","mono"):
             try:
@@ -156,7 +156,7 @@ class PictureStore:
 # Local-only companion monitor. The page never renders remote text, and the
 # HTTP server exposes only these fixed routes, not directories or filenames.
 MONITOR_HTML=b'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>WIKI TELNET NIC / Picture receiver</title>
-<style>body{background:#101813;color:#b1ffc5;font:16px monospace;margin:0;display:grid;place-items:center;min-height:100vh}main{width:min(92vw,760px);padding:24px}h1{font-size:18px;border-bottom:1px solid #507958;padding-bottom:12px}#screen{aspect-ratio:4/3;background:#080d0a;border:2px solid #507958;display:grid;place-items:center;margin:16px 0}img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;image-rendering:pixelated}button{background:#163c22;border:1px solid #80c895;color:#b1ffc5;padding:10px;font:inherit}button:disabled{opacity:.4}p{line-height:1.5}small{color:#9db1a3}audio{width:100%}</style><main><h1>WIKI TELNET NIC / PICTURE RECEIVER</h1><div id="screen"><span id="waiting">NO PICTURE RECEIVED</span><img id="picture" alt="Received image" hidden></div><p id="status" role="status">Waiting for a picture</p><button id="play" disabled>Play Robot36 audio</button> <audio id="audio" controls hidden></audio><p><small>At login choose companion jpeg, gif, pcx or robot36. Open an image and press f, t or g. The next verified frame appears here automatically.</small></p></main><script>let seq=-1,ready=false;const picture=document.getElementById('picture'),wait=document.getElementById('waiting'),statusEl=document.getElementById('status'),play=document.getElementById('play'),audio=document.getElementById('audio');async function refresh(){try{const s=await (await fetch('/status',{cache:'no-store'})).json();statusEl.textContent=s.status;if(s.seq!==seq){seq=s.seq;ready=false;audio.pause();audio.hidden=true;if(seq>0){picture.src='/picture.jpg?v='+seq;picture.hidden=false;wait.hidden=true}}if(s.audio&&!ready){audio.src='/robot36.wav?v='+seq;audio.hidden=false;ready=true}play.disabled=!ready}catch(e){statusEl.textContent='Companion connection lost'}}play.onclick=()=>audio.play().catch(()=>{});setInterval(refresh,700);refresh();</script></html>'''
+<style>body{background:#101813;color:#b1ffc5;font:16px monospace;margin:0;display:grid;place-items:center;min-height:100vh}main{width:min(92vw,760px);padding:24px}h1{font-size:18px;border-bottom:1px solid #507958;padding-bottom:12px}#screen{aspect-ratio:4/3;background:#080d0a;border:2px solid #507958;display:grid;place-items:center;margin:16px 0}img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;image-rendering:pixelated}button{background:#163c22;border:1px solid #80c895;color:#b1ffc5;padding:10px;font:inherit}button:disabled{opacity:.4}p{line-height:1.5}small{color:#9db1a3}audio{width:100%}</style><main><h1>WIKI TELNET NIC / PICTURE RECEIVER</h1><div id="screen"><span id="waiting">NO PICTURE RECEIVED</span><img id="picture" alt="Received image" hidden></div><p id="status" role="status">Waiting for a picture</p><button id="play" disabled>Play Robot36 audio</button> <audio id="audio" controls hidden></audio><p><small>At login choose companion webp, jpeg, gif, pcx or robot36. Open an image and press f, t or g. The next verified frame appears here automatically.</small></p></main><script>let seq=-1,ready=false;const picture=document.getElementById('picture'),wait=document.getElementById('waiting'),statusEl=document.getElementById('status'),play=document.getElementById('play'),audio=document.getElementById('audio');async function refresh(){try{const s=await (await fetch('/status',{cache:'no-store'})).json();statusEl.textContent=s.status;if(s.seq!==seq){seq=s.seq;ready=false;audio.pause();audio.hidden=true;if(seq>0){picture.src='/picture.jpg?v='+seq;picture.hidden=false;wait.hidden=true}}if(s.audio&&!ready){audio.src='/robot36.wav?v='+seq;audio.hidden=false;ready=true}play.disabled=!ready}catch(e){statusEl.textContent='Companion connection lost'}}play.onclick=()=>audio.play().catch(()=>{});setInterval(refresh,700);refresh();</script></html>'''
 
 
 def monitor_handler(store):

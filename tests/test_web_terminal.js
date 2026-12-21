@@ -167,7 +167,7 @@ test("GRX/80 boot monitor and numbered text terminal advertise real formats",()=
   assert.match(html,/GRAPHICS TERMINAL \/ 02/);
   assert.match(html,/GRX\/80 MONITOR/);
   assert.match(html,/SSTV\s+R24 R36 R72/);
-  assert.match(html,/RASTER J-92 GIF PCX M1/);
+  assert.match(html,/RASTER WP J-92 GIF PCX/);
   assert.doesNotMatch(html,/NO PICTURE RECEIVED|STANDBY/);
 });
 test("contribution instructions fit 40x16, visible key remains local, slash cancels",()=>{
@@ -219,13 +219,13 @@ test("local SSTV generates actual decodable Robot24, 36 and 72 PCM",()=>{
   }
 });
 
-test("low-data profile defaults to JPEG and keeps retro SSTV selectable; no fake raster scanlines",()=>{
+test("low-data profile defaults to WebP and keeps retro SSTV selectable; no fake raster scanlines",()=>{
   const fs=require("node:fs"),vm=require("node:vm"),root=path.join(__dirname,"../tools/web_demo");
   const js=fs.readFileSync(path.join(root,"app.js"),"utf8"),css=fs.readFileSync(path.join(root,"style.css"),"utf8");
   const ctx=vm.createContext({profile:{value:"low"},socket:null,baud:{value:"9600"},codecSelect:{value:"robot36"},modeUI(){},localStorage:{setItem(){}}});
   vm.runInContext(js.slice(js.indexOf("function lowData()"),js.indexOf('profile.addEventListener("change"')),ctx);
   vm.runInContext("updateProfile()",ctx);
-  assert.equal(ctx.codecSelect.value,"jpeg");assert.equal(ctx.baud.value,"0");
+  assert.equal(ctx.codecSelect.value,"webp");assert.equal(ctx.baud.value,"0");
   assert.equal(ctx.baud.disabled,false);
   assert.match(js,/baud\.disabled=active;/);
   assert.match(js,/url\.searchParams\.set\("baud",baud\.value\)/);

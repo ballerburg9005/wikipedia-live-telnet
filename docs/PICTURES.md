@@ -74,7 +74,7 @@ BEGIN RNET-JPEG <decoded-JPEG-byte-count> <64-hex-SHA256>
 END RNET-JPEG
 ```
 
-Other formats use the same structure with `GIF`, `PCX`, `M1`, `R24`, `R36`
+Other formats use the same structure with `WEBP`, `GIF`, `PCX`, `M1`, `R24`, `R36`
 or `R72` in place of `JPEG`; the Robot tags wrap a reduced GIF raster
 for a companion or voice bridge. The command-line capture extractor
 shown above is the JPEG extractor; the live companion accepts all the
@@ -124,11 +124,11 @@ still needs real-device validation.
 ## Browser voice-line picture channels
 
 The Retro line profile defaults to 9600 baud and Robot SSTV. Low data
-defaults to Direct and JPEG, with the same optional simulated baud rates.
+defaults to Direct and WebP, with the same optional simulated baud rates.
 Digital frame pacing simulates the original printable serial framing even
 when the browser receives compact binary data. The native Telnet login defaults to none unless the
 client explicitly negotiates a graphics channel. Choose the channel at
-login or set `:pictures companion [jpeg|gif|pcx|robot36]`; `:pictures off`
+login or set `:pictures companion [webp|jpeg|gif|pcx|robot36]`; `:pictures off`
 disables both frame transfers and the need for a graphics receiver.
 
 | Key | SSTV mode | Scan dimensions | Signal including VIS |
@@ -157,7 +157,7 @@ frames. The local companion can produce the corresponding WAV. That is
 the normal way to connect a modified serial terminal or a second image
 display; the physical modem does not automatically pass voice SSTV.
 
-Native raster formats include JPEG, GIF, PCX, and M1 (1-bit packed bitmap). J-92 is a station label,
+Native raster formats include WebP, JPEG, GIF, and PCX. M1 (1-bit packed bitmap) is now legacy-only for the existing C64 and CP/M receiver binaries. J-92 is a station label,
 not a new codec. GIF uses actual indexed GIF, PCX uses an 8-bit palette
 and RLE. The None option disables the graphics monitor. Huge mode
 allows up to 320×240 picture pixels and 48,000 decoded bytes; actual
@@ -200,14 +200,21 @@ Choose **Retro line** for server-originated PCM on the wire, or a native
 companion/SIP/radio client for physical modem/serial experiments. The
 local browser audio path is explicitly labeled LOCAL SSTV.
 
-For **Low data + JPEG**, `f` sends up to 320x240 pixels / 20 KB and `g`
+For **Low data + WebP or JPEG**, `f` sends up to 320x240 pixels / 20 KB and `g`
 sends up to 640x480 / 48 KB for source illustrations and original PDF
-pages; a smaller source is not upscaled. The server may reduce JPEG
+pages; a smaller source is not upscaled. The server may reduce
 quality or dimensions to keep the byte budget. Wikimedia thumbnails are
 requested at larger sizes when available, falling back to the original.
 Hourly forecast maps and market graphs are rendered directly at 640x480 for
-this large JPEG option; the underlying model and market observation
+this large WebP/JPEG option; the underlying model and market observation
 resolution is unchanged. Observed radar tiles and some other generated
 charts retain their original resolution. Click a received
 raster in the browser to enlarge it without another download. All Retro line graphics retain CRT scanlines; Low data pictures
 have no scanline filtering. Audio noise is only part of the Retro line SSTV signal.
+
+WebP uses bounded adaptive compression: generated maps and charts are
+encoded losslessly at the requested size when they fit the frame budget;
+otherwise lossy WebP is used. Source photographs use the smaller suitable
+lossless or lossy encoding. Each frame is independently decodable, with a
+verified length and SHA-256 digest; no previous image is required. The
+companion protocol tag is RNET-WEBP. JPEG remains available for older clients.

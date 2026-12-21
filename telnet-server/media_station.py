@@ -180,13 +180,13 @@ async def picture(url,tiny=False,codec="jpeg",huge=False,detailed=False,web_hd=F
             data,_=await pdf_bytes(page[2])
             data=await run_worker(data,'pdf-page-'+str(number))
         else:
-            detail=wikimedia_detail_url(url,huge) if web_hd and not tiny and codec=="jpeg" else url
+            detail=wikimedia_detail_url(url,huge) if web_hd and not tiny and codec in ("jpeg","webp") else url
             try:data,_=await download(detail,'image')
             except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
                 if detail==url:raise
                 data,_=await download(url,'image')
-        if web_hd and not tiny and codec=="jpeg":
-            return await run_worker(data,"image-web-huge" if huge else "image-web")
+        if web_hd and not tiny and codec in ("jpeg","webp"):
+            return await run_worker(data,("image-web-huge" if huge else "image-web")+("-webp" if codec=="webp" else ""))
         kind='image-tiny' if tiny else ('image-huge' if huge or ((page or detailed) and codec.startswith('robot')) else 'image')
         return await run_worker(data,kind+('-'+codec if codec!='jpeg' else ''))
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError): return None
@@ -216,7 +216,7 @@ def image_links(html,base):
 def frame_lines(jpeg,width=64,codec="jpeg"):
     """Printable, checksummed frame; fixed-width base64 lines, no terminal escapes."""
     data=base64.b64encode(jpeg).decode('ascii'); width=max(12,min(64,width))
-    tag={'jpeg':'JPEG','gif':'GIF','pcx':'PCX','robot24':'R24','robot36':'R36','robot72':'R72','mono':'M1'}[codec]
+    tag={'jpeg':'JPEG','webp':'WEBP','gif':'GIF','pcx':'PCX','robot24':'R24','robot36':'R36','robot72':'R72','mono':'M1'}[codec]
     return ['BEGIN RNET-'+tag+' '+str(len(jpeg))+' '+hashlib.sha256(jpeg).hexdigest()]+[data[i:i+width] for i in range(0,len(data),width)]+['END RNET-'+tag]
 
 def preview_lines(jpeg,width,height):
@@ -248,16 +248,19 @@ def encode_station_picture(data,codec="jpeg",size="full"):
     JPEG round trip.
     """
     from PIL import Image
-    if codec not in ("jpeg","gif","pcx","mono","robot24","robot36","robot72") or size not in ("tiny","full","huge"):
+    if codec not in ("jpeg","webp","gif","pcx","mono","robot24","robot36","robot72") or size not in ("tiny","full","huge"):
         return None
     if not 4<=len(data)<=1024*1024:return None
     with Image.open(io.BytesIO(data),formats=["PNG"]) as source:
-        if source.size!=(320,240) and not (source.size==(640,480) and codec=="jpeg" and size=="huge"):return None
+        if source.size!=(320,240) and not (source.size==(640,480) and codec in ("jpeg","webp") and size=="huge"):return None
         if codec=="mono":return data
         im=source.convert("RGB")
     if size=="tiny":
         im=im.resize((160,120) if codec=="robot24" else (80,60),Image.Resampling.LANCZOS)
     limit=48000 if size=="huge" else 20000 if size=="full" else 10000 if codec=="robot24" else 5000
+    if codec=="webp":
+        from webp_codec import encode_webp
+        return encode_webp(im,limit,graphics=True)
     levels=(85,70,55,40) if codec=="jpeg" else (128,96,64,32,16,8)
     for level in levels:
         out=io.BytesIO()

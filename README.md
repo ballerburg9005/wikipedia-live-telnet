@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.14 — Network Information Center**
+**WIKI TELNET NIC 1.2.15 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -40,7 +40,7 @@ Use `:index` to browse the Singularity Index public datasets, or `:index tokens`
 ### Browser
 
 Choose the screen size, graphics channel and line speed before connecting.
-**Retro line** defaults to **9600 baud / Robot36 SSTV**. **Low data** (phone default) defaults to Direct and clean JPEG; all line speeds remain selectable for modem simulation. Choose Direct on a genuinely slow connection to avoid additional artificial delays. Optional Display & capture
+**Retro line** defaults to **9600 baud / Robot36 SSTV**. **Low data** (phone default) defaults to Direct and adaptive WebP; all line speeds remain selectable for modem simulation. Choose Direct on a genuinely slow connection to avoid additional artificial delays. Optional Display & capture
 settings below the screens change phosphor color, toggle scanlines, and save
 the current text or received image locally. Click **Connect**, then
 click or tap directly on the terminal screen and answer the arithmetic check.
@@ -120,7 +120,7 @@ is transmitted and decoded progressively while text input pauses.
 | f | Robot36 | 320 × 240 | ~37 s |
 | g | Robot72 | 320 × 240 | ~73 s |
 
-In Low data JPEG, f sends up to 320x240 and g up to 640x480 for supported source images, PDF pages, forecast maps and market graphs (48 KB maximum). Click pictures to enlarge them. GIF, PCX, M1 and SSTV remain available. Choose **None** to hide the graphics
+In Low data WebP or JPEG, f sends up to 320x240 and g up to 640x480 for supported source images, PDF pages, forecast maps and market graphs (48 KB maximum). Click pictures to enlarge them. JPEG, GIF, PCX and SSTV remain available. M1 remains a legacy-only receiver protocol (not a menu item). Choose **None** to hide the graphics
 monitor. Ordinary Telnet terminals default to text only and support
 monochrome previews; they do not have to understand image data.
 

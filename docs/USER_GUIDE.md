@@ -253,7 +253,7 @@ for relay topology and efficient navigation.
 ## Connection and terminal troubleshooting
 
 - Retro line defaults to 9600 baud and Robot SSTV; Low data defaults to
-  Direct and JPEG. Both have selectable baud rates before connecting.
+  Direct and WebP. Both have selectable baud rates before connecting.
   Click or tap the terminal screen to type; there is no separate input bar.
 - During SSTV transmission the browser discards navigation keys until the
   carrier returns. Robot24/36/72 take about 25/37/73 seconds.
@@ -280,10 +280,10 @@ At [telnet.wiki.gd](https://telnet.wiki.gd/), select **Low data** (automatically
 selected on phones) for compact binary terminal frames and an
 RX/TX payload counter. Direct is the default, but all simulated baud rates are
 selectable before connecting. For an actual slow link, use Direct to avoid
-adding artificial delays. Choose M1 or None for the lowest picture usage. Robot
+adding artificial delays. Choose WebP for compressed color pictures or None for text only. Robot
 36 in this profile receives the same small verified GIF raster and generates
 Robot 24/36/72 audio locally, then decodes that audio line-by-line. Choose
-**Retro line** instead for the original server-generated audio stream. JPEG, GIF, PCX, M1 and no pictures remain available.
+**Retro line** instead for the original server-generated audio stream. WebP, JPEG, GIF, PCX and no pictures remain available.
 
 The public application shell can be installed from the browser's Add to Home
 Screen/Install menu and cached for offline startup. Live research still needs
@@ -308,5 +308,5 @@ forecast hour, **z** changes map scale, **u** toggles the wind overlay, and
 browser with an instant raster codec, subsequent timeline/scale/overlay
 steps refresh the graphics monitor automatically after the first send.
 Classic terminals, capture clients and SSTV retain explicit sends.
-Low data now defaults to JPEG for immediate pictures. Select SSTV manually
+Low data defaults to adaptive WebP for immediate pictures; JPEG is still selectable. Select SSTV manually
 for locally generated audio or switch to Retro line for live server PCM.

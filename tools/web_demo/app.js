@@ -25,7 +25,7 @@ function wireSend(ws,data){
 function lowData(){return profile.value==="low";}
 function updateProfile(){
   baud.disabled=!!socket;
-  if(lowData()){baud.value="0";codecSelect.value="jpeg";}
+  if(lowData()){baud.value="0";codecSelect.value="webp";}
   else{if(!socket&&baud.value==="0")baud.value="9600";codecSelect.value="robot36";}
   try{localStorage.setItem("nic-profile",profile.value);}catch(_){}
   modeUI();
@@ -40,7 +40,7 @@ function stopAudio(){
   if(gain){try{gain.disconnect();}catch(_){}gain=null;}
   voice=null;voiceBusy=false;pendingTerminal="";
 }
-const receiverModes={robot36:"SSTV / VIS AUTO",jpeg:"J-92 / JPEG",gif:"GIF87 / LZW",pcx:"PCX / RLE",mono:"M1 / 1-BIT",none:"DISABLED"};
+const receiverModes={robot36:"SSTV / VIS AUTO",jpeg:"J-92 / JPEG",webp:"WP / WEBP",gif:"GIF87 / LZW",pcx:"PCX / RLE",none:"DISABLED"};
 function modeUI(){
   const codec=codecSelect.value,none=codec==="none";
   receiver.hidden=none;receiver.classList.toggle("retro-graphics",!lowData());document.querySelector(".station").classList.toggle("no-receiver",none);
@@ -53,7 +53,7 @@ volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value
 let socket = null, imageURL = null, count = 0, paintPending = false;
 updateProfile();
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.14\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.15\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -212,7 +212,7 @@ async function received(blob,codec) {
       canvas.getContext("2d").putImageData(new ImageData(decoded.pixels,decoded.width,decoded.height),0,0);
       display=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
       if(!display)return;
-    }else display=new Blob([blob],{type:codec==="jpeg"?"image/jpeg":"image/gif"});
+    }else display=new Blob([blob],{type:codec==="webp"?"image/webp":codec==="jpeg"?"image/jpeg":"image/gif"});
     if(gen!==generation)return;
     if(imageURL)URL.revokeObjectURL(imageURL);
     imageURL=URL.createObjectURL(display);
@@ -223,6 +223,7 @@ async function received(blob,codec) {
       $("picture-lamp").classList.add("on");
       scan.hidden=true;image.hidden=false;waiting.hidden=true;image.style.backgroundColor=edgeColor(image);$("save-image").disabled=false;
     };
+    image.onerror=()=>{if(gen===generation)bytes.textContent="FRAME DECODE FAILED";};
     image.src=imageURL;
   }catch(_){bytes.textContent="FRAME INVALID";}
 }

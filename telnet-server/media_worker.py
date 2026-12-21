@@ -40,6 +40,21 @@ else:
         small=sys.argv[1].startswith('image-tiny')
         huge=sys.argv[1].startswith('image-huge')
         codec=sys.argv[1].rsplit('-',1)[-1]
+        if codec == 'webp':
+            from webp_codec import encode_webp
+            web = sys.argv[1] in ('image-web-webp','image-web-huge-webp')
+            large = 'huge' in sys.argv[1]
+            limit = 3000 if small else 48000 if large else 20000 if web else 12000
+            boxes = ((80,60),(64,48),(48,36)) if small else (
+                ((640,480),(560,420),(480,360),(400,300),(320,240)) if web and large else
+                ((320,240),(280,210),(240,180)) if web or large else ((160,120),(120,90),(100,75)))
+            for box in boxes:
+                im.thumbnail(box,Image.Resampling.LANCZOS)
+                payload = encode_webp(im,limit)
+                if payload is not None:
+                    sys.stdout.buffer.write(payload)
+                    sys.exit(0)
+            raise ValueError('WebP frame too large')
         if codec not in ('gif','pcx','robot24','robot36','robot72'):codec='jpeg'
         # Only the negotiated low-data browser JPEG channel gets these
         # larger dimensions; keep all old native/retro codecs unchanged.

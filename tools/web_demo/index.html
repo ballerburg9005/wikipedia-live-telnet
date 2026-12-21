@@ -4,20 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>WIKI TELNET NIC 1.2.14</title>
+  <title>WIKI TELNET NIC 1.2.15</title>
   <meta name="description" content="Connect to Wikipedia Live Telnet in a retro terminal, with a separate live picture receiver.">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#17201b">
-  <link rel="stylesheet" href="style.css?v=1.2.14">
-  <script src="terminal.js?v=1.2.14" defer></script>
-  <script src="sstv.js?v=1.2.14" defer></script>
-  <script src="app.js?v=1.2.14" defer></script>
+  <link rel="stylesheet" href="style.css?v=1.2.15">
+  <script src="terminal.js?v=1.2.15" defer></script>
+  <script src="sstv.js?v=1.2.15" defer></script>
+  <script src="app.js?v=1.2.15" defer></script>
 </head>
 <body>
 <header>
   <div class="identity">
     <div class="network-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-    <div><h1>WIKI TELNET NIC 1.2.14</h1><p>telnet.wiki.gd · Network Information Center</p></div>
+    <div><h1>WIKI TELNET NIC 1.2.15</h1><p>telnet.wiki.gd · Network Information Center</p></div>
   </div>
   <a class="source" href="https://github.com/ballerburg9005/wikipedia-live-telnet">Manual &amp; source</a>
 </header>
@@ -26,7 +26,7 @@
     <div class="status"><span id="lamp" class="lamp"></span><span id="status" role="status">Offline</span></div>
     <div class="buttons">
       <label for="profile">Connection <select id="profile"><option value="retro">Retro line</option><option value="low">Low data</option></select></label>
-      <label for="codec">Picture channel <select id="codec"><option value="robot36" selected>Robot 36 / SSTV</option><option value="jpeg">J-92 / JPEG</option><option value="gif">GIF87 / LZW</option><option value="pcx">PCX / RLE</option><option value="mono">M1 / 1-bit</option><option value="none">None</option></select></label>
+      <label for="codec">Picture channel <select id="codec"><option value="robot36" selected>Robot 36 / SSTV</option><option value="webp">WP / WebP</option><option value="jpeg">J-92 / JPEG</option><option value="gif">GIF87 / LZW</option><option value="pcx">PCX / RLE</option><option value="none">None</option></select></label>
       <label id="volume-control" for="volume">Sound <input id="volume" type="range" min="0" max="100" value="12" aria-label="SSTV audio volume"></label>
       <label for="baud">Line <select id="baud"><option value="0">Direct</option><option value="19200">19200 baud</option><option value="9600" selected>9600 baud</option><option value="2400">2400 baud</option><option value="1200">1200 baud</option><option value="300">300 baud</option></select></label>
       <button id="connect" class="primary" type="button">Connect</button>
@@ -54,7 +54,7 @@
 <span class="boot-line">GRAPHICS PORT 02 ... OK</span>
 
 <span class="boot-line">SSTV   R24 R36 R72</span>
-<span class="boot-line">RASTER J-92 GIF PCX M1</span>
+<span class="boot-line">RASTER WP J-92 GIF PCX</span>
 
 <span id="rx-mode">MODE   SSTV / VIS AUTO</span>
 <span id="rx-prompt">RX&gt; LISTENING</span><span class="rx-cursor" aria-hidden="true">_</span></pre>
@@ -78,10 +78,10 @@
   </details>
   <section class="guide">
     <div><h2>Station directory</h2><p>Type a Wikipedia topic or a command at the prompt.</p><div class="examples"><code>:random</code><code>:science quantum</code><code>:brief</code><code>:market gold</code><code>:weather Berlin</code><code>:forecast Berlin</code><code>:ai</code><code>:donate</code></div><p><a href="https://github.com/ballerburg9005/wikipedia-live-telnet/blob/main/docs/USER_GUIDE.md">Complete command reference</a></p></div>
-    <div><h2>Terminal access</h2><code class="connect-command">telnet telnet.wiki.gd</code><p>TCP 23 or 10023 · ANSI, VT52, Osborne or plain text.</p><p>Low data: clean JPEG, compact text, brief link recovery. Optional modem-speed simulation and local SSTV. Retro line: actual SSTV audio.</p><p><a href="https://github.com/ballerburg9005/wikipedia-live-telnet/blob/main/docs/PICTURES.md">Graphics and serial interface</a> · <a href="https://github.com/ballerburg9005/wikipedia-live-telnet/blob/main/docs/PACKET_RADIO.md">Packet radio</a></p></div>
+    <div><h2>Terminal access</h2><code class="connect-command">telnet telnet.wiki.gd</code><p>TCP 23 or 10023 · ANSI, VT52, Osborne or plain text.</p><p>Low data: adaptive WebP, compact text, brief link recovery. Optional modem-speed simulation and local SSTV. Retro line: actual SSTV audio.</p><p><a href="https://github.com/ballerburg9005/wikipedia-live-telnet/blob/main/docs/PICTURES.md">Graphics and serial interface</a> · <a href="https://github.com/ballerburg9005/wikipedia-live-telnet/blob/main/docs/PACKET_RADIO.md">Packet radio</a></p></div>
     <div><h2>Voice line laboratory</h2><code class="connect-command">SIP telnet.wiki.gd:5068</code><p>G.711 · Bell 103 (103), V.21 (21), SSTV (24/36/72). Operator-issued credentials; no PSTN number.</p><a href="https://github.com/ballerburg9005/wikipedia-live-telnet/tree/main/tools/sip">Dial-in setup</a></div>
   </section>
 </main>
-<footer>NIC 1.2.14 · Idle sessions expire after 45 minutes.</footer>
+<footer>NIC 1.2.15 · Idle sessions expire after 45 minutes.</footer>
 </body>
 </html>

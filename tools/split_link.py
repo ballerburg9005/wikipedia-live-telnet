@@ -12,7 +12,7 @@ import logging
 from rnet_proxy import FrameFilter
 
 LOG = logging.getLogger("nic.split")
-TAGS = {"mono": "M1", "jpeg": "JPEG", "gif": "GIF", "pcx": "PCX",
+TAGS = {"mono": "M1", "jpeg": "JPEG", "webp": "WEBP", "gif": "GIF", "pcx": "PCX",
         "robot24": "R24", "robot36": "R36", "robot72": "R72"}
 
 

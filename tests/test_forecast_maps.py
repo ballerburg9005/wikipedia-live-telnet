@@ -56,6 +56,10 @@ class ForecastMaps(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(jpeg);self.assertLessEqual(len(jpeg),48000)
         self.assertEqual(Image.open(io.BytesIO(jpeg)).size,(640,480))
         self.assertEqual(decode_frame_packet("\r\n".join(frame_lines(jpeg)).encode())[1],jpeg)
+        webp=encode_station_picture(a,"webp","huge")
+        self.assertEqual(webp[12:16],b"VP8L")
+        self.assertLess(len(webp),len(jpeg))
+        self.assertEqual(Image.open(io.BytesIO(webp)).convert("RGB").tobytes(),Image.open(io.BytesIO(a)).convert("RGB").tobytes())
     async def test_native_explicit_send_vs_web_auto_follow(self):
         for inline,cmd,expected in [(False,b"F\rN\rU\rQ\r",1),(True,b"FNUQ",3)]:
             term=Terminal(Wire(),cols=40,rows=16,profile="ansi" if inline else "dumb")
@@ -81,6 +85,12 @@ class ForecastMaps(unittest.IsolatedAsyncioTestCase):
         jpg=market_picture(data,"week","huge","jpeg",True)
         self.assertIsNotNone(jpg)
         self.assertEqual(Image.open(io.BytesIO(jpg)).size,(640,480))
+        for size in ("full","huge"):
+            w=market_picture(data,"week",size,"webp",True)
+            j=market_picture(data,"week",size,"jpeg",True)
+            self.assertEqual(w[12:16],b"VP8L")
+            self.assertLess(len(w),len(j))
+            self.assertEqual(Image.open(io.BytesIO(w)).size,(640,480) if size=="huge" else (320,240))
         self.assertLessEqual(len(jpg),48000)
     def test_only_wikimedia_thumbnail_upgraded(self):
         url="https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Foo.jpg/220px-Foo.jpg"

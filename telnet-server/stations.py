@@ -537,9 +537,15 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
             xx=3*scale if idx==0 else max(3*scale,W-tw(txt)-sw-7*scale)
             draw.rectangle((xx,ly+2*scale,xx+sw,ly+6*scale),fill=cols[idx])
             draw.text((xx+sw+3*scale,ly),txt,font=font,fill=cols[idx])
-    if not (web_hd and huge and codec=="jpeg"):image=image.resize((w,h),Image.Resampling.LANCZOS)
+    if not (web_hd and huge and codec in ("jpeg","webp")):
+        # Box-filter supersampling keeps lines antialiased without ringing
+        # around flat-color graphic regions, which compress much better.
+        image=image.resize((w,h),Image.Resampling.BOX if codec=="webp" else Image.Resampling.LANCZOS)
     limit=48000 # companion frame cap; preserve native graph resolution
     target=5000 if tiny else 12000 if not huge else limit
+    if codec=="webp":
+        from webp_codec import encode_webp
+        return encode_webp(image,5000 if tiny else 20000 if not huge else 48000,graphics=True)
     # Keep axes and text sharp with an adaptive palette instead of shrinking
     # the plot. A complex graph can exceed the target but not the wire cap.
     from PIL import ImageColor

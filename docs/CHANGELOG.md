@@ -2,6 +2,12 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.15 — adaptive WebP color graphics
+
+- Low data defaults to WebP: lossless generated graphics when they fit the same byte budgets, lossy compression for photographs and large frames. JPEG remains selectable; native retro modes and SSTV are unchanged.
+- M1 is removed from normal menus and login hints; the existing 8-bit receiver protocol remains available by explicit legacy command.
+- Checked WebP frames work with the browser, capture and split-link receivers.
+
 ## 1.2.14 — optional low-data baud simulation
 
 - Low data retains its Direct/JPEG default but accepts every simulated line speed, without losing compact transport or changing graphics mode. Compact pacing batches smaller serial bursts to reduce frame overhead.

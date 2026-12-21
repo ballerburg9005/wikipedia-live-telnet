@@ -18,7 +18,7 @@ def decode_frame_packet(frame):
     """Strict bounded decoder, accepting line-wrapped ASCII but not escapes."""
     if len(frame)>MAX_FRAME:
         raise ValueError('Frame is too large')
-    match=re.match(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72|M1) ',frame)
+    match=re.match(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1) ',frame)
     if not match: raise ValueError('Missing frame markers')
     tag=match[1]; end=b'END RNET-'+tag
     if not frame.rstrip().endswith(end): raise ValueError('Missing frame end')
@@ -38,6 +38,8 @@ def decode_frame_packet(frame):
         raise ValueError('Frame checksum mismatch')
     if tag==b'JPEG':
         valid=data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
+    elif tag==b'WEBP':
+        valid=valid_webp(data)
     elif tag in (b'GIF',b'R24',b'R36',b'R72'):
         valid=len(data)>=14 and data[:6] in (b'GIF87a',b'GIF89a') and 0<int.from_bytes(data[6:8],'little')<=320 and 0<int.from_bytes(data[8:10],'little')<=240 and data.endswith(b';')
     elif tag==b'M1':
@@ -46,7 +48,29 @@ def decode_frame_packet(frame):
     else:
         valid=len(data)>=897 and data[0]==10 and data[2:4]==b'\x01\x08' and data[65]==1 and data[-769]==12 and 0<int.from_bytes(data[8:10],'little')-int.from_bytes(data[4:6],'little')+1<=320 and 0<int.from_bytes(data[10:12],'little')-int.from_bytes(data[6:8],'little')+1<=240
     if not valid: raise ValueError('Frame format mismatch')
-    return {'JPEG':'jpeg','GIF':'gif','PCX':'pcx','R24':'robot24','R36':'robot36','R72':'robot72','M1':'mono'}[tag.decode()],data
+    return {'JPEG':'jpeg','WEBP':'webp','GIF':'gif','PCX':'pcx','R24':'robot24','R36':'robot36','R72':'robot72','M1':'mono'}[tag.decode()],data
+
+def valid_webp(data):
+    # The station emits a single VP8 or VP8L image, no extra chunks or
+    # animation. Check RIFF lengths and dimensions without a native decoder.
+    if len(data)<25 or data[:4]!=b"RIFF" or data[8:12]!=b"WEBP":
+        return False
+    if int.from_bytes(data[4:8],"little")!=len(data)-8:
+        return False
+    size=int.from_bytes(data[16:20],"little")
+    if len(data)!=20+size+(size&1):
+        return False
+    body=data[20:20+size]
+    if data[12:16]==b"VP8L" and len(body)>=5 and body[0]==0x2f:
+        bits=int.from_bytes(body[1:5],"little")
+        if bits>>29: return False
+        w,h=1+(bits&0x3fff),1+((bits>>14)&0x3fff)
+    elif data[12:16]==b"VP8 " and len(body)>=10 and not body[0]&1 and body[3:6]==b"\x9d\x01\x2a":
+        w=int.from_bytes(body[6:8],"little")&0x3fff
+        h=int.from_bytes(body[8:10],"little")&0x3fff
+    else:
+        return False
+    return 0<w<=640 and 0<h<=480
 
 def decode_mono(data):
     if len(data)<8:raise ValueError("M1 header missing")
@@ -70,7 +94,7 @@ def decode_frame(log):
     # Search from the end of the log for a complete, intact frame. Ignore
     # unrelated text, but do not attempt to repair corrupted image bytes.
     raw=log.encode('utf-8') if isinstance(log,str) else log
-    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|GIF|PCX|R24|R36|R72|M1)',raw))):
+    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1)',raw))):
         start=raw.rfind(b'BEGIN RNET-'+match[1]+b' ',max(0,match.start()-MAX_FRAME),match.start())
         if start>=0:
             try:return decode_frame_bytes(raw[start:match.end()])
@@ -82,8 +106,8 @@ def robot36_wav(jpeg,output):
     from io import BytesIO
     from PIL import Image, ImageOps
     from pysstv.color import Robot36
-    with Image.open(BytesIO(jpeg),formats=['JPEG','GIF','PCX']) as im:
-        if im.width>320 or im.height>240:
+    with Image.open(BytesIO(jpeg),formats=['JPEG','GIF','PCX','WEBP']) as im:
+        if im.width>640 or im.height>480:
             raise ValueError('Image exceeds RNET dimensions')
         frame=ImageOps.pad(im.convert('RGB'),(320,240),color='white')
         Robot36(frame,48000,16).write_wav(str(output))

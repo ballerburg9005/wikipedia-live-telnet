@@ -16,13 +16,13 @@ from stations import library_search
 class NicTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_wire_encodings(self):
         image=io.BytesIO();Image.effect_noise((400,300),80).convert("RGB").save(image,format="PNG")
-        for codec in ("jpeg","gif","pcx","robot36"):
+        for codec in ("jpeg","webp","gif","pcx","robot36"):
             for kind in ("image","image-tiny","image-huge"):
                 data=await run_worker(image.getvalue(),kind+("-"+codec if codec!="jpeg" else ""))
                 self.assertLessEqual(len(data),3000 if kind.endswith("tiny") else (48000 if kind.endswith("huge") else 12000))
                 with Image.open(io.BytesIO(data)) as decoded:
                     self.assertLessEqual(decoded.width,80 if kind.endswith("tiny") else (320 if kind.endswith("huge") else 160))
-                    self.assertEqual(decoded.format,{"jpeg":"JPEG","gif":"GIF","pcx":"PCX","robot36":"GIF"}[codec])
+                    self.assertEqual(decoded.format,{"jpeg":"JPEG","webp":"WEBP","gif":"GIF","pcx":"PCX","robot36":"GIF"}[codec])
                 frame="\r\n".join(frame_lines(data,30,codec)).encode()
                 self.assertEqual(decode_frame_packet(frame),(codec,data))
                 filt=FrameFilter(typed=True);received=[];visible=b""

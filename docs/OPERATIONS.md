@@ -163,7 +163,7 @@ python3 tools/web_demo.py --telnet-port 8023
 Open [http://127.0.0.1:8786](http://127.0.0.1:8786). The bridge binds
 exclusively to loopback. It configures ANSI/ASCII on the selected screen,
 leaves the real access check for the user, and negotiates the selected
-picture channel during login. It verifies JPEG/GIF/PCX and Robot frames.
+picture channel during login. It verifies WebP/JPEG/GIF/PCX and Robot frames.
 In Robot mode (the browser default), the bridge converts the checked
 raster to PCM and streams the signal in real time; the browser decodes
 that audio progressively. Text navigation is paused during transmission.
