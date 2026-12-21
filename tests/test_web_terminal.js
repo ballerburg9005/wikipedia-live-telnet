@@ -193,3 +193,13 @@ test("contribution instructions fit 40x16, visible key remains local, slash canc
   assert.equal(d.secret,"");
   assert.match(js,/screen\.text\(\)\.split\("\\n"\)/); // Save text excludes overlay.
 });
+
+test("touch-capable Android browsers with a fine pointer still summon the CRT keyboard",()=>{
+  const fs=require("node:fs"),vm=require("node:vm");
+  const js=fs.readFileSync(path.join(__dirname,"../tools/web_demo/app.js"),"utf8");
+  const ctx=vm.createContext({window:{matchMedia:()=>({matches:false})},navigator:{maxTouchPoints:1}});
+  vm.runInContext(js.slice(js.indexOf("const softKeyboard ="),js.indexOf("const sentinel =")),ctx);
+  assert.equal(vm.runInContext("softKeyboard()",ctx),true);
+  ctx.navigator.maxTouchPoints=0;
+  assert.equal(vm.runInContext("softKeyboard()",ctx),false);
+});

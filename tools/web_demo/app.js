@@ -204,7 +204,7 @@ sizeSelect.addEventListener("change", () => { newScreen(); fit(); draw(); });
 $("disconnect").addEventListener("click", () => { if (socket) socket.close(); });
 // The CRT is the only visible input surface. On touch devices an invisible
 // textarea within it summons the system keyboard; no second command field.
-const softKeyboard = () => window.matchMedia("(pointer: coarse)").matches;
+const softKeyboard = () => window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
 const sentinel = "\u200b";
 function resetKeyboard(){
   keyboard.value=sentinel;
