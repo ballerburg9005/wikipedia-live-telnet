@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils l
 COPY requirements.txt .
 COPY --from=wheels /wheels /wheels
 RUN pip install --no-cache-dir --no-index --find-links /wheels pip==26.3.1 -r requirements.txt && rm -rf /wheels
-COPY server.py version.py terminal.py wiki_service.py research.py retrieval.py source_index.py singularity.py knowledge.py console.py stations.py media_station.py media_worker.py webp_codec.py board.py donations.py asmr_station.py weather_station.py observatory.py natural_earth_lines.json.gz retro_mono.py cga_codec.py server.cfg ./
+COPY server.py version.py terminal.py wiki_service.py research.py retrieval.py source_index.py hn_station.py singularity.py knowledge.py console.py stations.py media_station.py media_worker.py webp_codec.py board.py donations.py asmr_station.py weather_station.py observatory.py natural_earth_lines.json.gz retro_mono.py cga_codec.py server.cfg ./
 ENV PYTHONUNBUFFERED=1 GUESTBOOK_DB=/data/guestbook.db
 RUN mkdir -p /data
 EXPOSE 23
