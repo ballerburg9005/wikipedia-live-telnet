@@ -5,6 +5,25 @@ This supplements the automated screen-model regression suite. No physical
 machine or 86Box instance was used for these tests; the operating system
 and original firmware themselves ran in hardware emulators.
 
+## NIC 1.2.8 (21 December 2026)
+
+- 147 Python and 13 browser/Node tests passed on the ARM64 candidate.
+- Actual live-source test: RainViewer radar for Duisburg (no missing radar
+  or coverage tiles), Open-Meteo wind and gusts, all 15 regional wind samples,
+  all five NASA/NOAA solar image endpoints, and 50 observed STLD price bars.
+- A real Telnet connection using 52x24, dumb-line, ASCII, M1 and **only
+  uppercase letters, digits and Enter** completed the access check and
+  weather radar/full frame, wind field/tiny frame, solar image selection,
+  market range 7/full frame, Wikipedia search/TOC/next page and exit.
+  Picture sizes, CRC and SHA-256 verified; no keyboard arrows used.
+- Single-security trading-time charts connect actual bars; timestamped
+  observations remain available via o. No synthetic overnight values.
+- The reported NO CARRIER is from the emulated modem, not a received
+  NIC screen. Both localhost and the public hostname responded on port
+  23 on Syburg, including a non-negotiating client that received its banner
+  after four seconds. This does not independently establish external
+  ISP/86Box connectivity at the reporter's earlier attempt.
+
 ## NIC 1.2.7 native clients (20 December 2026)
 
 - 138 Python tests and 13 browser/Node tests passed on the ARM64 server
@@ -209,3 +228,11 @@ NIC_URL=https://telnet.wiki.gd/ node tools/smoke_browser.mjs
 It uses a dedicated test session, consumes public provider data, and waits
 for a complete Robot36 audio transfer. It does not publish an announcement
 or submit a contribution. Set CHROMIUM or NIC_SMOKE_ARTIFACTS as needed.
+
+## 86Box modem: NO CARRIER
+
+The [follow-up to issue #2](https://github.com/ballerburg9005/wikipedia-live-telnet/issues/2#issuecomment-7896151095) shows the modem returning NO CARRIER before the NIC banner. This differs from the original in-terminal screen clearing problem. Use the 86Box modem phonebook, verify Telnet emulation and turn off country/area-code prefixes. Example entry for the number shown in the report:
+
+    18005558971 telnet.wiki.gd:23
+
+Or dial ATDTtelnet.wiki.gd:23 directly. On dialers accepting digits only, the current IPv4 address can be written as 141147039097 (verify DNS first). Check port 23 from the host with telnet/netcat. A blocked or unmapped dial leaves the server unable to display any login text. See [86Box networking documentation](https://86box.readthedocs.io/en/stable/hardware/network.html). At login select dumb, ASCII, none; or dumb-line if Enter is required after keys. The exact guest setup still needs a retest.

@@ -2,6 +2,15 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.8 — observatory and keyboard compatibility
+
+- RainViewer radar observations with historical frames, range control, coverage mask and Natural Earth geography.
+- Open-Meteo hourly wind/gust/precipitation chart and 15-sample regional wind map; contextual Windy link.
+- Actual NASA/NOAA solar disk imagery with independent image availability.
+- Continuous trading-time axis for single exchange securities; comparisons retain common UTC times and distinguish held quotes.
+- Uppercase navigation, correct line-mode market range shortcuts, editable numeric selections, bounded pre-login negotiation, graceful disconnects.
+- Research Terminal label; 86Box phonebook and no-carrier troubleshooting.
+
 ## 1.2.7 — native 8-bit graphics channel
 
 - M1 1-bit raster, 80×50 / 160×100 / 320×200, CRC-16 and SHA-256 framing.

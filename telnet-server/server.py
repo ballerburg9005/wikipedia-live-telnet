@@ -85,7 +85,13 @@ async def read_line_custom(writer, reader, echo=True, cancellable=False):
             return value
         if cancellable and ch=="\x03":
             raise DraftCancelled()
-        if ch in ("\x08", "\x7f"):
+        if ch=="\x15":
+            if buffer:
+                if echo:
+                    writer.control("\b \b" * len(buffer))
+                    await writer.drain()
+                buffer.clear()
+        elif ch in ("\x08", "\x7f"):
             if buffer:
                 buffer.pop()
                 if echo:
@@ -143,14 +149,18 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
             except (BrokenPipeError, ConnectionError):
                 return False
             need_reprint = False
-        key = await read_key(reader)
+        key = await read_key(reader, tuple(k for k in (extra_keys or {}) if k.isdecimal()))
         if not key:
             return False
-        if extra_keys and key in extra_keys:
+        if extra_keys and key in extra_keys and not (key.isdecimal() and digit_buffer):
             writer.finish_line()
             await writer.drain()
             return extra_keys[key]
-        if key.isdigit():
+        if key in ("\x08","\x7f","\x15") and digit_buffer:
+            digit_buffer="" if key=="\x15" else digit_buffer[:-1]
+            need_reprint=True
+            continue
+        if key.isascii() and key.isdecimal():
             if len(digit_buffer) < 6:
                 digit_buffer += key
                 writer.write(key)
@@ -598,7 +608,11 @@ async def paginate_article(
         if not key:
             return False
 
-        if key.isdigit():
+        if key in ("\x08","\x7f","\x15") and digit_buffer:
+            digit_buffer="" if key=="\x15" else digit_buffer[:-1]
+            need_reprint=True
+            continue
+        if key.isascii() and key.isdecimal():
             if len(digit_buffer) < 6:
                 digit_buffer += key
                 writer.write(key)
@@ -969,7 +983,7 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0,
                 if not isinstance(choice,(int,tuple)):break
                 action,idx=choice if isinstance(choice,tuple) else ("f" if direct_pdf else "",choice)
                 image_index=state["image_index"]=idx
-                if await show_picture(writer,reader,images[idx][1],width,page_size,send=bool(action),tiny=action=="t",huge=action=="g",label=images[idx][0]): return True
+                if await show_picture(writer,reader,images[idx][1],width,page_size,send=bool(action),tiny=action=="t",huge=action=="g",label=images[idx][0],detailed=(images[idx][1].startswith(("https://sdo.gsfc.nasa.gov/","https://services.swpc.noaa.gov/images/")))): return True
                 if not pdf_pages:break
             continue
         if result is True:
@@ -1019,7 +1033,7 @@ HOME_LINES=[
     "DOCUMENTS  :paper  :doi  :oa  :pdf",
     "LIBRARY    :library  :archive  :learn",
     "MARKETS    :market  :quotes",
-    "OBSERVATORY :weather  :solar  :aurora",
+    "OBSERVATORY :weather :radar :wind :solar :aurora",
     "NETWORK    :web  :wiby  :ai  :pictures  :donate",
     "COMMUNITY  :board  :exchange  :comics  :asmr",
     "CONSOLE    :term  :packet  :history  :morehelp  :quit",
@@ -1182,7 +1196,11 @@ async def show_guestbook(writer, reader, line_width, page_size):
         key = await read_key(reader)
         if not key:
             return False
-        if key.isdigit():
+        if key in ("\x08","\x7f","\x15") and digit_buffer:
+            digit_buffer="" if key=="\x15" else digit_buffer[:-1]
+            need_reprint=True
+            continue
+        if key.isascii() and key.isdecimal():
             if len(digit_buffer) < 6:
                 digit_buffer += key
                 writer.write(key)
@@ -1425,7 +1443,11 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
         key = await read_key(reader)
         if not key:
             return None
-        if key.isdigit():
+        if key in ("\x08","\x7f","\x15") and digit_buffer:
+            digit_buffer="" if key=="\x15" else digit_buffer[:-1]
+            if not await print_full_page(page_index,selected,digit_buffer):return None
+            continue
+        if key.isascii() and key.isdecimal():
             if len(digit_buffer) < 6:
                 digit_buffer += key
                 writer.write(key)
@@ -1442,12 +1464,18 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
                     digit_buffer = ""
                 except ValueError:
                     digit_buffer = ""
+                if not await print_full_page(page_index,selected,digit_buffer):return None
+                continue
             else:
                 writer.finish_line()
                 await writer.drain()
                 return TOC_GO_TO_ARTICLE_START if is_toc and selected == 0 else (selected - 1 if is_toc else selected)
         if key in action_keys:
-            choice = int(digit_buffer) if digit_buffer and int(digit_buffer)<total else selected
+            if digit_buffer and not 0<=int(digit_buffer)<total:
+                digit_buffer=""
+                if not await print_full_page(page_index,selected,digit_buffer):return None
+                continue
+            choice=int(digit_buffer) if digit_buffer else selected
             writer.finish_line(); await writer.drain()
             return key, choice
         if key == "q":
@@ -1464,6 +1492,10 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
             return "superquit"
         if key == "t" and is_toc:
             return TOC_GO_TO_ARTICLE_START
+        if key in ("h","j","k","l") and digit_buffer:
+            digit_buffer=""
+            # Clear the numeric prompt before updating a screen in place.
+            if not await print_full_page(page_index,selected,digit_buffer):return None
         if key == "r":
             digit_buffer = ""
             if not await print_full_page(page_index, selected, digit_buffer):
@@ -1512,7 +1544,8 @@ async def shell(raw_reader, raw_writer):
     reader = Keyboard(raw_reader)
     try:
         await run_shell(reader, writer)
-    except (EOFError, ConnectionError, BrokenPipeError):
+    except (EOFError, OSError, asyncio.TimeoutError):
+        # Peer closed, modem dropped carrier, or TCP read timed out.
         pass
     finally:
         writer.close()
@@ -1573,8 +1606,104 @@ async def show_market(writer,reader,query,width,page_size):
             continue
         return result is True
 
-async def show_weather(writer,reader,query,width,page_size):
-    from weather_station import places,forecast
+async def observatory_send(writer,reader,raw,width,size):
+    from media_station import station_picture
+    if writer.picture_mode=="off":return
+    codec=writer.picture_codec
+    if codec=="robot36":codec={"tiny":"robot24","full":"robot36","huge":"robot72"}[size]
+    raster=await station_picture(raw,codec,size)
+    if raster:await send_picture_frame(writer,reader,raster,width,codec,size=size)
+    else:
+        writer.write("Picture encoding unavailable.\r\n");await writer.drain()
+
+def observatory_keys(writer):
+    return {"i":"preview",**({"f":"full","t":"tiny","g":"huge"} if writer.picture_mode!="off" else {})}
+
+async def show_observatory_preview(writer,reader,raw,width,page_size):
+    return await paginate(["GRAPHICS / MONO PREVIEW",""]+preview_lines(raw,width,max(3,page_size-3)),writer,reader,page_size,enter_label="back") is True
+
+async def show_radar(writer,reader,place,width,page_size):
+    from observatory import radar_index,radar_map,RADAR_ZOOMS
+    from datetime import timezone
+    from weather_station import windy_url
+    writer.finish_line();writer.write("Retrieving radar observations...\r\n");await writer.drain()
+    frames=await radar_index()
+    if not frames:
+        writer.write("Radar provider unavailable. No current observation.\r\n");await writer.drain();return False
+    index=0;z=6;image=None;state={}
+    while True:
+        stamp,path=frames[index]
+        if image is None:
+            image=await radar_map(place,z,frames[index])
+            if not image:
+                writer.write("Radar image unavailable for this area/frame; try another scale or time.\r\n");await writer.drain()
+        date=datetime.fromtimestamp(stamp,timezone.utc)
+        now=datetime.now(timezone.utc)
+        age=max(0,int((now-date).total_seconds()/60))
+        lines=[place.label,"PRECIPITATION RADAR / OBSERVED",f"Composite generated {date:%d.%m.%Y %H:%M} UTC",f"Frame {index+1}/{len(frames)} | age {age} min","Scale: "+{5:"wide",6:"regional",7:"local"}[z]]
+        if age>30:lines.append("OLD FRAME - not current conditions.")
+        if image:
+            raw,missing,coverage_missing=image
+            lines+=["Crosshair: selected place.","Colored echoes: precipitation signal.","Gray: missing data / coverage; blank is not proof of dry weather."]
+            if missing or coverage_missing:lines.append(f"Unavailable tiles: radar {missing}, coverage {coverage_missing}.")
+        else:lines.append("No radar image available.")
+        lines+=["","RainViewer / Natural Earth","https://www.rainviewer.com/","Not a forecast or severe weather warning.","Windy map:",windy_url(place)]
+        keys={"p":"older","n":"newer","z":"zoom",**(observatory_keys(writer) if image else {})}
+        hint="p/n:time z:scale"+(" i:preview" if image else "")+(" f/t/g:pic" if image and writer.picture_mode!="off" else "")
+        result=await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back",state=state,extra_keys=keys,extra_hint=hint)
+        if result in ("older","newer","zoom"):
+            old=(index,z)
+            if result=="older":index=min(len(frames)-1,index+1)
+            elif result=="newer":index=max(0,index-1)
+            else:z=RADAR_ZOOMS[(RADAR_ZOOMS.index(z)+1)%len(RADAR_ZOOMS)]
+            if old!=(index,z):image=None;state={}
+            continue
+        if image and result=="preview":
+            if await show_observatory_preview(writer,reader,image[0],width,page_size):return True
+            continue
+        if image and result in ("tiny","full","huge"):
+            await observatory_send(writer,reader,image[0],width,result);continue
+        return result is True
+
+async def show_wind_map(writer,reader,place,width,page_size):
+    from observatory import wind_field
+    from weather_station import windy_url
+    writer.finish_line();writer.write("Retrieving model wind field...\r\n");await writer.drain()
+    result=await wind_field(place)
+    if not result:
+        writer.write("Wind field unavailable.\r\n");await writer.drain();return False
+    raw,stamp,seen=result;state={}
+    lines=[place.label,"WIND FIELD / MODEL ESTIMATES",stamp.replace("T"," ")+" UTC",f"{seen}/15 model sample locations. Arrows point toward the direction of flow. Values in km/h at 10 m above ground.","Open-Meteo / Natural Earth","Not measured winds or a navigation forecast.","Windy map:",windy_url(place)]
+    while True:
+        action=await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back",state=state,
+            extra_keys=observatory_keys(writer),extra_hint="i:preview"+(" f/t/g:pic" if writer.picture_mode!="off" else ""))
+        if action=="preview":
+            if await show_observatory_preview(writer,reader,raw,width,page_size):return True
+            continue
+        if action in ("tiny","full","huge"):
+            await observatory_send(writer,reader,raw,width,action);continue
+        return action is True
+
+async def show_wind(writer,reader,place,doc,width,page_size):
+    from weather_station import wind_lines
+    from observatory import wind_picture
+    lines=wind_lines(place,doc);state={};raw=None
+    while True:
+        result=await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back",state=state,
+            extra_keys={**observatory_keys(writer),"m":"map"},extra_hint="i:preview m:map"+(" f/t/g:pic" if writer.picture_mode!="off" else ""))
+        if result=="map":
+            if await show_wind_map(writer,reader,place,width,page_size):return True
+            continue
+        if result not in ("preview","tiny","full","huge"):return result is True
+        if raw is None:raw=await asyncio.to_thread(wind_picture,place,doc)
+        if not raw:
+            writer.write("No hourly wind data available for a chart.\r\n");await writer.drain();continue
+        if result=="preview":
+            if await show_observatory_preview(writer,reader,raw,width,page_size):return True
+        else:await observatory_send(writer,reader,raw,width,result)
+
+async def show_weather(writer,reader,query,width,page_size,mode="weather"):
+    from weather_station import places,forecast_document,forecast_lines
     if not query:
         writer.write("Location name (city, country): ");await writer.drain()
         query=(await read_line_custom(writer,reader)).strip()
@@ -1587,11 +1716,25 @@ async def show_weather(writer,reader,query,width,page_size):
     if len(choices)>1:
         selected=await select_option([x.label for x in choices],writer,reader,page_size,"Weather locations")
         if not isinstance(selected,int):return selected=="superquit"
+    place=choices[selected]
+    if mode=="radar":return await show_radar(writer,reader,place,width,page_size)
     writer.write("Retrieving forecast...\r\n");await writer.drain()
-    lines=await forecast(choices[selected])
+    doc=await forecast_document(place)
+    lines=forecast_lines(place,doc)
     if not lines:
         writer.write("Forecast unavailable.\r\n");await writer.drain();return False
-    return await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back") is True
+    if mode=="wind":return await show_wind(writer,reader,place,doc,width,page_size)
+    state={}
+    while True:
+        result=await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back",state=state,
+            extra_keys={"i":"radar","u":"wind"},extra_hint="i:radar u:wind")
+        if result=="radar":
+            if await show_radar(writer,reader,place,width,page_size):return True
+            continue
+        if result=="wind":
+            if await show_wind(writer,reader,place,doc,width,page_size):return True
+            continue
+        return result is True
 
 async def show_comics(conf,writer,reader,query,width,page_size):
     from stations import comic_search,comic_key,COMIC_FEEDS
@@ -1824,8 +1967,8 @@ MORE_HELP={
     "web":"Search websites or enter a URL. Enter opens links, p/n changes search result, i lists pictures, a asks about the document. :wiby searches small/retro sites; :news searches dispatches.",
     "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Arrow keys work where supported.",
     "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
-    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart; o shows raw provider timestamped values.",
-    "weather":"Use :weather city, country for a seven-day forecast from Open-Meteo. The station uses your requested place, never an inferred precise address. :solar and :aurora provide space-weather data.",
+    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. Single stocks use trading time (observed bars only). A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart; o shows raw provider timestamped values.",
+    "weather":"Use :weather city, country for the seven-day Open-Meteo forecast. i opens observed radar; u opens hourly wind/gusts/rain. :radar city is direct; p/n moves through past observations; z changes scale. :wind or :windy city opens model wind data and a Windy map link; m opens the regional model wind field. i previews graphics, f/t/g sends images. :solar lists actual NASA/NOAA solar images (i), and :aurora provides space-weather data. No arrow keys required.",
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
     "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches; :outages, :incidents, :disasters, :solar, :aurora. Excerpts do not imply access to entire articles.",
@@ -1841,6 +1984,7 @@ MORE_HELP={
 async def show_morehelp(writer,reader,query,width,page_size):
     key=query.lower().lstrip(":")
     if key=="memes":key="comics"
+    if key in ("radar","wind","windy","solar","aurora"):key="weather"
     if key in MORE_HELP:
         return await paginate(wrap_block_of_text([key.upper(),MORE_HELP[key]],width),writer,reader,page_size,enter_label="back")
     selected=0
@@ -2002,7 +2146,9 @@ async def show_board(conf,writer,reader,query,width,page_size,exchange=False):
 
 async def run_shell(reader, writer):
     global CONF
-    enc, article_width, page_size = await configure_terminal(writer, reader, CONF)
+    # Limit incomplete negotiations, not authenticated idle sessions. Five
+    # minutes is generous even for a 300-baud terminal and a manual login.
+    enc, article_width, page_size = await asyncio.wait_for(configure_terminal(writer, reader, CONF),300)
     if not writer or writer.is_closing():
         return
 
@@ -2090,8 +2236,8 @@ async def run_shell(reader, writer):
                         shell_mode="wiki"
                 elif c in (":market",":quotes",":maket"):
                     await show_market(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
-                elif c==":weather":
-                    await show_weather(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
+                elif c in (":weather",":radar",":wind",":windy"):
+                    await show_weather(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size,mode={"weather":"weather","radar":"radar","wind":"wind","windy":"wind"}[c[1:]])
                 elif c==":random":
                     await top_level_wiki_search(CONF,writer,reader,"",article_width,page_size,random_article=True)
                 elif c==":library":
@@ -2200,7 +2346,7 @@ async def run_shell(reader, writer):
                     shell_mode = "wiki"
                 elif c == ":help":
                     writer.finish_line()
-                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [jpeg|gif|pcx|robot36|mono]; off disables frames.",":morehelp pictures for graphics instructions."],article_width):
+                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [jpeg|gif|pcx|robot36|mono]; off disables frames.",":morehelp pictures for graphics instructions.", "No arrows: h/l page, j/k select, Enter open, q back, w exit. Use :history or :again."],article_width):
                         writer.write(line+"\r\n")
                     await writer.drain()
                 elif c==":morehelp":

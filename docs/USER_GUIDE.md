@@ -169,10 +169,10 @@ be delayed, and can be missing. Metals are futures rather than spot quotes.
 ASCII charts show compact daily marks for longer periods (the last hourly
 bar where hourly data is used, not necessarily the official closing price). The HQ graphics
 plot actual hourly observations for shorter ranges where available and daily
-observations for six months. Comparisons normalize each instrument at its
+observations for six months. A single exchange-traded security uses trading time: consecutive actual bars are equally spaced and unobserved (including market-closed) hours are omitted. Tick labels are actual observed dates, not interpolated timestamps. This joins successive bars without suggesting an overnight trade. Press o to inspect the exact provider times and values. Comparisons normalize each instrument at its
 first common time bucket and retain each asset's timestamps. Intraday
 comparisons show thin dashed last quotes during exchange closures or missing
-intervals; solid strokes are observations. Daily-close plots connect adjacent
+intervals; solid strokes are observations. In comparisons, daily-close plots connect adjacent
 trading sessions across ordinary weekends and holiday weekends, without adding
 any synthetic daily observations. Longer missing intervals remain distinct. The two colored traces survive SSTV encoding;
 dates are DD.MM. Comparisons show percentage changes in the quoted currencies,
@@ -262,3 +262,7 @@ for relay topology and efficient navigation.
 - ASCII is safest on unknown hardware. Latin-1, CP437 and UTF-8 are
   available for appropriate terminals. Use `-line` if the client only sends
   input on Enter. See the [vintage hardware report](RETRO_TESTS.md).
+
+## Observatory
+
+See [weather, wind, radar and solar images](OBSERVATORY.md). On arrowless terminals, use h/l paging, j/k selection, digits + Enter, q back and w exit. Uppercase navigation letters also work. In line mode terminate each command with Enter. Use :history or :again instead of arrow-key recall.

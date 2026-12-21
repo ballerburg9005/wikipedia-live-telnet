@@ -203,7 +203,7 @@ class Keyboard:
                 continue
             return ch
 
-    async def read_navigation(self):
+    async def read_navigation(self, immediate_digits=()):
         if not self.line_mode:
             return await self.read(1)
         if self.nav_pending:
@@ -227,17 +227,24 @@ class Keyboard:
         if not value:
             return "\n"
         if value.isascii() and value.isdecimal():
+            # A market range shortcut such as 7+Enter must not leave a
+            # second Enter that exits the newly opened screen. Multi-digit
+            # page numbers still work, even if they contain shortcut digits.
+            if value in immediate_digits:return value
+            if immediate_digits and len(value)>1:
+                self.nav_pending="\n"
+                return value
             self.nav_pending = value[1:] + "\n"
             return value[0]
         if value.startswith("\x1b"):
             return {"\x1bA": "k", "\x1bB": "j", "\x1bC": "l", "\x1bD": "h",
-                    "\x1b[A": "k", "\x1b[B": "j", "\x1b[C": "l", "\x1b[D": "h"}.get(value, "\x1b")
+                    "\x1b[A": "k", "\x1b[B": "j", "\x1b[C": "l", "\x1b[D": "h", "\x1bOA":"k", "\x1bOB":"j", "\x1bOC":"l", "\x1bOD":"h"}.get(value, "\x1b")
         return value[0].lower() if len(value) == 1 else "\x1b"
 
-async def read_key(reader):
-    key = await reader.read_navigation()
+async def read_key(reader, immediate_digits=()):
+    key = await reader.read_navigation(immediate_digits)
     if reader.line_mode or key != "\x1b":
-        return key
+        return key.lower() if key.isascii() and key.isalpha() else key
     # VT52 sends ESC A/B/C/D; VT100 sends ESC [ A/B/C/D (or ESC O).
     # A lone/incomplete ESC must not hang a vintage client.
     try:

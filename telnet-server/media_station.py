@@ -221,3 +221,36 @@ async def uploaded_picture(data,codec="jpeg",size="full"):
     try:
         async with _slots:return await run_worker(data,kind+("-"+codec if codec!="jpeg" else ""))
     except (OSError,ValueError,asyncio.TimeoutError):return None
+
+
+def encode_station_picture(data,codec="jpeg",size="full"):
+    """Keep generated map/chart labels legible at the native scan resolution.
+
+    Only used for our 320x240 rasters, not arbitrary uploaded files. For M1,
+    pass the PNG intact to the packed-monochrome encoder, avoiding a needless
+    JPEG round trip.
+    """
+    from PIL import Image
+    if codec not in ("jpeg","gif","pcx","mono","robot24","robot36","robot72") or size not in ("tiny","full","huge"):
+        return None
+    if not 4<=len(data)<=256*1024:return None
+    with Image.open(io.BytesIO(data),formats=["PNG"]) as source:
+        if source.size!=(320,240):return None
+        if codec=="mono":return data
+        im=source.convert("RGB")
+    if size=="tiny":
+        im=im.resize((160,120) if codec=="robot24" else (80,60),Image.Resampling.LANCZOS)
+    limit=48000 if size=="huge" else 20000 if size=="full" else 10000 if codec=="robot24" else 5000
+    levels=(85,70,55,40) if codec=="jpeg" else (128,96,64,32,16,8)
+    for level in levels:
+        out=io.BytesIO()
+        if codec=="jpeg":im.save(out,format="JPEG",quality=level,optimize=True)
+        else:
+            im.quantize(colors=level,dither=Image.Dither.NONE).save(out,format="PCX" if codec=="pcx" else "GIF")
+        value=out.getvalue()
+        if len(value)<=limit:return value
+    return value if len(value)<=48000 else None
+
+async def station_picture(data,codec="jpeg",size="full"):
+    try:return await asyncio.to_thread(encode_station_picture,data,codec,size)
+    except (ValueError,OSError):return None

@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.7 — Network Information Center**
+**WIKI TELNET NIC 1.2.8 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -23,6 +23,14 @@ Download [Z80 CP/M NIC.COM](clients/retro/bin/NIC.COM) or
 CP/M saves portable bitmaps. [Hardware settings, two-port relay and build guide](clients/retro/README.md).
 The native clients are experimental and require a compatible serial
 adapter/modem or the provided serial-to-Telnet relay.
+
+### Observatory
+
+- `:weather Duisburg, Germany`: forecast, wind direction/gusts, current model conditions. Press `i` for radar or `u` for wind.
+- `:radar Madrid, Spain`: RainViewer precipitation observations; `p/n` older/newer frame, `z` scale.
+- `:wind Madrid` or `:windy Madrid`: hourly Open-Meteo wind and gusts, precipitation chart and `m` regional wind field; direct Windy map URL.
+- `:solar`: NOAA GOES measurements plus NOAA SUVI and NASA SDO solar disk imagery. Press `i` for the image list.
+- All graphics support `f/t/g` if enabled and a text preview otherwise. No arrow keys required. [Observatory details](docs/OBSERVATORY.md).
 
 ### Browser
 

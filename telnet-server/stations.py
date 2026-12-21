@@ -228,8 +228,16 @@ def time_ticks(first,last,count,period):
     if first==last:return [(0.5,datetime.fromtimestamp(first,timezone.utc).strftime(fmt))]
     return [(i/(n-1),datetime.fromtimestamp(first+(last-first)*i/(n-1),timezone.utc).strftime(fmt)) for i in range(n)]
 
-def axis_rows(first,last,plotw,lw,period):
-    ticks=time_ticks(first,last,min(7,max(2,plotw//8)),period)
+def observation_ticks(points,count,period):
+    """Equally spaced actual observations: no timestamps are interpolated."""
+    n=len(points)
+    if n==1:return [(0.5,datetime.fromtimestamp(points[0][0],timezone.utc).strftime("%H:%M" if period=="day" else "%d.%m"))]
+    indices=sorted(set(round(i*(n-1)/max(1,count-1)) for i in range(count)))
+    fmt="%H:%M" if period=="day" else "%d.%m"
+    return [(i/(n-1),datetime.fromtimestamp(points[i][0],timezone.utc).strftime(fmt)) for i in indices]
+
+def axis_rows(first,last,plotw,lw,period,ticks=None):
+    if ticks is None:ticks=time_ticks(first,last,min(7,max(2,plotw//8)),period)
     axis=["-"]*plotw;labels=[" "]*plotw
     taken=[]
     for frac,label in sorted(ticks,key=lambda x: (x[0] not in (0,1),x[0])):
@@ -266,7 +274,8 @@ def chart_lines(meta,points,period,width,height):
     plotw=max(3,width-lw-1)
     grid=[[" "]*plotw for _ in range(height)]
     t0,t1=points[0][0],points[-1][0]
-    coords=[(round((t-t0)*(plotw-1)/max(1,t1-t0)),round((hi-v)*(height-1)/span) if span else height//2) for t,v in points]
+    trading_time=is_session_instrument(meta)
+    coords=[(round((i/max(1,len(points)-1) if trading_time else (t-t0)/max(1,t1-t0))*(plotw-1)),round((hi-v)*(height-1)/span) if span else height//2) for i,(t,v) in enumerate(points)]
     grid_series(grid,coords,"*",".")
     lines=[f"{symbol} | {label}",{"week":"7 CALENDAR DAYS" if crypto else "LAST 7 TRADING SESSIONS","day":"LATEST DAY / UTC" if crypto else "LATEST SESSION / UTC","fortnight":"LAST 14 CALENDAR DAYS","month":"LAST 28 CALENDAR DAYS","halfyear":"LAST 6 MONTHS"}[period],f"Last {fmt(last)} {currency}"]
     lines.append(f"Period {100*(last/first-1):+.2f}% ({len(points)} pts)" if first else f"{len(points)} observations")
@@ -274,7 +283,8 @@ def chart_lines(meta,points,period,width,height):
         tick=y in (0,height//2,height-1)
         axis=fmt(hi-span*y/(height-1)) if tick else ""
         lines.append(axis[-lw:].rjust(lw)+("+" if tick else "|")+"".join(row))
-    lines.extend(axis_rows(t0,t1,plotw,lw,period))
+    lines.extend(axis_rows(t0,t1,plotw,lw,period,observation_ticks(points,min(7,max(2,plotw//8)),period) if trading_time else None))
+    if trading_time:lines.append("Trading-time axis / observed bars only")
     if period!="day" and meta.get("nic_interval")=="1h":lines.append("Last hourly bar per day (not official close)")
     lines.append("Yahoo Finance / may be delayed")
     if kind=="FUTURE":lines.append("Futures contract, not spot price")
@@ -412,6 +422,7 @@ def observation_lines(data,period,width):
     """Auditable provider values used in the high-resolution plot."""
     lines=["MARKET OBSERVATIONS / Yahoo Finance",
            "UTC timestamps label provider bars.","Dashed holds are not observations.",""]
+    if len(data)==1 and is_session_instrument(data[0][0]):lines[2]="Trading time: consecutive observed bars; closed/unobserved time omitted."
     normalized=comparison_series(*data,period,intraday=True) if len(data)==2 else []
     for i,(meta,points) in enumerate(data):
         symbol=str(meta.get("symbol","?"))
@@ -442,6 +453,10 @@ def market_picture(data,period,size="full",codec="jpeg"):
     if not series or not all(series):return None
     cols=["#21dfff","#ff8638"] if len(data)==2 else ["#7ffb9c"];xs=[t for pts in series for t,v in pts];ys=[v for pts in series for t,v in pts]
     lo,hi=min(ys),max(ys);first,last=min(xs),max(xs)
+    trading_time=len(data)==1 and is_session_instrument(data[0][0])
+    axis_positions={t:i/max(1,len(series[0])-1) for i,(t,_) in enumerate(series[0])} if trading_time else {}
+    def xf(t):
+        return axis_positions[t] if trading_time else (t-first)/max(1,last-first)
     if lo==hi:lo-=max(abs(lo)*.01,.01);hi+=max(abs(hi)*.01,.01)
     font=ImageFont.load_default(size=(10 if w>=300 else 7 if w>=160 else 5)*scale)
     titlefont=ImageFont.load_default(size=(12 if w>=300 else 8 if w>=160 else 6)*scale)
@@ -466,7 +481,7 @@ def market_picture(data,period,size="full",codec="jpeg"):
         daily=period=="halfyear"
         holds=any(quote_holds(observation_segments(pts,period,d[0],True),d[0],last) for d,pts in zip(data,series))
         if len(data)==1:
-            summary=str(data[0][0].get("currency",""))+" | "+str(len(series[0]))+(" daily closes" if daily else " observations")
+            summary=str(data[0][0].get("currency",""))+" | "+str(len(series[0]))+(" bars / trading time" if trading_time else " daily closes" if daily else " observations")
         else:
             summary="Change (%) | "+("dashed: last quote" if holds else "daily closes" if daily else "actual observations")
         draw.text((3*scale,(15 if w>=300 else 10)*scale),summary,font=font,fill="#add8b5")
@@ -474,7 +489,8 @@ def market_picture(data,period,size="full",codec="jpeg"):
         y=y0+(y1-y0)*i/(ny-1);draw.line((x0,y,x1,y),fill="#354b3c",width=scale)
         draw.line((x0-2*scale,y,x0,y),fill="#95b5a0",width=scale)
         draw.text((x0-4*scale-tw(axis),max(0,y-(5 if w>=300 else 3)*scale)),axis,font=font,fill="#dbe9df")
-    ticks=time_ticks(first,last,5 if w>=300 else 3 if w>=160 else 2,period)
+    tick_count=5 if w>=300 else 3 if w>=160 else 2
+    ticks=observation_ticks(series[0],tick_count,period) if trading_time else time_ticks(first,last,tick_count,period)
     occupied=[]
     for frac,label in sorted(ticks,key=lambda x:(x[0] not in (0,1),x[0])):
         x=x0+(x1-x0)*frac;draw.line((x,y0,x,y1+2*scale),fill="#354b3c",width=scale)
@@ -501,9 +517,12 @@ def market_picture(data,period,size="full",codec="jpeg"):
             for x in range(round(xa),round(xb),dash*2):
                 draw.line((x,y,min(x+dash,xb),y),fill=held,width=2*scale if w>=300 else scale)
     for idx,pts in enumerate(series):
-        segments=observation_segments(pts,period,data[idx][0],intraday=True)
+        # A single session-based security uses an observation-index axis.
+        # Only the actual samples are joined, as on conventional stock charts.
+        # Comparisons must retain shared UTC time and explicitly held quotes.
+        segments=[pts] if trading_time else observation_segments(pts,period,data[idx][0],intraday=True)
         for seg in segments:
-            coords=[(x0+(x1-x0)*(t-first)/max(1,last-first),y0+(y1-y0)*(hi-v)/(hi-lo)) for t,v in seg]
+            coords=[(x0+(x1-x0)*xf(t),y0+(y1-y0)*(hi-v)/(hi-lo)) for t,v in seg]
             # Robot36 chroma is sampled per 2x2 block. Saturated 3-4 pixel
             # strokes retain their distinct colours after real PCM decoding.
             stroke=(4 if w>=300 else 3 if w>=160 else 2) if len(series)==2 else (2 if w>=300 else 1)
@@ -696,6 +715,7 @@ async def solar_status():
             try:return json.loads((await fetch(session,url))[0])
             except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):return []
         kp,flare,history=await asyncio.gather(read("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"),read("https://services.swpc.noaa.gov/json/goes/primary/xray-flares-latest.json"),read("https://services.swpc.noaa.gov/json/goes/primary/xray-flares-7-day.json"))
+    from observatory import SOLAR_IMAGES
     out=[]
     if kp and isinstance(kp[-1],list) and len(kp[-1])>=2:
         kp=[{"time_tag":kp[-1][0],"Kp":kp[-1][1]}]
@@ -706,7 +726,10 @@ async def solar_status():
         last=flare[-1]
         body="Current X-ray class: "+str(last.get("current_class","unknown"))+"\nLatest detected flare peak: "+str(last.get("max_class","unknown"))+" at "+str(last.get("max_time",""))+"\n\nRecent recorded flare peaks (UTC):\n"
         body+="\n".join(str(x.get("max_time",""))+"  "+str(x.get("max_class","unknown")) for x in history[-15:] if isinstance(x,dict))
-        out.append(Source("Solar X-rays / GOES", "https://www.swpc.noaa.gov/products/goes-x-ray-flux",body,published=str(last.get("time_tag","")),kind="feed",opened=True))
+        out.append(Source("Solar X-rays / GOES", "https://www.swpc.noaa.gov/products/goes-x-ray-flux",body,published=str(last.get("time_tag","")),kind="feed",opened=True,images=list(SOLAR_IMAGES)))
+    out.append(Source("Solar disk / current observatory images", "https://umbra.gsfc.nasa.gov/images/latest.html",
+        "Latest available NASA SDO and NOAA GOES SUVI images. Press i to select a wavelength or the visible solar disk. Individual image observation times may differ from the X-ray flare records. Images are not a prediction or confirmation of a flare.",
+        [("NASA current solar images","https://umbra.gsfc.nasa.gov/images/latest.html"),("NOAA solar imagery","https://www.swpc.noaa.gov/products/solar-ultraviolet-imager-suvi")],kind="web",opened=True,images=list(SOLAR_IMAGES)))
     return out
 
 async def aurora_watch():
