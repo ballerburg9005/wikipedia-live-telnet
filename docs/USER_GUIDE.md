@@ -272,3 +272,24 @@ for relay topology and efficient navigation.
 ## Observatory
 
 See [weather, wind, radar and solar images](OBSERVATORY.md). On arrowless terminals, use h/l paging, j/k selection, digits + Enter, q back and w exit. Uppercase navigation letters also work. In line mode terminate each command with Enter. Use :history or :again instead of arrow-key recall.
+
+### Low-data mobile client
+
+At [telnet.wiki.gd](https://telnet.wiki.gd/), select **Low data** (automatically
+selected on phones) for direct speed, compact binary terminal frames and an
+RX/TX payload counter. Choose M1 or None for the lowest picture usage. Robot
+36 in this profile receives the same small verified GIF raster and generates
+Robot 24/36/72 audio locally, then decodes that audio line-by-line. Choose
+**Retro line** instead for the original server-generated audio stream and
+simulated modem speeds. JPEG, GIF, PCX, M1 and no pictures remain available.
+
+The public application shell can be installed from the browser's Add to Home
+Screen/Install menu and cached for offline startup. Live research still needs
+a connection to the NIC. No article, command, credential or donation is
+persisted by the cache. Low-data sessions can reconnect after a brief
+connection failure (up to 90 seconds server-side) with the same terminal
+state, as long as this tab is still alive and the bounded replay window fits.
+The client never retries a typed command; if it was interrupted, check the
+visible screen before submitting it again. A reload or long disconnect starts
+a new session. The byte counter measures WebSocket application payloads,
+excluding HTTP, TLS and packet-radio overhead.

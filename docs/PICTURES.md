@@ -189,3 +189,11 @@ The Internet-side relay strips the verified frames before the data link,
 generates actual SSTV on a dedicated sound device and keeps text flowing.
 A second computer can receive the waveform through its audio input and
 convert grayscale to M1 for the existing C64/CP/M serial clients.
+
+The browser's **Low data** profile uses the station's verified raster to
+generate actual Robot-family PCM locally, then applies the same live
+demodulator as the voice channel. This saves the raw PCM network transfer
+while allowing a second external SSTV decoder to listen to the phone.
+Choose **Retro line** for server-originated PCM on the wire, or a native
+companion/SIP/radio client for physical modem/serial experiments. The
+local browser audio path is explicitly labeled LOCAL SSTV.

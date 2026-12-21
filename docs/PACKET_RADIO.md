@@ -52,3 +52,11 @@ keeps the normal text stream active. The second receiving radio/audio
 chain can feed a phone or the experimental audio-to-M1 serial adapter
 for C64/CP/M. See the [complete split-channel diagram, setup and tests](SPLIT_SSTV.md).
 No automatic RF keying or same-frequency modem interruption is implemented.
+
+The HTTPS browser also has a **Low data** profile for phones on slow mobile
+or IP-over-radio networks. It caches the public client code, sends compact
+sequenced frames and recovers brief link interruptions. SSTV is synthesized
+at the phone from the verified compact raster in this profile rather than
+streaming raw PCM over the link. **Retro line**, physical Telnet/serial and
+the split-channel SSTV bridge are unchanged. For very slow AX.25 links
+without an IP stack, use the native terminal gateway instead of HTTPS.

@@ -68,3 +68,5 @@ body.no-scanlines .terminal::after,body.no-scanlines .picture-display::after{dis
 @keyframes rx-cursor{50%{opacity:0}}
 @media(max-width:900px){#receiver-boot{font-size:clamp(10px,2.1vw,14px)}}
 @media(prefers-reduced-motion:reduce){#receiver-boot .boot-line,.rx-cursor{animation:none}}
+#traffic{font-size:10px;font-weight:400;letter-spacing:0;font-variant-numeric:tabular-nums;color:#a8b7a9;white-space:nowrap}
+@media(max-width:570px){.console .terminal-base{gap:4px}.console .terminal-base span:last-child{display:none}}

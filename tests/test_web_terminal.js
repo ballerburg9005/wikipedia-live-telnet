@@ -203,3 +203,18 @@ test("touch-capable Android browsers with a fine pointer still summon the CRT ke
   ctx.navigator.maxTouchPoints=0;
   assert.equal(vm.runInContext("softKeyboard()",ctx),false);
 });
+
+test("local SSTV generates actual decodable Robot24, 36 and 72 PCM",()=>{
+  const {Robot36Receiver,encodeLocalSSTV}=require("../tools/web_demo/sstv.js");
+  for(const [mode,w,h,line] of [["Robot24",160,120,200],["Robot36",320,240,150],["Robot72",320,240,300]]){
+    const rgba=new Uint8ClampedArray(w*h*4);
+    for(let i=0;i<rgba.length;i+=4)rgba.set([35,170,75,255],i);
+    const pcm=encodeLocalSSTV(rgba,mode,0),samples=(910+h*line)*24;
+    assert.equal(pcm.length,samples*2);
+    const rx=new Robot36Receiver(24000,samples,mode);
+    let last;
+    for(let i=0;i<pcm.length;i+=9600)rx.push(pcm.subarray(i,i+9600),(_,p)=>last=p);
+    assert.ok(rx.complete);
+    assert.ok(Array.from(last.slice(40*4,40*4+4)).every((v,i)=>Math.abs(v-[35,170,75,255][i])<=2));
+  }
+});

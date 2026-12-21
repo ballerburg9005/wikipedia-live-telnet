@@ -2,6 +2,12 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.12 — low-data mobile terminal
+
+- Optional compact WebSocket transport with byte counters and in-memory replay for brief connection losses. No commands are replayed.
+- Low-data SSTV sends the verified small raster and synthesizes/decode signals locally. Retro line keeps server-originated live PCM, baud simulation, and native retro formats.
+- Installable, offline-cached public application shell; no terminal data or contributions are cached.
+
 ## 1.2.11 — graphics monitor and reading during SSTV
 
 - Numbered research terminal and simulated GRX/80 graphics ROM monitor,

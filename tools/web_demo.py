@@ -19,6 +19,7 @@ from aiohttp import WSMsgType, web
 import telnetlib3
 from rnet_proxy import FrameFilter
 from sstv_tx import RATE, SAMPLES, sample_count, CHUNK_SAMPLES, encode_frame
+from compact_link import CompactLink
 
 # Source checkout and installed Docker image both use the same vault.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'telnet-server'))
@@ -143,16 +144,19 @@ class Demo:
         self.active = 0
         self.clients = Counter()
         self.donation_attempts = deque(maxlen=32)
+        self.compact_sessions = {}
+        self.session_tasks = set()
+        self.handshakes = 0
 
     async def assets(self, request):
         name = request.match_info.get("asset", "index.html")
-        if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js"):
+        if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js", "sw.js", "manifest.webmanifest", "nic.svg", "nic-192.png", "nic-512.png"):
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS / name, headers={
-            "Cache-Control": "no-store",
+            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.12" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         })
 
     def donation_json(self, payload, status=200):
@@ -221,16 +225,71 @@ class Demo:
         except ValueError:raise web.HTTPBadRequest(text="Unsupported baud rate")
         if baud not in BAUD_RATES:raise web.HTTPBadRequest(text="Unsupported baud rate")
         key = client_key(request)
+        compact = request.query.get("wire") == "compact"
+        ws = web.WebSocketResponse(max_msg_size=MAX_INPUT, heartbeat=25,
+                                   receive_timeout=IDLE_TIME)
+        if compact:
+            if baud != 0:
+                raise web.HTTPBadRequest(text="Low-data mode uses direct speed")
+            if self.handshakes >= 12:
+                raise web.HTTPTooManyRequests(text="Too many handshakes")
+            self.handshakes += 1
+            try:
+                await ws.prepare(request)
+                message = await asyncio.wait_for(ws.receive(), 8)
+            except (asyncio.TimeoutError, OSError):
+                if ws.prepared and not ws.closed: await ws.close(code=1008, message=b"Handshake expired")
+                return ws
+            finally:
+                self.handshakes -= 1
+            try:
+                if message.type != WSMsgType.TEXT:
+                    raise ValueError()
+                hello = json.loads(message.data)
+                if not isinstance(hello, dict):
+                    raise ValueError()
+                if "resume" in hello:
+                    token = hello["resume"]
+                    last = hello["seq"]
+                    if not isinstance(token, str) or not isinstance(last, int) or isinstance(last, bool):
+                        raise ValueError()
+                    link = self.compact_sessions.get(token)
+                    if not link:
+                        raise ValueError()
+                    await link.attach(ws, last, resumed=True)
+                    return ws
+                if hello != {"new": True}:
+                    raise ValueError()
+                if self.active >= MAX_SESSIONS or self.clients[key] >= MAX_PER_IP:
+                    await ws.close(code=1013, message=b"Demo busy")
+                    return ws
+                link = CompactLink()
+                self.compact_sessions[link.token] = link
+                self.active += 1
+                self.clients[key] += 1
+                task = asyncio.create_task(self._session(link, cols, rows, codec, baud, key, True))
+                self.session_tasks.add(task)
+                task.add_done_callback(self.session_tasks.discard)
+                await link.attach(ws, 0)
+            except (asyncio.TimeoutError, ValueError, KeyError, TypeError):
+                if not ws.closed: await ws.close(code=1008, message=b"Session unavailable")
+            return ws
         if self.active >= MAX_SESSIONS or self.clients[key] >= MAX_PER_IP:
             raise web.HTTPTooManyRequests(text="Demo busy; try again later.")
         self.active += 1
         self.clients[key] += 1
-        ws = web.WebSocketResponse(max_msg_size=MAX_INPUT, heartbeat=25,
-                                   receive_timeout=IDLE_TIME)
+        try:
+            await ws.prepare(request)
+        except BaseException:
+            self.active -= 1
+            self.clients[key] -= 1
+            raise
+        return await self._session(ws, cols, rows, codec, baud, key)
+
+    async def _session(self, ws, cols, rows, codec, baud, key, compact=False):
         writer = None
         tasks = []
         try:
-            await ws.prepare(request)
             await ws.send_json({"type": "status", "text": "Dialing NIC..."})
             reader, writer = await asyncio.wait_for(telnetlib3.open_connection(
                 "127.0.0.1", self.upstream_port, encoding=False,
@@ -272,7 +331,14 @@ class Demo:
                                 if fmt in ("robot24","robot36","robot72"):
                                     line_busy=True
                                     try:
-                                        await transmit_robot36(ws, picture, "Robot"+fmt[-2:])
+                                        mode = "Robot"+fmt[-2:]
+                                        if compact:
+                                            await ws.send_json({"type":"local_sstv","mode":mode,
+                                                                "rate":RATE,"samples":sample_count(mode),
+                                                                "format":"s16le"})
+                                            await ws.send_bytes(picture)
+                                        else:
+                                            await transmit_robot36(ws, picture, mode)
                                     finally:
                                         line_busy=False
                                         last_input=time.monotonic()
@@ -337,9 +403,11 @@ class Demo:
             for task in done:
                 task.result()
         except (asyncio.TimeoutError, OSError, ConnectionError, ValueError):
-            if ws.prepared and not ws.closed:
+            if ws.prepared and not ws.closed and not compact:
                 await ws.send_json({"type": "status", "text": "Connection closed or timed out"})
         finally:
+            if compact:
+                self.compact_sessions.pop(ws.token, None)
             for task in tasks:
                 task.cancel()
             if tasks:
@@ -354,8 +422,15 @@ class Demo:
                 del self.clients[key]
         return ws
 
+    async def shutdown(self, app):
+        for link in list(self.compact_sessions.values()):
+            await link.close()
+        if self.session_tasks:
+            await asyncio.gather(*list(self.session_tasks), return_exceptions=True)
+
     def app(self):
         app = web.Application(client_max_size=MAX_INPUT)
+        app.on_shutdown.append(self.shutdown)
         app.add_routes([web.get("/", self.assets), web.get("/ws", self.socket),
                         web.get("/donations/status", self.donation_status),
                         web.post("/donations/add", self.donation_post),

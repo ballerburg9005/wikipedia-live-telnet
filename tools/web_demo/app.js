@@ -10,9 +10,31 @@ const image = $("picture"), waiting = $("no-picture"), bytes = $("bytes");
 const codecSelect=$("codec"), receiver=document.querySelector(".receiver"), scan=$("scan"), volume=$("volume"), baud=$("baud");
 let frameCodec="jpeg", generation=0, audioContext=null, gain=null, voice=null, voiceBusy=false, voiceUnlock=0;
 const audioSources=new Set();
-let pendingTerminal="";
+let pendingTerminal="",localTimer=0,pendingLocal=false;
+const profile=$("profile"),traffic=$("traffic");
+if(window.innerWidth<900||navigator.maxTouchPoints>0)profile.value="low";
+try{const p=localStorage.getItem("nic-profile");if(["low","retro"].includes(p))profile.value=p;}catch(_){}
+let rxBytes=0,txBytes=0,sessionToken="",lastSeq=0,ackTimer=0,retryTimer=0,retryUntil=0,retryDelay=1000,manualClose=false,resuming=false;
+const encoder=new TextEncoder(),decoder=new TextDecoder();
+function formatBytes(n){return n<1024?n+" B":(n/1024).toFixed(n<10240?1:0)+" KB";}
+function countTraffic(){traffic.textContent="RX "+formatBytes(rxBytes)+" / TX "+formatBytes(txBytes);}
+function wireSend(ws,data){
+  if(ws.readyState!==WebSocket.OPEN)return;
+  ws.send(data);txBytes+=typeof data==="string"?encoder.encode(data).length:data.byteLength;countTraffic();
+}
+function lowData(){return profile.value==="low";}
+function updateProfile(){
+  baud.disabled=lowData()||!!socket;
+  if(lowData())baud.value="0";
+  else if(!socket&&baud.value==="0")baud.value="9600";
+  try{localStorage.setItem("nic-profile",profile.value);}catch(_){}
+  modeUI();
+}
+profile.addEventListener("change",updateProfile);
+
 function stopAudio(){
   if(voiceUnlock)clearTimeout(voiceUnlock);voiceUnlock=0;
+  if(localTimer)clearTimeout(localTimer);localTimer=0;pendingLocal=false;
   for(const source of audioSources){try{source.stop();source.disconnect();}catch(_){}}
   audioSources.clear();
   if(gain){try{gain.disconnect();}catch(_){}gain=null;}
@@ -22,15 +44,16 @@ const receiverModes={robot36:"SSTV / VIS AUTO",jpeg:"J-92 / JPEG",gif:"GIF87 / L
 function modeUI(){
   const codec=codecSelect.value,none=codec==="none";
   receiver.hidden=none;document.querySelector(".station").classList.toggle("no-receiver",none);
-  $("format-label").textContent=codecSelect.selectedOptions[0].textContent;$("volume-control").hidden=codec!=="robot36";
+  $("format-label").textContent=codec==="robot36"&&lowData()?"SSTV / LOCAL":codecSelect.selectedOptions[0].textContent;$("volume-control").hidden=codec!=="robot36";
   $("rx-mode").textContent="MODE   "+receiverModes[codec];
   $("rx-prompt").textContent=codec==="robot36"?"RX> AWAITING VIS":"RX> AWAITING FRAME";
 }
 codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
+updateProfile();
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.11\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.12\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -57,7 +80,7 @@ function fit() {
 }
 new ResizeObserver(fit).observe(terminal); fit(); draw();
 function online(active) {
-  sizeSelect.disabled = active; codecSelect.disabled=active; baud.disabled=active; $("connect").disabled = active; $("disconnect").disabled = !active;
+  sizeSelect.disabled = active; codecSelect.disabled=active; profile.disabled=active; baud.disabled=active||lowData(); $("connect").disabled = active; $("disconnect").disabled = !active;
   inputEnabled(active&&!voiceBusy);
 }
 function inputEnabled(active){
@@ -82,7 +105,7 @@ function edgeColor(img){
 function startVoice(data){
   generation++;stopAudio();$("save-image").disabled=true;
   voiceBusy=true;inputEnabled(false);
-  setStatus("SSTV / receiving picture - text paused","online");
+  setStatus(data.local?"SSTV / local scan - text paused":"SSTV / receiving picture - text paused","online");
   if(imageURL)URL.revokeObjectURL(imageURL);imageURL=null;
   image.removeAttribute("src");image.hidden=true;waiting.hidden=true;scan.hidden=false;
   const ctx=scan.getContext("2d");ctx.fillStyle="#101811";ctx.fillRect(0,0,320,240);
@@ -92,7 +115,7 @@ function startVoice(data){
     if(data.format!=="s16le")throw new Error("Unknown PCM encoding");
     voice={rx:new Robot36Receiver(data.rate,data.samples,data.mode),ctx,nextAt:0};
     scan.width=voice.rx.width; scan.height=voice.rx.height;ctx.fillStyle="#101811";ctx.fillRect(0,0,scan.width,scan.height);
-    $("format-label").textContent=data.mode.replace("Robot","Robot ")+" / SSTV";bytes.textContent="#"+count+" · SSTV RX 0/"+voice.rx.height;
+    $("format-label").textContent=data.mode.replace("Robot","Robot ")+(data.local?" / LOCAL SSTV":" / SSTV");bytes.textContent="#"+count+" · SSTV RX 0/"+voice.rx.height;
   }catch(_){voice=null;bytes.textContent="SSTV SIGNAL INVALID";}
 }
 function playPcm(samples,v){
@@ -129,11 +152,52 @@ function finishVoice(ok){
     stopAudio();
     $("save-image").disabled=!complete;
     bytes.textContent=complete?"#"+count+" · SSTV RX "+v.rx.height+"/"+v.rx.height+" · COMPLETE":"SSTV SIGNAL INCOMPLETE";
-    if(queued){screen.write(queued);schedule();}
-    if(socket&&socket.readyState===WebSocket.OPEN){
+    if(queued){routeOutput(queued);schedule();}
+    if(socket&&socket.readyState===WebSocket.OPEN&&!resuming){
       setStatus("Connected / modem data restored","online");inputEnabled(true);focusKeyboard();
     }
   },Math.ceil((tail+.02)*1000));
+}
+async function receiveLocal(buffer){
+  const g=generation,v=voice;
+  if(!v)return finishVoice(false);
+  try{
+    const raw=new Uint8Array(buffer);
+    if(raw.length<13||raw.length>48000||String.fromCharCode(...raw.slice(0,3))!=="GIF")throw Error("Invalid raster");
+    const width=raw[6]+256*raw[7],height=raw[8]+256*raw[9];
+    if(width<1||width>320||height<1||height>240)throw Error("Raster dimensions");
+    const blob=new Blob([raw],{type:"image/gif"});
+    let bitmap;
+    try{bitmap=await createImageBitmap(blob);}catch(_){
+      // Some mobile browsers cannot create an ImageBitmap from GIF.
+      bitmap=await new Promise((resolve,reject)=>{
+        const src=URL.createObjectURL(blob),im=new Image();
+        im.onload=()=>{URL.revokeObjectURL(src);resolve(im);};
+        im.onerror=()=>{URL.revokeObjectURL(src);reject(Error("GIF decode"));};
+        im.src=src;
+      });
+    }
+    if(g!==generation){bitmap.close?.();return;}
+    const source=document.createElement("canvas");source.width=2;source.height=2;
+    const edge=source.getContext("2d");edge.drawImage(bitmap,0,0,2,2);
+    const colors=edge.getImageData(0,0,2,2).data,matte=[0,1,2].map(n=>Math.round((colors[n]+colors[n+4]+colors[n+8]+colors[n+12])/4));
+    const canvas=document.createElement("canvas");canvas.width=v.rx.width;canvas.height=v.rx.height;
+    const ctx=canvas.getContext("2d"),scale=Math.min(canvas.width/width,canvas.height/height),w=Math.round(width*scale),h=Math.round(height*scale);
+    ctx.fillStyle="rgb("+matte.join(",")+")";ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(bitmap,(canvas.width-w)/2,(canvas.height-h)/2,w,h);bitmap.close?.();
+    const pcm=encodeLocalSSTV(ctx.getImageData(0,0,canvas.width,canvas.height).data,v.rx.mode);
+    // Keep scan decoding and speaker audio real-time. Never paint the source.
+    let at=0;
+    const tick=()=>{
+      if(g!==generation)return;
+      if(!voice){finishVoice(false);return;}
+      if(at>=pcm.length){finishVoice(true);return;}
+      const next=Math.min(pcm.length,at+9600);
+      receivePcm(pcm.buffer.slice(at,next));at=next;
+      localTimer=setTimeout(tick,200);
+    };
+    tick();
+  }catch(_){if(g===generation)finishVoice(false);}
 }
 async function received(blob,codec) {
   if(codecSelect.value==="none"||codec==="robot36"||blob.size<4||blob.size>48000)return;
@@ -162,46 +226,115 @@ async function received(blob,codec) {
   }catch(_){bytes.textContent="FRAME INVALID";}
 }
 function send(data) {
-  if (!donation && !voiceBusy && socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 4096) socket.send(data);
+  if (!donation && !voiceBusy && socket && socket.readyState === WebSocket.OPEN && !resuming && socket.bufferedAmount < 4096) wireSend(socket,data);
 }
-$("connect").addEventListener("click", () => {
-  if (socket) return;
-  uploadPrompt=false;uploading=false;outputTail="";uploadGeneration++;donation=null;controlTail="";
-  if(codecSelect.value==="robot36"){try{audioContext=audioContext||new AudioContext();audioContext.resume().catch(()=>{});}catch(_){}}
-  screen.reset(); screen.write("Connecting to telnet.wiki.gd...\r\n"); schedule(); resetImage();
-  setStatus("Dialing NIC...", "connecting"); online(true);
-  const url = new URL("ws", location.href); url.searchParams.set("size", sizeSelect.value); url.searchParams.set("picture",codecSelect.value); url.searchParams.set("baud",baud.value); url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(url); socket = ws; ws.binaryType = "arraybuffer";
-  ws.addEventListener("open", () => focusKeyboard());
-  ws.addEventListener("message", event => {
-    if (ws !== socket) return;
-    if (event.data instanceof ArrayBuffer) {
-      if(voiceBusy)receivePcm(event.data);else received(new Blob([event.data]),frameCodec);
-      return;
+function acknowledge(ws){
+  if(ackTimer)return;
+  ackTimer=setTimeout(()=>{
+    ackTimer=0;
+    if(socket===ws&&ws.readyState===WebSocket.OPEN){
+      const a=new Uint8Array(5);a[0]=65;new DataView(a.buffer).setUint32(1,lastSeq);
+      wireSend(ws,a);
     }
-    try {
-      const data = JSON.parse(event.data);
-      if(data.type==="picture")frameCodec=data.codec;
-      else if(data.type==="sstv_start")startVoice(data);
-      else if(data.type==="sstv_end")finishVoice(data.ok);
-      else if (data.type === "output") {
-        outputTail=(outputTail+String(data.text)).slice(-240);
-        if(outputTail.includes("Paste base64 lines"))uploadPrompt=true;
-        if(outputTail.includes("Upload complete.")||outputTail.includes("Draft discarded.")){uploadPrompt=false;outputTail="";}
-        if(voiceBusy)pendingTerminal=(pendingTerminal+String(data.text)).slice(-262144);
-        else{routeOutput(String(data.text));schedule();}
-      }
-      else if (data.type === "status"&&!voiceBusy) setStatus(String(data.text), data.text.startsWith("Connected") ? "online" : "connecting");
-    } catch (_) { /* Invalid control messages never reach the DOM. */ }
+  },400);
+}
+function handleControl(data){
+  if(data.type==="session"||data.type==="resumed"){
+    sessionToken=data.token;retryUntil=0;retryDelay=1000;resuming=false;
+    if(data.type==="resumed"){
+      setStatus("Link restored / session continued","online");inputEnabled(!voiceBusy);if(!voiceBusy)focusKeyboard();
+    }
+  }else if(data.type==="picture")frameCodec=data.codec;
+  else if(data.type==="sstv_start")startVoice(data);
+  else if(data.type==="local_sstv"){startVoice({...data,local:true});pendingLocal=true;}
+  else if(data.type==="sstv_end")finishVoice(data.ok);
+  else if(data.type==="output"){
+    outputTail=(outputTail+String(data.text)).slice(-240);
+    if(outputTail.includes("Paste base64 lines"))uploadPrompt=true;
+    if(outputTail.includes("Upload complete.")||outputTail.includes("Draft discarded.")){uploadPrompt=false;outputTail="";}
+    if(voiceBusy)pendingTerminal=(pendingTerminal+String(data.text)).slice(-262144);
+    else{routeOutput(String(data.text));schedule();}
+  }else if(data.type==="status"&&!voiceBusy)setStatus(String(data.text),data.text.startsWith("Connected")?"online":"connecting");
+}
+function handlePicture(buffer){
+  if(pendingLocal){pendingLocal=false;receiveLocal(buffer);}
+  else if(voiceBusy)receivePcm(buffer);
+  else received(new Blob([buffer]),frameCodec);
+}
+function endSession(message){
+  if(retryTimer)clearTimeout(retryTimer);retryTimer=0;
+  if(ackTimer)clearTimeout(ackTimer);ackTimer=0;
+  socket=null;sessionToken="";resuming=false;retryUntil=0;
+  uploadGeneration++;uploading=false;uploadPrompt=false;
+  if(donation){donation.secret="";donation.receipt="";}
+  donation=null;controlTail="";generation++;stopAudio();schedule();online(false);setStatus(message);
+}
+function reconnect(){
+  if(!sessionToken||manualClose||Date.now()>=retryUntil){endSession("Disconnected / session ended");return;}
+  setStatus("Link interrupted / reconnecting…","connecting");
+  retryTimer=setTimeout(()=>{retryTimer=0;openSocket(true);},retryDelay);
+  retryDelay=Math.min(retryDelay*2,8000);
+}
+function openSocket(resume=false){
+  const url=new URL("ws",location.href);url.searchParams.set("size",sizeSelect.value);url.searchParams.set("picture",codecSelect.value);
+  url.searchParams.set("baud",lowData()?"0":baud.value);if(lowData())url.searchParams.set("wire","compact");
+  url.protocol=location.protocol==="https:"?"wss:":"ws:";
+  const ws=new WebSocket(url);socket=ws;ws.binaryType="arraybuffer";
+  resuming=resume;
+  ws.addEventListener("open",()=>{
+    if(socket!==ws)return;
+    if(lowData())wireSend(ws,JSON.stringify(resume?{resume:sessionToken,seq:lastSeq}:{new:true}));
+    if(!resume)focusKeyboard();
   });
-  ws.addEventListener("error", () => setStatus("Unable to connect / retry later"));
-  ws.addEventListener("close", () => {
-    if (socket !== ws) return;
-    socket = null; uploadGeneration++;uploading=false;uploadPrompt=false;donation=null;controlTail="";stopAudio();schedule(); online(false); setStatus("Disconnected");
+  ws.addEventListener("message",event=>{
+    if(ws!==socket)return;
+    rxBytes+=typeof event.data==="string"?encoder.encode(event.data).length:event.data.byteLength;countTraffic();
+    try{
+      if(event.data instanceof ArrayBuffer){
+        if(!lowData()){handlePicture(event.data);return;}
+        const view=new DataView(event.data);
+        if(view.byteLength<5)throw Error("Invalid compact frame");
+        const seq=view.getUint32(1),kind=view.getUint8(0);
+        if(seq<=lastSeq){acknowledge(ws);return;}
+        if(seq!==lastSeq+1)throw Error("Incomplete compact stream");
+        const buffer=event.data.slice(5);
+        if(kind===84)handleControl({type:"output",text:decoder.decode(buffer)});
+        else if(kind===74)handleControl(JSON.parse(decoder.decode(buffer)));
+        else if(kind===80)handlePicture(buffer);
+        else throw Error("Unknown frame");
+        lastSeq=seq;acknowledge(ws);
+      }else handleControl(JSON.parse(event.data));
+    }catch(_){if(lowData()){manualClose=true;ws.close(1000,"Invalid stream");}}
   });
+  ws.addEventListener("error",()=>{if(!resume)setStatus("Unable to connect / retry later");});
+  ws.addEventListener("close",event=>{
+    if(socket!==ws)return;
+    if(ackTimer)clearTimeout(ackTimer);ackTimer=0;socket=null;inputEnabled(false);
+    if(lowData()&&sessionToken&&!manualClose&&event.code!==1000&&event.code!==1008&&event.code!==1013){
+      // A sent keystroke may have arrived just before the failure. Never replay commands.
+      uploadGeneration++;uploading=false;
+      if(donation){donation.secret="";donation.receipt="";donation=null;schedule();}
+      if(!retryUntil)retryUntil=Date.now()+85000;
+      reconnect();
+    }else endSession(event.code===1013?"NIC busy / retry later":"Disconnected / connect to start again");
+  });
+}
+$("connect").addEventListener("click",()=>{
+  if(socket||retryTimer)return;
+  uploadPrompt=false;uploading=false;outputTail="";uploadGeneration++;donation=null;controlTail="";
+  sessionToken="";lastSeq=0;retryUntil=0;retryDelay=1000;manualClose=false;resuming=false;rxBytes=txBytes=0;countTraffic();
+  if(codecSelect.value==="robot36"){try{audioContext=audioContext||new AudioContext();audioContext.resume().catch(()=>{});}catch(_){}}
+  screen.reset();screen.write("Connecting to telnet.wiki.gd...\r\n");schedule();resetImage();
+  setStatus("Dialing NIC...","connecting");online(true);openSocket();
 });
 sizeSelect.addEventListener("change", () => { newScreen(); fit(); draw(); });
-$("disconnect").addEventListener("click", () => { if (socket) socket.close(); });
+$("disconnect").addEventListener("click",()=>{
+  manualClose=true;
+  if(socket){
+    if(lowData()&&socket.readyState===WebSocket.OPEN)wireSend(socket,"\x00QUIT");
+    socket.close(1000);
+  }else endSession("Disconnected");
+});
 // The CRT is the only visible input surface. On touch devices an invisible
 // textarea within it summons the system keyboard; no second command field.
 const softKeyboard = () => window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
@@ -284,7 +417,14 @@ terminal.addEventListener("paste", async event => {
   }
   send(raw.replace(/[\r\n\x00-\x1f\x7f]/g," ").slice(0,768));
 });
-window.addEventListener("pagehide", () => { if (socket) socket.close(); if (imageURL) URL.revokeObjectURL(imageURL); });
+window.addEventListener("pagehide",event=>{
+  if(event.persisted)return;
+  manualClose=true;if(socket){if(lowData()&&socket.readyState===WebSocket.OPEN)wireSend(socket,"\x00QUIT");socket.close();}
+  if(imageURL)URL.revokeObjectURL(imageURL);
+});
+if("serviceWorker" in navigator&&location.protocol==="https:"){
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+}
 
 // Optional presentation preferences are local-only; no terminal history is
 // persisted. Capture only the current screen or the fully received picture.

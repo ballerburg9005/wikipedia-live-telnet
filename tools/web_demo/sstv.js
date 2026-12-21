@@ -98,4 +98,48 @@ function decodeMono(data){
   return {width:w,height:h,pixels};
 }
 
-if(typeof module!=="undefined") module.exports={Robot36Receiver,decodeRobot36Pair,robot36Frequency,decodePCX,decodeMono};
+// Local transmitter for low-data mode. It encodes the received raster into
+// the same continuous FM signal as the station, then the ordinary receiver
+// demodulates those samples. No image pixels are painted directly.
+function encodeLocalSSTV(rgba,mode,noise=.0015){
+  const m=SSTV_MODES[mode];
+  if(!m)throw Error("Unsupported SSTV mode");
+  const [w,h,line,luma,chroma]=m,vis={Robot24:4,Robot36:8,Robot72:12}[mode],rate=24000;
+  if(rgba.length!==w*h*4)throw Error("Invalid raster");
+  const pcm=new Uint8Array(Math.round((910+h*line)*rate/1000)*2),view=new DataView(pcm.buffer);
+  let phase=0,elapsed=0,at=0;
+  function tone(hz,ms){
+    elapsed+=ms;const end=Math.min(pcm.length/2,Math.round(elapsed*rate/1000)),step=2*Math.PI*hz/rate;
+    while(at<end){
+      view.setInt16(at++*2,Math.round((.65*Math.sin(phase)+noise*(2*Math.random()-1))*32767),true);
+      phase=(phase+step)%(2*Math.PI);
+    }
+  }
+  const freq=v=>1500+800*Math.max(0,Math.min(255,v))/255;
+  tone(1900,300);tone(1200,10);tone(1900,300);tone(1200,30);
+  let parity=0;
+  for(let bit=0;bit<7;bit++){const v=(vis>>bit)&1;parity^=v;tone(v?1100:1300,30);}
+  tone(parity?1100:1300,30);tone(1200,30);
+  for(let y=0;y<h;y++){
+    tone(1200,9);tone(1500,3);
+    for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;
+      tone(freq(16+.257*rgba[i]+.504*rgba[i+1]+.098*rgba[i+2]),luma/w);
+    }
+    function component(red){
+      tone(red?1500:2300,4.5);tone(red||mode==="Robot36"?1900:1500,1.5);
+      for(let x=0;x<w/2;x++){
+        const i=((mode==="Robot36"?y&~1:y)*w+x*2)*4;
+        const avg=k=>mode==="Robot36"?(rgba[i+k]+rgba[i+4+k]+rgba[i+w*4+k]+rgba[i+w*4+4+k])/4:
+          (rgba[i+k]+rgba[i+4+k])/2;
+        const r=avg(0),g=avg(1),b=avg(2);
+        tone(freq(red?128+.439*r-.368*g-.071*b:128-.148*r-.291*g+.439*b),chroma/(w/2));
+      }
+    }
+    if(mode==="Robot36")component(y%2===0);else{component(true);component(false);}
+  }
+  if(at!==pcm.length/2)throw Error("Invalid signal length");
+  return pcm;
+}
+
+if(typeof module!=="undefined") module.exports={Robot36Receiver,decodeRobot36Pair,robot36Frequency,decodePCX,decodeMono,encodeLocalSSTV};
