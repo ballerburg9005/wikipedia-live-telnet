@@ -242,8 +242,7 @@ Dial `ATDT5550100` (fictional local number; the fixed gateway connects only
 to the NIC) or click Dial NIC. The emulator and gateway both use 9600 bps
 8N1. The emulator has a buffered serial implementation, so this is not a
 claim that an unbuffered physical 8250 at 9600 works reliably. There is
-no actual telephone charge or PSTN connection. Font glyphs are open ASCII
-approximations of the original CRT ROM, and scanlines are visual simulation.
+no actual telephone charge or PSTN connection. MDA uses the open 8x14 Terminus bitmap and CGA uses the open 8x8 font. They are not IBM ROM copies. The MDA canvas uses integer physical pixels wherever the viewport permits, and scanlines are optional. The IBM PC 5150 launched in 1981; the 9600 bps V.32 telephone modem standard dates to 1984. NICDUAL.COM is a modern executable developed specifically for the NIC, not an archived DOS application.
 
 The browser laboratory also offers enhanced WebP reception before dialing. That option is handled by the browser rather than NICDUAL.COM; choose native CGA for accurate hardware emulation or physical MDA+CGA machines. No updated DOS binary is needed for full-resolution C1 frames.
 

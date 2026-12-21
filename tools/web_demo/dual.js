@@ -19,8 +19,26 @@ function applyScanlines(){
   try{localStorage.setItem("nic-dual-scanlines",String(scanlines.checked))}catch(e){}
 }
 try{if(localStorage.getItem("nic-dual-graphics")==="webp")mode.value="webp";
-  if(localStorage.getItem("nic-dual-scanlines")==="false")scanlines.checked=false}catch(e){}
+  if(localStorage.getItem("nic-dual-scanlines")==="true")scanlines.checked=true}catch(e){}
 applyMode();applyScanlines();mode.addEventListener("change",applyMode);scanlines.addEventListener("change",applyScanlines);
+// Keep the actual MDA bitmap on a device-pixel grid. Its logical
+// 720x350 size includes the blank ninth column and 14-row font cells.
+// Never stretch individual glyph rows to fit a 4:3 CSS rectangle.
+const monoScreen=document.querySelector(".mono .screen");
+function layoutMDA(){
+  const rect=monoScreen.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+  const availW=Math.floor(rect.width*dpr*.94),availH=Math.floor(rect.height*dpr*.88);
+  const integer=Math.floor(Math.min(availW/720,availH/350));
+  const scale=integer>=1?integer:Math.min(availW/720,availH/350);
+  if(scale<=0)return;
+  const w=Math.round(720*scale),h=Math.round(350*scale);
+  const left=(Math.round(rect.left*dpr+(rect.width*dpr-w)/2)-rect.left*dpr)/dpr;
+  const top=(Math.round(rect.top*dpr+(rect.height*dpr-h)/2)-rect.top*dpr)/dpr;
+  for(const [key,value] of Object.entries({left,top,width:w/dpr,height:h/dpr}))monoScreen.style.setProperty("--mda-"+key,value+"px");
+  monoScreen.dataset.pixelScale=String(scale);
+}
+new ResizeObserver(layoutMDA).observe(monoScreen);
+window.addEventListener("resize",layoutMDA);layoutMDA();
 function status(s){statusEl.textContent=s}
 function focusPC(){document.querySelector(".mono textarea").focus()}
 function closeCall(){if(socket){socket.close();socket=null}call=null;hang.disabled=true;dial.disabled=!ready;mode.disabled=false;awaitingPicture=null}

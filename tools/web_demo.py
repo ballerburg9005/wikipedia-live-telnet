@@ -166,7 +166,7 @@ class Demo:
         if name=="dual.html" and request.query:raise web.HTTPBadRequest(text="Use /dual without emulator overrides.")
         if name in ("dual.html","dual.js","dual.css"):
             path=ASSETS/name
-        elif name in ("pcx86.js","bios.json","font.json","boot.img","pcjs-license.txt","sources.txt"):
+        elif name in ("pcx86.js","bios.json","font.json","font-1218.json","boot.img","pcjs-license.txt","terminus-license.txt","sources.txt"):
             path=ASSETS/"dual_assets"/name
         else:
             raise web.HTTPNotFound()

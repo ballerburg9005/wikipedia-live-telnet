@@ -343,13 +343,16 @@ def section_candidates(html,base,query,limit=8):
     result=[]
     host=(urlsplit(base).hostname or "").removeprefix("www.")
     seen=set()
-    for a in soup.select("a[href]")[:1000]:
+    cards=soup.select("article")
+    anchors=[a for card in cards for a in card.select("a[href]")] if len(cards)>1 else soup.select("a[href]")
+    for a in anchors[:1000]:
         try:
             url=urljoin(base,a["href"]).split("#",1)[0]
             validate_url(url)
             if url in seen or section_url(url) or (urlsplit(url).hostname or "").removeprefix("www.")!=host:continue
         except (ValueError,TypeError):continue
-        title=" ".join(a.get_text(" ",strip=True).split())
+        if re.search(r"/(?:video|videos)/",urlsplit(url).path,re.I):continue
+        title=" ".join((a.get_text(" ",strip=True) or a.get("aria-label") or "").split())
         if len(title)<25 or len(title.split())<4:continue
         if not title or generic_page(url,title):continue
         card=a.find_parent("article")
@@ -663,8 +666,16 @@ async def retrieve(query):
                         sections.extend(await asyncio.to_thread(section_candidates,html,final,query))
                     return None
                 if direct and section_url(final):
-                    links=await asyncio.to_thread(extract_links,html,final)
-                    return Source(title or source.title, final, body or "Select a linked page.",links,opened=True)
+                    # An article-list page must not be reduced to the first
+                    # <article> card's teaser. Open the actual card URLs.
+                    entries=await asyncio.to_thread(section_candidates,html,final,"",MAX_RESULTS)
+                    if entries and urlsplit(final).path.strip("/"):
+                        sections.extend(entries)
+                        return None
+                    links=[(item.title,item.url) for item in entries] or await asyncio.to_thread(extract_links,html,final)
+                    return Source(title or source.title, final,
+                                  "Publisher index. Enter opens linked pages." if links else body or "No linked pages were available.",
+                                  links,opened=True)
                 candidate = Source(title or source.title, final, body, published=await asyncio.to_thread(extract_published,html) or source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
                 if not body or generic_page(final, title, body) or urlsplit(final).hostname == "news.google.com" or re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
                     return source if not direct and not section_url(source.url) else None
@@ -700,7 +711,7 @@ async def retrieve(query):
             additional=[item for item in deduplicate(sections,query,news) if item.url not in known][:8]
             enriched.extend(additional)
         if direct:
-            return [s for s in enriched if s and s.text]
+            return [s for s in enriched if s and s.text]+sections[:MAX_RESULTS]
         results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
         for s in results:
             if s.snippet_only:

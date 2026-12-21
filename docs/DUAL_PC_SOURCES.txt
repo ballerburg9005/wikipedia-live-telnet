@@ -21,7 +21,13 @@ The original FreeDOS public distribution includes links to its source packages.
 
 Font8x8 — public domain, Daniel Hepper and Marcel Sondaar
 https://github.com/dhepper/font8x8/tree/8e279d2d864e79128e96188a6b9526cfa3fbfef9
-ASCII glyphs expanded to MDA 8x14 cells and CGA 8x8 cells.
+CGA ASCII 8x8 glyphs only.
+
+Terminus 4.48 / Dimitar Toshkov Zhekov, SIL Open Font License 1.1:
+https://terminus-font.sourceforge.net/
+https://deb.debian.org/debian/pool/main/x/xfonts-terminus/xfonts-terminus_4.48.orig.tar.gz
+Native 8x14 bitmap font for the MDA character ROM; compiled into font-1218.json.
+License: /dual-assets/terminus-license.txt
 No archived proprietary IBM BIOS, DOS, or font ROM is required.
 
 NIC native client and web wrapper:

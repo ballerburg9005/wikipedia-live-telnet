@@ -20,18 +20,12 @@ fetch "$pcjs/LICENSE.txt" pcjs-license.txt 515a42b2797c14eb4daf655f47e6dafe7d3b4
 fetch https://github.com/640-KB/GLaBIOS/releases/download/v0.8.0/GLABIOS_0.8.0_8P.ROM bios.rom 5c24b2bc5918ac366a82783c5338de370849ed60725e729036f60b7680d29205
 fetch https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.4/FD14-FloppyEdition.zip freedos.zip 45b1fa7c52dd996c3bfa5e352ffcd410781b952a6ad629f15a4c9ec4bbaefc5a
 fetch https://raw.githubusercontent.com/dhepper/font8x8/8e279d2d864e79128e96188a6b9526cfa3fbfef9/font8x8_basic.h font.h 49d8df366296b203ca3211bc0672cf2a762135bf12710735b6292756b19dffd5
+fetch https://deb.debian.org/debian/pool/main/x/xfonts-terminus/xfonts-terminus_4.48.orig.tar.gz terminus.tar.gz 3e82ba0d9ab5d795414161e5b28de42bf7a09448155ddfac4bf60d40679f3990
+tar xzf terminus.tar.gz xfonts-terminus-4.48.orig/ter-u14n.bdf xfonts-terminus-4.48.orig/OFL.TXT
+python3 "$root/tools/build_dual_font.py" font.h xfonts-terminus-4.48.orig/ter-u14n.bdf font-1218.json
+cp xfonts-terminus-4.48.orig/OFL.TXT terminus-license.txt
 python3 - <<'PY'
-import re,json,pathlib
-s=pathlib.Path('font.h').read_text()
-rows=[list(map(lambda x:int(x,16),re.findall(r'0x[0-9A-Fa-f]{2}',line.split('//')[0]))) for line in s.splitlines() if '{ 0x' in line or '{0x' in line]
-assert len(rows)==128
-rom=[0]*8192
-for i,row in enumerate(rows):
-    a=[int(f'{x:08b}'[::-1],2) for x in row]
-    m=[a[min(7,y*8//14)] for y in range(14)]+[0,0]
-    rom[i*8:i*8+8]=m[:8];rom[2048+i*8:2048+i*8+8]=m[8:]
-    rom[6144+i*8:6144+i*8+8]=a
-pathlib.Path('font.json').write_text(json.dumps({'bytes':rom},separators=(',',':')))
+import json,pathlib
 pathlib.Path('bios.json').write_text(json.dumps({'bytes':list(pathlib.Path('bios.rom').read_bytes())},separators=(',',':')))
 PY
 unzip -q freedos.zip 720k/x86BOOT.img
@@ -45,6 +39,6 @@ mcopy -i boot.img KERNEL.SYS COMMAND.COM NICDUAL.COM ::
 printf 'FILES=12\r\nBUFFERS=8\r\nSHELL=COMMAND.COM /P=FDAUTO.BAT\r\n' > FDCONFIG.SYS
 printf '@ECHO OFF\r\nNICDUAL.COM /A\r\n' > FDAUTO.BAT
 mcopy -i boot.img FDCONFIG.SYS FDAUTO.BAT ::
-cp pcx86.js pcjs-license.txt bios.json font.json boot.img "$out/"
+cp pcx86.js pcjs-license.txt bios.json font-1218.json boot.img terminus-license.txt "$out/"
 cp "$root/docs/DUAL_PC_SOURCES.txt" "$out/sources.txt"
 printf 'Installed PCjs + BIOS + FreeDOS dual-display assets in %s\n' "$out"

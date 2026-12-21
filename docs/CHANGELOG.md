@@ -6,7 +6,7 @@
 
 - Search and science lists reserve a right-hand date column (MM/YY, /p for papers; year only when that is all the index supplies). Unknown dates stay blank.
 - Broader web/news pool, sparse-result reference/news fallback and publisher-section article extraction; inaccessible publishers remain explicitly labeled as excerpts, not full articles.
-- PC-88 dual-display link in the main header, padded CRTs, shorter/brighter MDA text and optional scanlines. Native CGA full frames now use 320×200. Select high-color WebP before dialing for a browser-decoded alternate receiver, still clocked at 9600 bps (not native CGA).
+- PC-88 dual-display link in the main header, padded CRTs, shorter/brighter MDA text and optional scanlines (off by default), genuine 8x14 Terminus glyphs and device-pixel-aligned MDA rendering. Native CGA full frames now use 320×200. Select high-color WebP before dialing for a browser-decoded alternate receiver, still clocked at 9600 bps (not native CGA).
 
 ## 1.2.17 — MDA + CGA dual-display PC laboratory
 

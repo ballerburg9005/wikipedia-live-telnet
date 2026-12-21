@@ -61,3 +61,8 @@ class SearchLists(unittest.IsolatedAsyncioTestCase):
         self.assertIn("publisher index",opened.text)
         self.assertIn(article,[u for _,u in opened.links])
         self.assertFalse(opened.published)
+        with patch("retrieval.fetch",new=AsyncMock(return_value=(site,section))):
+            direct=await retrieve(section)
+        self.assertEqual(len(direct),1)
+        self.assertEqual(direct[0].url,article)
+        self.assertTrue(direct[0].snippet_only)
