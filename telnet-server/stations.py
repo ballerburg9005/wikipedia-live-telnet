@@ -446,9 +446,19 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
     tiny=size=="tiny";huge=size=="huge"
     # Robot36 has a native 320x240 scan. Use it for the full graph rather
     # than upscaling an already tiny 160x120 text-like bitmap.
-    w,h=(160,120) if tiny and codec=="robot24" else (80,60) if tiny else (320,240)
-    scale=2;W,H=w*scale,h*scale
+    w,h=((80,50) if tiny else (320,200)) if codec=="cga" else (160,120) if tiny and codec=="robot24" else (80,60) if tiny else (320,240)
+    scale=1 if codec=="cga" else 2;W,H=w*scale,h*scale
     image=Image.new("RGB",(W,H),"#000000" if codec=="cga" else "#101a16");draw=ImageDraw.Draw(image)
+    native_cga=codec=="cga"
+    if native_cga:draw.fontmode="1"
+    def ink(color):return "#ffffff" if native_cga else color
+    def gridline(xa,ya,xb,yb):
+        if native_cga:
+            if ya==yb:
+                for x in range(round(xa),round(xb)+1,4):draw.point((x,round(ya)),fill="#ffffff")
+            else:
+                for y in range(round(ya),round(yb)+1,4):draw.point((round(xa),y),fill="#ffffff")
+        else:draw.line((xa,ya,xb,yb),fill="#354b3c",width=scale)
     series=comparison_series(*data,period,intraday=True) if len(data)==2 else [period_points(*data[0],period,intraday=True)]
     if not series or not all(series):return None
     cols=(["#55ffff","#ff55ff"] if len(data)==2 else ["#55ffff"]) if codec=="cga" else (["#21dfff","#ff8638"] if len(data)==2 else ["#7ffb9c"]);xs=[t for pts in series for t,v in pts];ys=[v for pts in series for t,v in pts]
@@ -476,7 +486,7 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
     symbols=[str(x[0].get("symbol","?")) for x in data]
     title=symbols[0] if len(symbols)==1 else " vs ".join(symbols)
     if tw(title,titlefont)>W-6*scale:title=" / ".join(symbols)
-    draw.text((3*scale,1*scale),title,font=titlefont,fill="#eaf7ed")
+    draw.text((3*scale,1*scale),title,font=titlefont,fill=ink("#eaf7ed"))
     if w>=160:
         daily=period=="halfyear"
         holds=any(quote_holds(observation_segments(pts,period,d[0],True),d[0],last) for d,pts in zip(data,series))
@@ -484,20 +494,20 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
             summary=str(data[0][0].get("currency",""))+" | "+str(len(series[0]))+(" bars / trading time" if trading_time else " daily closes" if daily else " observations")
         else:
             summary="Change (%) | "+("dashed: last quote" if holds else "daily closes" if daily else "actual observations")
-        draw.text((3*scale,(15 if w>=300 else 10)*scale),summary,font=font,fill="#add8b5")
+        draw.text((3*scale,(15 if w>=300 else 10)*scale),summary,font=font,fill=ink("#add8b5"))
     for i,axis in enumerate(ylabels):
-        y=y0+(y1-y0)*i/(ny-1);draw.line((x0,y,x1,y),fill="#354b3c",width=scale)
-        draw.line((x0-2*scale,y,x0,y),fill="#95b5a0",width=scale)
-        draw.text((x0-4*scale-tw(axis),max(0,y-(5 if w>=300 else 3)*scale)),axis,font=font,fill="#dbe9df")
+        y=y0+(y1-y0)*i/(ny-1);gridline(x0,y,x1,y)
+        draw.line((x0-2*scale,y,x0,y),fill=ink("#95b5a0"),width=scale)
+        draw.text((x0-4*scale-tw(axis),max(0,y-(5 if w>=300 else 3)*scale)),axis,font=font,fill=ink("#dbe9df"))
     tick_count=5 if w>=300 else 3 if w>=160 else 2
     ticks=observation_ticks(series[0],tick_count,period) if trading_time else time_ticks(first,last,tick_count,period)
     occupied=[]
     for frac,label in sorted(ticks,key=lambda x:(x[0] not in (0,1),x[0])):
-        x=x0+(x1-x0)*frac;draw.line((x,y0,x,y1+2*scale),fill="#354b3c",width=scale)
+        x=x0+(x1-x0)*frac;gridline(x,y0,x,y1+2*scale)
         L=tw(label);start=max(1*scale,min(W-L-1*scale,x-L/2))
         if all(start>=b+scale or start+L<=a-scale for a,b in occupied):
-            draw.text((start,y1+3*scale),label,font=font,fill="#dbe9df");occupied.append((start,start+L))
-    draw.line((x0,y0,x0,y1,x1,y1),fill="#95b5a0",width=scale)
+            draw.text((start,y1+3*scale),label,font=font,fill=ink("#dbe9df"));occupied.append((start,start+L))
+    draw.line((x0,y0,x0,y1,x1,y1),fill=ink("#95b5a0"),width=scale)
     # Draw thin dashed holds first, using a distinct style for stale prices.
     # No diagonal interpolation overnight or over the weekend.
     from PIL import ImageColor
@@ -505,7 +515,7 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
     held_colors=[]
     for idx,pts in enumerate(series):
         c=ImageColor.getrgb(cols[idx])
-        held=tuple(round(a+(b-a)*.64) for a,b in zip(bg,c))
+        held=c if native_cga else tuple(round(a+(b-a)*.64) for a,b in zip(bg,c))
         held_colors.append(held)
         if len(series)!=2:continue
         segments=observation_segments(pts,period,data[idx][0],intraday=True)

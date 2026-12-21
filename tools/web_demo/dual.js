@@ -90,7 +90,7 @@ function establish(){
   }catch(e){status("EMU / "+e.message)}
 }
 window.addEventListener("load",()=>setTimeout(establish,100));
-dial.addEventListener("click",()=>{if(ready&&!socket){keyboard.injectKeys("ATDT5550100\r",70);focusPC()}});
+dial.addEventListener("click",()=>{if(ready&&!socket){focusPC();keyboard.injectKeys("atdt5550100\r",160)}});
 hang.addEventListener("click",()=>{const end=call;closeCall();if(end)end();status("NO CARRIER");focusPC()});
 document.getElementById("reset").addEventListener("click",()=>location.reload());
 window.addEventListener("pagehide",closeCall);

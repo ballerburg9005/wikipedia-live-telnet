@@ -4,7 +4,7 @@ import io
 import struct
 from PIL import Image, ImageOps
 
-SCALES={"tiny":4,"full":1,"huge":1,"frame":2}
+SCALES={"tiny":4,"full":1,"huge":1,"frame":1}
 # Actual CGA RGBI palette 1, high intensity (black, cyan, magenta, white).
 PALETTE=(0,0,0, 85,255,255, 255,85,255, 255,255,255)
 def packbits(raw):
@@ -30,10 +30,15 @@ def cga_payload(raster,size="full"):
         if im.width>640 or im.height>480:raise ValueError("CGA source too large")
         # A 320x200 CRT fills a 4:3 physical screen; correct pixel aspect
         # while letterboxing a 4:3 source rather than stretching it twice.
-        im=ImageOps.pad(im.convert("RGB"),(w,h*6//5),method=Image.Resampling.LANCZOS,color=(0,0,0))
-        im=im.resize((w,h),Image.Resampling.LANCZOS)
+        im=im.convert("RGB")
+        palette={tuple(PALETTE[i:i+3]) for i in range(0,len(PALETTE),3)}
+        colors=im.getcolors(5)
+        native=im.size==(w,h) and colors is not None and all(c in palette for _,c in colors)
+        if not native:
+            im=ImageOps.pad(im,(w,h*6//5),method=Image.Resampling.LANCZOS,color=(0,0,0))
+            im=im.resize((w,h),Image.Resampling.LANCZOS)
         p=Image.new("P",(1,1));p.putpalette(list(PALETTE)+[0,0,0]*252)
-        pixels=im.quantize(palette=p,dither=Image.Dither.FLOYDSTEINBERG).tobytes()
+        pixels=im.quantize(palette=p,dither=Image.Dither.NONE if native else Image.Dither.FLOYDSTEINBERG).tobytes()
         # Unused palette entries are black, not distinct colors.
         pix=bytes(x if x<4 else 0 for x in pixels)
     raw=bytes((a<<6)|(b<<4)|(c<<2)|d for a,b,c,d in zip(pix[::4],pix[1::4],pix[2::4],pix[3::4]))

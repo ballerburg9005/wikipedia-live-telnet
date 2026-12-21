@@ -673,8 +673,15 @@ async def retrieve(query):
                         sections.extend(entries)
                         return None
                     links=[(item.title,item.url) for item in entries] or await asyncio.to_thread(extract_links,html,final)
+                    if not urlsplit(final).path.strip("/"):
+                        # A normal website homepage is a document, not
+                        # necessarily a publisher section; preserve text and images.
+                        links=await asyncio.to_thread(extract_links,html,final) or links
+                        from media_station import image_links
+                        return Source(title or source.title,final,body or "Select a linked page.",links,
+                                      opened=True,images=await asyncio.to_thread(image_links,html,final))
                     return Source(title or source.title, final,
-                                  "Publisher index. Enter opens linked pages." if links else body or "No linked pages were available.",
+                                  "Publisher index. Enter opens linked pages." if links else "No linked pages were available.",
                                   links,opened=True)
                 candidate = Source(title or source.title, final, body, published=await asyncio.to_thread(extract_published,html) or source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
                 if not body or generic_page(final, title, body) or urlsplit(final).hostname == "news.google.com" or re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):

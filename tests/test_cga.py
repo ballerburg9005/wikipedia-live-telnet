@@ -12,7 +12,7 @@ class CGA(unittest.IsolatedAsyncioTestCase):
         out=io.BytesIO();im.save(out,format="PNG");return out.getvalue()
     async def test_codec_and_worker(self):
         source=self.image()
-        for size,scale in (("tiny",4),("frame",2),("full",1),("huge",1)):
+        for size,scale in (("tiny",4),("frame",1),("full",1),("huge",1)):
             payload=cga_payload(source,size)
             got,pixels=decode_cga(payload)
             self.assertEqual(got,scale);self.assertEqual(len(pixels),16000//scale**2)
@@ -29,6 +29,17 @@ class CGA(unittest.IsolatedAsyncioTestCase):
             bad=bytearray(payload);bad[4]^=1
             with self.assertRaises(ValueError):decode_cga(bad)
         self.assertTrue((await run_worker(source,"image-huge-cga")).startswith(b"\x89PNG"))
+    def test_native_chart_exact_palette_and_frame_resolution(self):
+        from stations import market_picture
+        import time
+        now=int(time.time())
+        source=market_picture([({"symbol":"BTC-USD","currency":"USD"}, [(now-86400*i,100+i) for i in range(6,-1,-1)])],"week","frame","cga")
+        with Image.open(io.BytesIO(source)) as im:
+            self.assertEqual(im.size,(320,200))
+            self.assertTrue(all(c in ((0,0,0),(85,255,255),(255,85,255),(255,255,255)) for _,c in im.getcolors(5)))
+        scale,packed=decode_cga(cga_payload(source,"frame"))
+        self.assertEqual(scale,1)
+        self.assertEqual(len(packed),16000)
     def test_compression_boundaries(self):
         import binascii
         rand=random.Random(2)
