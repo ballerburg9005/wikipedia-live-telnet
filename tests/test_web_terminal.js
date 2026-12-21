@@ -226,6 +226,9 @@ test("low-data profile defaults to JPEG and keeps retro SSTV selectable; no fake
   vm.runInContext(js.slice(js.indexOf("function lowData()"),js.indexOf('profile.addEventListener("change"')),ctx);
   vm.runInContext("updateProfile()",ctx);
   assert.equal(ctx.codecSelect.value,"jpeg");assert.equal(ctx.baud.value,"0");
+  assert.equal(ctx.baud.disabled,false);
+  assert.match(js,/baud\.disabled=active;/);
+  assert.match(js,/url\.searchParams\.set\("baud",baud\.value\)/);
   ctx.profile.value="retro";vm.runInContext("updateProfile()",ctx);
   assert.equal(ctx.codecSelect.value,"robot36");assert.equal(ctx.baud.value,"9600");
   assert.match(css,/\.receiver:not\(\.retro-graphics\) \.picture-display::after\{display:none\}/);

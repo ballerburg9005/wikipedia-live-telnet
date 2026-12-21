@@ -2,6 +2,10 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.14 — optional low-data baud simulation
+
+- Low data retains its Direct/JPEG default but accepts every simulated line speed, without losing compact transport or changing graphics mode. Compact pacing batches smaller serial bursts to reduce frame overhead.
+
 ## 1.2.13 — hourly weather maps and instant mobile pictures
 
 - Model-based hourly precipitation and cloud maps for the next 24 hours with optional wind-flow arrows, separate from observed radar.

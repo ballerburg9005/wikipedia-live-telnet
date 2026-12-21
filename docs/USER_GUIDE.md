@@ -252,7 +252,8 @@ for relay topology and efficient navigation.
 
 ## Connection and terminal troubleshooting
 
-- The browser defaults to 9600 baud and Robot SSTV. Adjust before connecting.
+- Retro line defaults to 9600 baud and Robot SSTV; Low data defaults to
+  Direct and JPEG. Both have selectable baud rates before connecting.
   Click or tap the terminal screen to type; there is no separate input bar.
 - During SSTV transmission the browser discards navigation keys until the
   carrier returns. Robot24/36/72 take about 25/37/73 seconds.
@@ -276,12 +277,13 @@ See [weather, wind, radar and solar images](OBSERVATORY.md). On arrowless termin
 ### Low-data mobile client
 
 At [telnet.wiki.gd](https://telnet.wiki.gd/), select **Low data** (automatically
-selected on phones) for direct speed, compact binary terminal frames and an
-RX/TX payload counter. Choose M1 or None for the lowest picture usage. Robot
+selected on phones) for compact binary terminal frames and an
+RX/TX payload counter. Direct is the default, but all simulated baud rates are
+selectable before connecting. For an actual slow link, use Direct to avoid
+adding artificial delays. Choose M1 or None for the lowest picture usage. Robot
 36 in this profile receives the same small verified GIF raster and generates
 Robot 24/36/72 audio locally, then decodes that audio line-by-line. Choose
-**Retro line** instead for the original server-generated audio stream and
-simulated modem speeds. JPEG, GIF, PCX, M1 and no pictures remain available.
+**Retro line** instead for the original server-generated audio stream. JPEG, GIF, PCX, M1 and no pictures remain available.
 
 The public application shell can be installed from the browser's Add to Home
 Screen/Install menu and cached for offline startup. Live research still needs

@@ -43,12 +43,14 @@ SETUP = (
 
 BAUD_RATES = {0, 300, 1200, 2400, 9600, 19200}
 
-async def paced_chunks(data,baud):
+async def paced_chunks(data,baud,*,compact=False):
     """Simulate 8N1 serial framing, including actual printable picture bytes."""
     if not baud:
         yield data
         return
-    step=max(1,baud//100)
+    # Batch compact output into up to 400 ms bursts to reduce per-frame
+    # overhead at low baud; retain the same simulated 8N1 byte rate.
+    step=max(1,baud//(25 if compact else 100))
     for start in range(0,len(data),step):
         chunk=data[start:start+step]
         await asyncio.sleep(len(chunk)*10/baud)
@@ -153,7 +155,7 @@ class Demo:
         if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js", "sw.js", "manifest.webmanifest", "nic.svg", "nic-192.png", "nic-512.png"):
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS / name, headers={
-            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.13" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
+            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.14" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -229,8 +231,6 @@ class Demo:
         ws = web.WebSocketResponse(max_msg_size=MAX_INPUT, heartbeat=25,
                                    receive_timeout=IDLE_TIME)
         if compact:
-            if baud != 0:
-                raise web.HTTPBadRequest(text="Low-data mode uses direct speed")
             if self.handshakes >= 12:
                 raise web.HTTPTooManyRequests(text="Too many handshakes")
             self.handshakes += 1
@@ -311,7 +311,7 @@ class Demo:
             async def visible_output(data):
                 # For Robot36 the backend raster is internal station data.
                 # Pace terminal characters only, not the hidden raster.
-                async for part in paced_chunks(data, baud if codec=="robot36" else 0):
+                async for part in paced_chunks(data, baud if codec=="robot36" else 0, compact=compact):
                     await ws.send_json({"type": "output", "text": part.decode("ascii", "replace")})
 
             async def upstream():
@@ -320,7 +320,7 @@ class Demo:
                     chunk = await reader.read(4096)
                     if not chunk:
                         break
-                    async for chunk in paced_chunks(chunk, 0 if codec=="robot36" else baud):
+                    async for chunk in paced_chunks(chunk, 0 if codec=="robot36" else baud, compact=compact):
                         # Preserve wire order so the next page cannot appear
                         # until the voice transmission has actually finished.
                         for kind, value in frames.feed_events(chunk):

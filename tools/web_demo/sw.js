@@ -1,7 +1,7 @@
 "use strict";
 // Only the public application shell is cached. No Telnet output, credentials,
 // contribution endpoints or WebSocket traffic are stored here.
-const CACHE="nic-shell-1.2.13", V="?v=1.2.13";
+const CACHE="nic-shell-1.2.14", V="?v=1.2.14";
 const SHELL=["./","style.css"+V,"terminal.js"+V,"sstv.js"+V,"app.js"+V,"manifest.webmanifest","nic.svg","nic-192.png","nic-512.png"];
 const urls=new Set(SHELL.map(p=>new URL(p,self.registration.scope).href));
 self.addEventListener("install",event=>{

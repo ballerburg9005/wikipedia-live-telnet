@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.13 — Network Information Center**
+**WIKI TELNET NIC 1.2.14 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -40,7 +40,7 @@ Use `:index` to browse the Singularity Index public datasets, or `:index tokens`
 ### Browser
 
 Choose the screen size, graphics channel and line speed before connecting.
-**Retro line** defaults to **9600 baud / Robot36 SSTV**. **Low data** (phone default) uses direct speed and clean, immediate JPEG. Optional Display & capture
+**Retro line** defaults to **9600 baud / Robot36 SSTV**. **Low data** (phone default) defaults to Direct and clean JPEG; all line speeds remain selectable for modem simulation. Choose Direct on a genuinely slow connection to avoid additional artificial delays. Optional Display & capture
 settings below the screens change phosphor color, toggle scanlines, and save
 the current text or received image locally. Click **Connect**, then
 click or tap directly on the terminal screen and answer the arithmetic check.

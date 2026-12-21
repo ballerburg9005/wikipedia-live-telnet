@@ -24,7 +24,7 @@ function wireSend(ws,data){
 }
 function lowData(){return profile.value==="low";}
 function updateProfile(){
-  baud.disabled=lowData()||!!socket;
+  baud.disabled=!!socket;
   if(lowData()){baud.value="0";codecSelect.value="jpeg";}
   else{if(!socket&&baud.value==="0")baud.value="9600";codecSelect.value="robot36";}
   try{localStorage.setItem("nic-profile",profile.value);}catch(_){}
@@ -53,7 +53,7 @@ volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value
 let socket = null, imageURL = null, count = 0, paintPending = false;
 updateProfile();
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.13\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.14\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -80,7 +80,7 @@ function fit() {
 }
 new ResizeObserver(fit).observe(terminal); fit(); draw();
 function online(active) {
-  sizeSelect.disabled = active; codecSelect.disabled=active; profile.disabled=active; baud.disabled=active||lowData(); $("connect").disabled = active; $("disconnect").disabled = !active;
+  sizeSelect.disabled = active; codecSelect.disabled=active; profile.disabled=active; baud.disabled=active; $("connect").disabled = active; $("disconnect").disabled = !active;
   inputEnabled(active&&!voiceBusy);
 }
 function inputEnabled(active){
@@ -287,7 +287,7 @@ function reconnect(){
 }
 function openSocket(resume=false){
   const url=new URL("ws",location.href);url.searchParams.set("size",sizeSelect.value);url.searchParams.set("picture",codecSelect.value);
-  url.searchParams.set("baud",lowData()?"0":baud.value);if(lowData())url.searchParams.set("wire","compact");
+  url.searchParams.set("baud",baud.value);if(lowData())url.searchParams.set("wire","compact");
   url.protocol=location.protocol==="https:"?"wss:":"ws:";
   const ws=new WebSocket(url);socket=ws;ws.binaryType="arraybuffer";
   resuming=resume;

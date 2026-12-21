@@ -15,7 +15,7 @@ from PIL import Image
 import telnetlib3
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from web_demo import Demo
+from web_demo import Demo, paced_chunks
 from compact_link import CompactLink
 
 
@@ -57,7 +57,7 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
         try:
             async with TestClient(TestServer(demo.app())) as client:
                 async def start(hello):
-                    ws = await client.ws_connect("/ws?size=40x16&picture=robot36&wire=compact",headers=origin)
+                    ws = await client.ws_connect("/ws?size=40x16&picture=robot36&wire=compact&baud=9600",headers=origin)
                     await ws.send_json(hello)
                     first = await asyncio.wait_for(ws.receive_json(),3)
                     return ws, first
@@ -109,6 +109,15 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
             gateway.close()
             await gateway.wait_closed()
 
+    async def test_compact_pacing_preserves_serial_rate(self):
+        data = b"x"*960
+        with patch("web_demo.asyncio.sleep") as sleep:
+            chunks = [c async for c in paced_chunks(data, 9600, compact=True)]
+            self.assertEqual(b"".join(chunks), data)
+            self.assertEqual(len(chunks), 3)
+            self.assertAlmostEqual(sum(c.args[0] for c in sleep.call_args_list), 1.0)
+        self.assertEqual([c async for c in paced_chunks(data, 0, compact=True)], [data])
+
     async def test_bounded_replay(self):
         link=CompactLink()
         with patch("compact_link.WINDOW",32):
@@ -121,13 +130,13 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_shell_assets_are_public_and_worker_never_caches_donations(self):
         async with TestClient(TestServer(Demo(["http://test.local"]).app())) as client:
-            for path in ("/","/sw.js","/manifest.webmanifest","/nic.svg","/nic-192.png","/nic-512.png","/app.js?v=1.2.13"):
+            for path in ("/","/sw.js","/manifest.webmanifest","/nic.svg","/nic-192.png","/nic-512.png","/app.js?v=1.2.14"):
                 r=await client.get(path); self.assertEqual(r.status,200); await r.read()
             r=await client.get("/sw.js");self.assertEqual(r.headers["Cache-Control"],"no-cache")
             worker=await r.text()
             self.assertIn('if(!urls.has(url))return',worker)
             self.assertNotIn('donations/status',worker)
-            r=await client.get("/app.js?v=1.2.13")
+            r=await client.get("/app.js?v=1.2.14")
             self.assertIn("max-age",r.headers["Cache-Control"])
             await r.read()
             r=await client.get("/donations/status")

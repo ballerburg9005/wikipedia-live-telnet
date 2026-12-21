@@ -123,8 +123,10 @@ still needs real-device validation.
 
 ## Browser voice-line picture channels
 
-The web terminal defaults to 9600 baud, and Robot SSTV is its default
-graphics channel. The native Telnet login defaults to none unless the
+The Retro line profile defaults to 9600 baud and Robot SSTV. Low data
+defaults to Direct and JPEG, with the same optional simulated baud rates.
+Digital frame pacing simulates the original printable serial framing even
+when the browser receives compact binary data. The native Telnet login defaults to none unless the
 client explicitly negotiates a graphics channel. Choose the channel at
 login or set `:pictures companion [jpeg|gif|pcx|robot36]`; `:pictures off`
 disables both frame transfers and the need for a graphics receiver.
