@@ -439,7 +439,7 @@ def observation_lines(data,period,width):
                       "https://finance.yahoo.com/quote/"+quote(symbol,safe="")+"/history/",""])
     return lines
 
-def market_picture(data,period,size="full",codec="jpeg"):
+def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
     """Antialiased, labeled graph of genuine intraday or daily observations."""
     from PIL import Image,ImageDraw,ImageFont
     from io import BytesIO
@@ -537,7 +537,7 @@ def market_picture(data,period,size="full",codec="jpeg"):
             xx=3*scale if idx==0 else max(3*scale,W-tw(txt)-sw-7*scale)
             draw.rectangle((xx,ly+2*scale,xx+sw,ly+6*scale),fill=cols[idx])
             draw.text((xx+sw+3*scale,ly),txt,font=font,fill=cols[idx])
-    image=image.resize((w,h),Image.Resampling.LANCZOS)
+    if not (web_hd and huge and codec=="jpeg"):image=image.resize((w,h),Image.Resampling.LANCZOS)
     limit=48000 # companion frame cap; preserve native graph resolution
     target=5000 if tiny else 12000 if not huge else limit
     # Keep axes and text sharp with an adaptive palette instead of shrinking

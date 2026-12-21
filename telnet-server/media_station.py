@@ -9,7 +9,7 @@ import sys
 import time
 from collections import OrderedDict
 from pathlib import Path
-from urllib.parse import urlsplit, urljoin, unquote
+from urllib.parse import urlsplit, urljoin, urlunsplit, unquote
 import aiohttp
 from bs4 import BeautifulSoup
 from retrieval import Source, validate_url, web_session
@@ -156,7 +156,18 @@ async def read_pdf(url):
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
         return []
 
-async def picture(url,tiny=False,codec="jpeg",huge=False,detailed=False):
+def wikimedia_detail_url(url,huge=False):
+    """Use a larger Wikimedia thumbnail only on its fixed public host."""
+    p=urlsplit(url)
+    if p.scheme!="https" or p.hostname not in ("upload.wikimedia.org","thumb.wikimedia.org") or not p.path.startswith("/wikipedia/") or "/thumb/" not in p.path:
+        return url
+    base,name=p.path.rsplit("/",1)
+    match=re.match(r"^(\d+)px-(.+)$",name)
+    target=960 if huge else 500
+    if not match or int(match[1])>=target:return url
+    return urlunsplit((p.scheme,p.netloc,base+"/"+str(target)+"px-"+match[2],p.query,""))
+
+async def picture(url,tiny=False,codec="jpeg",huge=False,detailed=False,web_hd=False):
     try:
         await asyncio.wait_for(_slots.acquire(),8)
     except asyncio.TimeoutError:
@@ -169,7 +180,13 @@ async def picture(url,tiny=False,codec="jpeg",huge=False,detailed=False):
             data,_=await pdf_bytes(page[2])
             data=await run_worker(data,'pdf-page-'+str(number))
         else:
-            data,_=await download(url,'image')
+            detail=wikimedia_detail_url(url,huge) if web_hd and not tiny and codec=="jpeg" else url
+            try:data,_=await download(detail,'image')
+            except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError):
+                if detail==url:raise
+                data,_=await download(url,'image')
+        if web_hd and not tiny and codec=="jpeg":
+            return await run_worker(data,"image-web-huge" if huge else "image-web")
         kind='image-tiny' if tiny else ('image-huge' if huge or ((page or detailed) and codec.startswith('robot')) else 'image')
         return await run_worker(data,kind+('-'+codec if codec!='jpeg' else ''))
     except (aiohttp.ClientError,asyncio.TimeoutError,OSError,ValueError): return None
@@ -233,9 +250,9 @@ def encode_station_picture(data,codec="jpeg",size="full"):
     from PIL import Image
     if codec not in ("jpeg","gif","pcx","mono","robot24","robot36","robot72") or size not in ("tiny","full","huge"):
         return None
-    if not 4<=len(data)<=256*1024:return None
+    if not 4<=len(data)<=1024*1024:return None
     with Image.open(io.BytesIO(data),formats=["PNG"]) as source:
-        if source.size!=(320,240):return None
+        if source.size!=(320,240) and not (source.size==(640,480) and codec=="jpeg" and size=="huge"):return None
         if codec=="mono":return data
         im=source.convert("RGB")
     if size=="tiny":

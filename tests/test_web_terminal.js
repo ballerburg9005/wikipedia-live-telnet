@@ -218,3 +218,15 @@ test("local SSTV generates actual decodable Robot24, 36 and 72 PCM",()=>{
     assert.ok(Array.from(last.slice(40*4,40*4+4)).every((v,i)=>Math.abs(v-[35,170,75,255][i])<=2));
   }
 });
+
+test("low-data profile defaults to JPEG and keeps retro SSTV selectable; no fake raster scanlines",()=>{
+  const fs=require("node:fs"),vm=require("node:vm"),root=path.join(__dirname,"../tools/web_demo");
+  const js=fs.readFileSync(path.join(root,"app.js"),"utf8"),css=fs.readFileSync(path.join(root,"style.css"),"utf8");
+  const ctx=vm.createContext({profile:{value:"low"},socket:null,baud:{value:"9600"},codecSelect:{value:"robot36"},modeUI(){},localStorage:{setItem(){}}});
+  vm.runInContext(js.slice(js.indexOf("function lowData()"),js.indexOf('profile.addEventListener("change"')),ctx);
+  vm.runInContext("updateProfile()",ctx);
+  assert.equal(ctx.codecSelect.value,"jpeg");assert.equal(ctx.baud.value,"0");
+  ctx.profile.value="retro";vm.runInContext("updateProfile()",ctx);
+  assert.equal(ctx.codecSelect.value,"robot36");assert.equal(ctx.baud.value,"9600");
+  assert.match(css,/\.receiver:not\(\.retro-graphics\) \.picture-display::after\{display:none\}/);
+});

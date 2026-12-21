@@ -11,7 +11,7 @@ import math
 import re
 import time
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from functools import lru_cache
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
@@ -119,7 +119,7 @@ def decode_tile(data):
         if im.size!=(256,256):return None
         return im.convert("RGBA")
 
-def draw_geography(canvas,left,top,z):
+def draw_geography(canvas,left,top,z,scale=1):
     draw=ImageDraw.Draw(canvas)
     world=256*(1<<z)
     for series,color in zip(geography(),("#9faea3","#5c7669")):
@@ -132,7 +132,7 @@ def draw_geography(canvas,left,top,z):
             for a,b in zip(coords,coords[1:]):
                 if abs(a[0]-b[0])>world/2:continue
                 if max(a[0],b[0])<0 or min(a[0],b[0])>320 or max(a[1],b[1])<0 or min(a[1],b[1])>188:continue
-                draw.line((a,b),fill=color,width=1)
+                draw.line(tuple((x*scale,y*scale) for x,y in (a,b)),fill=color,width=scale)
 
 def compose_radar(place,z,frame,tiles):
     left,top,w,h=map_geometry(place,z)
@@ -304,3 +304,162 @@ async def wind_field(place,z=6):
                 while len(_wind_cache)>12:_wind_cache.popitem(last=False)
             return result
         except (ValueError,TypeError,AttributeError,OSError,aiohttp.ClientError,asyncio.TimeoutError):return None
+
+# Hourly forecast maps are deliberately separate from radar observations.
+# A small regular Mercator grid limits provider traffic and avoids claims
+# of street-level precision. Each forecast batch supplies the whole timeline.
+MODEL_COLS, MODEL_ROWS = 9, 5
+MODEL_FIELDS = ("precipitation","cloud_cover","wind_speed_10m","wind_direction_10m")
+MODEL_HOURS = 24
+_model_cache=OrderedDict()
+_model_lock=asyncio.Lock()
+_model_requests=[]
+
+def forecast_grid(place,z):
+    left,top,w,h=map_geometry(place,z)
+    return [(x,y,*unproject(left+x,top+y,z))
+            for y in ((r+.5)*h/MODEL_ROWS for r in range(MODEL_ROWS))
+            for x in ((c+.5)*w/MODEL_COLS for c in range(MODEL_COLS))]
+
+def parse_forecast_grid(rows,grid,now=None):
+    """Align each location by valid UTC hour; never invent missing observations."""
+    if not isinstance(rows,list) or len(rows)!=len(grid):return []
+    now=now or datetime.now(timezone.utc)
+    first=now.replace(minute=0,second=0,microsecond=0)
+    if first<now:first=first+timedelta(hours=1)
+    first_stamp=first.strftime("%Y-%m-%dT%H:%M")
+    locations=[];times=set()
+    for row in rows:
+        lookup={}
+        hourly=row.get("hourly",{}) if isinstance(row,dict) else {}
+        if isinstance(hourly,dict):
+            stamps=hourly.get("time",[])
+            if isinstance(stamps,list):
+                for i,stamp in enumerate(stamps[:72]):
+                    if not isinstance(stamp,str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d",stamp) or stamp<first_stamp:continue
+                    try:
+                        dt=datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc)
+                    except ValueError:continue
+                    if not 0<=(dt-first).total_seconds()<MODEL_HOURS*3600:continue
+                    values=[]
+                    for key in MODEL_FIELDS:
+                        a=hourly.get(key)
+                        value=a[i] if isinstance(a,list) and i<len(a) else None
+                        if not valid_number(value) or not 0<=value<=(100 if key=="cloud_cover" else 360 if key=="wind_direction_10m" else 500):value=None
+                        values.append(value)
+                    lookup[stamp]=tuple(values);times.add(stamp)
+        locations.append(lookup)
+    result=[]
+    for stamp in sorted(times):
+        values=[loc.get(stamp,(None,)*4) for loc in locations]
+        if any(any(v is not None for v in sample) for sample in values):
+            result.append((stamp,values))
+    return result
+
+async def forecast_grid_frames(place,z=6):
+    from weather_station import FORECAST
+    if z not in RADAR_ZOOMS or abs(place.latitude)>85:return []
+    key=(round(place.latitude,3),round(place.longitude,3),z)
+    async with _model_lock:
+        hit=_model_cache.get(key)
+        if hit and time.monotonic()-hit[0]<600:
+            _model_cache.move_to_end(key);return hit[1]
+        now=time.monotonic()
+        _model_requests[:]=[t for t in _model_requests if now-t<86400]
+        # Forty-five coordinates per batch. Bound the total provider load,
+        # including errors and concurrent sessions requesting new areas.
+        if len(_model_requests)>=100 or sum(now-t<300 for t in _model_requests)>=6:return []
+        _model_requests.append(now)
+        grid=forecast_grid(place,z)
+        try:
+            async with web_session() as session:
+                raw,_=await fetch(session,FORECAST,{"latitude":",".join(f"{r[2]:.4f}" for r in grid),
+                    "longitude":",".join(f"{r[3]:.4f}" for r in grid),"hourly":",".join(MODEL_FIELDS),
+                    "timezone":"UTC","forecast_days":2,"cell_selection":"nearest"})
+            result=parse_forecast_grid(json.loads(raw),grid)
+        except (ValueError,TypeError,AttributeError,OSError,aiohttp.ClientError,asyncio.TimeoutError):
+            result=[]
+        if result:
+            _model_cache[key]=(time.monotonic(),result);_model_cache.move_to_end(key)
+            while len(_model_cache)>10:_model_cache.popitem(last=False)
+        return result
+
+def _model_surface(values,field,width,height):
+    f=Image.new("F",(MODEL_COLS,MODEL_ROWS));mask=Image.new("F",f.size)
+    f.putdata([v[field] if v[field] is not None else 0 for v in values])
+    mask.putdata([1 if v[field] is not None else 0 for v in values])
+    return f.resize((width,height),Image.Resampling.BILINEAR),mask.resize((width,height),Image.Resampling.BILINEAR)
+
+def _wind_arrow(d,x,y,speed,bearing,scale=1):
+    color="#f0f9e3" if speed<25 else "#ffe284" if speed<45 else "#ffb174"
+    if speed<1:
+        d.ellipse((x-3*scale,y-3*scale,x+3*scale,y+3*scale),outline="#101921",width=3*scale)
+        d.ellipse((x-3*scale,y-3*scale,x+3*scale,y+3*scale),outline=color,width=scale)
+        return
+    angle=math.radians(bearing+180) # meteorological FROM -> flow TO
+    dx=math.sin(angle);dy=-math.cos(angle)
+    length=min(17,7+speed*.22)*scale
+    a=(x-dx*length*.7,y-dy*length*.7);b=(x+dx*length,y+dy*length)
+    tip=[b,(b[0]-(dx*6+dy*4)*scale,b[1]-(dy*6-dx*4)*scale),(b[0]-(dx*6-dy*4)*scale,b[1]-(dy*6+dx*4)*scale)]
+    d.line((a,b),fill="#0b141a",width=4*scale);d.line((a,b),fill=color,width=2*scale)
+    d.polygon(tip,fill=color,outline="#142129")
+
+# Fixed scale across every frame: never rescale the rain colors with time.
+RAIN_COLORS=((.5,(36,166,209)),(2,(37,193,142)),(5,(240,196,80)),(float("inf"),(242,111,63)))
+
+def rain_color(value):
+    # <0.1 mm is shown as cloud/clear rather than an exaggerated echo.
+    if value<.1:return None
+    return next(color for bound,color in RAIN_COLORS if value<bound)
+
+def compose_forecast(place,z,frame,arrows=True,scale=1):
+    if scale not in (1,2):raise ValueError("Invalid map resolution")
+    stamp,values=frame;grid=forecast_grid(place,z)
+    if len(values)!=len(grid):return None
+    left,top,w,h=map_geometry(place,z);w*=scale;h*=scale
+    rain,rm=_model_surface(values,0,w,h);cloud,cm=_model_surface(values,1,w,h)
+    rp,cp,rmp,cmp=rain.load(),cloud.load(),rm.load(),cm.load()
+    base=Image.new("RGB",(w,h));pixels=base.load();seen=sum(v[0] is not None and v[1] is not None for v in values)
+    for y in range(h):
+        for x in range(w):
+            if rmp[x,y]<.999 or cmp[x,y]<.999:
+                pixels[x,y]=(84,82,84) if (x+y)%(8*scale)<2*scale else (54,55,59)
+                continue
+            c=min(1,max(0,cp[x,y]/100))
+            shade=tuple(round(a+(b-a)*c) for a,b in zip((19,43,52),(160,169,173)))
+            col=rain_color(rp[x,y])
+            pixels[x,y]=tuple(round(.15*a+.85*b) for a,b in zip(shade,col)) if col else shade
+    draw_geography(base,left,top,z,scale)
+    d=ImageDraw.Draw(base);font=ImageFont.load_default(size=10*scale);title=ImageFont.load_default(size=12*scale)
+    wind_count=0
+    if arrows:
+        for i,((x,y,_,_),v) in enumerate(zip(grid,values)):
+            if (i%MODEL_COLS)%2 or i//MODEL_COLS%2:continue
+            if v[2] is None or v[3] is None:continue
+            _wind_arrow(d,x*scale,y*scale,v[2],v[3],scale);wind_count+=1
+            label=f"{v[2]:.0f}"
+            d.text(((x-5)*scale,(y-19 if i//MODEL_COLS==MODEL_ROWS-1 else y+11)*scale),label,font=font,fill="white",stroke_width=scale,stroke_fill="#233039")
+    def coords(*v):return tuple(n*scale for n in v)
+    d.line(coords(153,94,167,94),fill="white",width=scale)
+    d.line(coords(160,87,160,101),fill="white",width=scale)
+    d.ellipse(coords(157,91,163,97),outline="#ffd264",width=scale)
+    km_per_px=40075*math.cos(math.radians(place.latitude))/(256*(1<<z))
+    distance=min((10,20,50,100,200,500),key=lambda k:abs(k-70*km_per_px));n=int(distance/max(km_per_px,.001))
+    if 10<=n<=145:
+        d.rectangle(coords(4,182,12+n,187),fill="#17252a")
+        d.line(coords(8,184,8+n,184),fill="white",width=scale)
+        d.text(coords(12+n,176),f"{distance} km",font=font,fill="white",stroke_width=scale,stroke_fill="#17252a")
+    img=Image.new("RGB",(320*scale,240*scale),"#111b20");img.paste(base,(0,29*scale))
+    d=ImageDraw.Draw(img)
+    try:date=datetime.fromisoformat(stamp);label=date.strftime("%d.%m %H:%M")
+    except ValueError:label=stamp[:16]
+    d.text(coords(4,1),place.label[:45],font=title,fill="white")
+    d.text(coords(4,15),f"MODEL FORECAST {label} UTC / Z{z}",font=font,fill="#c9e6ef")
+    d.text(coords(300,15),"N",font=font,fill="white")
+    d.polygon([coords(312,15),coords(309,23),coords(315,23)],fill="white")
+    d.text(coords(4,219),"Cloud: gray | mm/h:",font=font,fill="#e1e9e9")
+    for x,label,col in zip((116,161,205,252),(".1-.5",".5-2","2-5","5+"),(v[1] for v in RAIN_COLORS)):
+        d.rectangle(coords(x,221,x+8,228),fill=col)
+        d.text(coords(x+10,219),label,font=font,fill="white")
+    d.text(coords(4,230),"Open-Meteo | wind TO (km/h)" if arrows else "Open-Meteo | gray hatch: unavailable",font=font,fill="#c4d2d3")
+    return png_bytes(img),seen,wind_count

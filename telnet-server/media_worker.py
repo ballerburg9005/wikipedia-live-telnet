@@ -41,6 +41,21 @@ else:
         huge=sys.argv[1].startswith('image-huge')
         codec=sys.argv[1].rsplit('-',1)[-1]
         if codec not in ('gif','pcx','robot24','robot36','robot72'):codec='jpeg'
+        # Only the negotiated low-data browser JPEG channel gets these
+        # larger dimensions; keep all old native/retro codecs unchanged.
+        if sys.argv[1] in ('image-web','image-web-huge'):
+            large=sys.argv[1]=='image-web-huge'
+            limit=48000 if large else 20000
+            im.thumbnail((640,480) if large else (320,240),Image.Resampling.LANCZOS)
+            for box in ((640,480),(560,420),(480,360),(400,300),(320,240)) if large else ((320,240),(280,210),(240,180)):
+                im.thumbnail(box,Image.Resampling.LANCZOS)
+                for quality in (82,72,62,50,40):
+                    out=io.BytesIO()
+                    im.save(out,format='JPEG',quality=quality,optimize=True)
+                    if len(out.getvalue())<=limit:
+                        sys.stdout.buffer.write(out.getvalue())
+                        sys.exit(0)
+            raise ValueError('Web frame too large')
         im.thumbnail((160,120) if small and codec.startswith("robot") else (80,60) if small else ((320,240) if huge else (160,120)))
         out=io.BytesIO()
         if codec=='jpeg': im.save(out,format='JPEG',quality=30 if small else (60 if huge else 45),optimize=True)

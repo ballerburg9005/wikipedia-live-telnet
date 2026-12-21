@@ -4,8 +4,9 @@ Use a city name or city, country. No automatic precise location or IP location i
 
 | Command | Data source | Keys |
 | --- | --- | --- |
-| :weather city | Open-Meteo model, seven days | i radar, u wind |
-| :radar city | RainViewer composite observations | p older, n newer, z scale |
+| :weather city | Open-Meteo model, seven days | i radar, u wind, m forecast map |
+| :radar city | RainViewer composite observations | p older, n newer, z scale, m forecast map |
+| :forecast city | Open-Meteo regional hourly forecast | p/n hour, z scale, u wind arrows |
 | :wind city / :windy city | Open-Meteo hourly wind, gusts and precipitation | m regional model wind field |
 | :solar | NOAA GOES, NOAA SUVI, NASA SDO | i images |
 | :aurora | Lancaster University AuroraWatch / NOAA links | text reading |
@@ -49,3 +50,20 @@ local aurora visibility, space-weather danger or optical safety from images.
 
 For important decisions consult official weather warnings and appropriate
 observations.
+
+## Hourly modeled cloud and precipitation maps
+
+The RainViewer public API ended future radar nowcasts. The forecast map uses
+45 regional Open-Meteo locations requested as one bounded, cached batch; the
+same forecast timeline is reused as you step through 24 valid UTC hours.
+Gray indicates estimated cloud fraction, color indicates total preceding-hour
+precipitation (water-equivalent mm), hatching means missing data, and arrows
+point downwind with wind speeds in km/h at 10 m. Smooth shading interpolates
+between the coarse model cells; this is not a street-scale prediction or
+radar imagery. Use m from radar to open the forecast, p/n to step hours,
+u to toggle arrows, z to change scale. After f/t/g, a browser with an
+instant raster codec follows subsequent time steps automatically; native and
+SSTV clients send explicitly. Low data JPEG g can render a 640x480 map
+without claiming additional model observations. API details:
+https://open-meteo.com/en/docs and
+https://www.rainviewer.com/api/transition-faq.html .

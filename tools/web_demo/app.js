@@ -25,8 +25,8 @@ function wireSend(ws,data){
 function lowData(){return profile.value==="low";}
 function updateProfile(){
   baud.disabled=lowData()||!!socket;
-  if(lowData())baud.value="0";
-  else if(!socket&&baud.value==="0")baud.value="9600";
+  if(lowData()){baud.value="0";codecSelect.value="jpeg";}
+  else{if(!socket&&baud.value==="0")baud.value="9600";codecSelect.value="robot36";}
   try{localStorage.setItem("nic-profile",profile.value);}catch(_){}
   modeUI();
 }
@@ -43,7 +43,7 @@ function stopAudio(){
 const receiverModes={robot36:"SSTV / VIS AUTO",jpeg:"J-92 / JPEG",gif:"GIF87 / LZW",pcx:"PCX / RLE",mono:"M1 / 1-BIT",none:"DISABLED"};
 function modeUI(){
   const codec=codecSelect.value,none=codec==="none";
-  receiver.hidden=none;document.querySelector(".station").classList.toggle("no-receiver",none);
+  receiver.hidden=none;receiver.classList.toggle("retro-graphics",!lowData());document.querySelector(".station").classList.toggle("no-receiver",none);
   $("format-label").textContent=codec==="robot36"&&lowData()?"SSTV / LOCAL":codecSelect.selectedOptions[0].textContent;$("volume-control").hidden=codec!=="robot36";
   $("rx-mode").textContent="MODE   "+receiverModes[codec];
   $("rx-prompt").textContent=codec==="robot36"?"RX> AWAITING VIS":"RX> AWAITING FRAME";
@@ -53,7 +53,7 @@ volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value
 let socket = null, imageURL = null, count = 0, paintPending = false;
 updateProfile();
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.12\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.13\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -89,6 +89,7 @@ function inputEnabled(active){
 }
 function setStatus(text, mode = "") { status.textContent = text; lamp.className = "lamp " + mode; }
 function resetImage() {
+  if($("picture-viewer").open)$("picture-viewer").close();
   generation++; stopAudio(); scan.hidden=true;$("save-image").disabled=true;
   if (imageURL) URL.revokeObjectURL(imageURL);
   imageURL = null; image.removeAttribute("src"); image.hidden = true;
@@ -185,7 +186,7 @@ async function receiveLocal(buffer){
     const ctx=canvas.getContext("2d"),scale=Math.min(canvas.width/width,canvas.height/height),w=Math.round(width*scale),h=Math.round(height*scale);
     ctx.fillStyle="rgb("+matte.join(",")+")";ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.drawImage(bitmap,(canvas.width-w)/2,(canvas.height-h)/2,w,h);bitmap.close?.();
-    const pcm=encodeLocalSSTV(ctx.getImageData(0,0,canvas.width,canvas.height).data,v.rx.mode);
+    const pcm=encodeLocalSSTV(ctx.getImageData(0,0,canvas.width,canvas.height).data,v.rx.mode,0);
     // Keep scan decoding and speaker audio real-time. Never paint the source.
     let at=0;
     const tick=()=>{
@@ -217,7 +218,7 @@ async function received(blob,codec) {
     imageURL=URL.createObjectURL(display);
     image.onload=()=>{
       if(gen!==generation)return;
-      count++;const label="#"+count+" · "+blob.size.toLocaleString("en-US")+" BYTES";
+      count++;const label="#"+count+" · "+image.naturalWidth+"×"+image.naturalHeight+" · "+blob.size.toLocaleString("en-US")+" B";
       bytes.textContent=label;
       $("picture-lamp").classList.add("on");
       scan.hidden=true;image.hidden=false;waiting.hidden=true;image.style.backgroundColor=edgeColor(image);$("save-image").disabled=false;
@@ -225,6 +226,15 @@ async function received(blob,codec) {
     image.src=imageURL;
   }catch(_){bytes.textContent="FRAME INVALID";}
 }
+function enlargePicture(){
+  if(image.hidden||!image.complete||!image.naturalWidth)return;
+  $("enlarged-picture").src=image.src;
+  const viewer=$("picture-viewer");if(!viewer.open)viewer.showModal();
+}
+image.addEventListener("click",enlargePicture);
+image.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();enlargePicture();}});
+$("close-picture-viewer").addEventListener("click",()=>$("picture-viewer").close());
+$("picture-viewer").addEventListener("close",()=>{$("enlarged-picture").removeAttribute("src");focusKeyboard();});
 function send(data) {
   if (!donation && !voiceBusy && socket && socket.readyState === WebSocket.OPEN && !resuming && socket.bufferedAmount < 4096) wireSend(socket,data);
 }

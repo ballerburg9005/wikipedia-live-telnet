@@ -70,3 +70,12 @@ body.no-scanlines .terminal::after,body.no-scanlines .picture-display::after{dis
 @media(prefers-reduced-motion:reduce){#receiver-boot .boot-line,.rx-cursor{animation:none}}
 #traffic{font-size:10px;font-weight:400;letter-spacing:0;font-variant-numeric:tabular-nums;color:#a8b7a9;white-space:nowrap}
 @media(max-width:570px){.console .terminal-base{gap:4px}.console .terminal-base span:last-child{display:none}}
+/* Clean raster channel: no simulated scanlines, no pixel-replication for
+   low-data pictures, including local SSTV. */
+.receiver:not(.retro-graphics) .picture-display::after{display:none}
+.receiver:not(.retro-graphics) #picture,.receiver:not(.retro-graphics) #scan{image-rendering:auto}
+#picture{cursor:zoom-in}
+#picture-viewer{padding:10px;border:1px solid #6b8269;background:#152019;color:#e3f2e0;max-width:96vw;max-height:96vh;overflow:auto}
+#picture-viewer::backdrop{background:#000c}
+#picture-viewer img{display:block;max-width:90vw;max-height:84vh;object-fit:contain;width:auto;height:auto;margin:8px auto;image-rendering:auto}
+#picture-viewer button{display:block;margin-left:auto}

@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.12 — Network Information Center**
+**WIKI TELNET NIC 1.2.13 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -30,8 +30,9 @@ Use `:index` to browse the Singularity Index public datasets, or `:index tokens`
 
 ### Observatory
 
-- `:weather Duisburg, Germany`: forecast, wind direction/gusts, current model conditions. Press `i` for radar or `u` for wind.
-- `:radar Madrid, Spain`: RainViewer precipitation observations; `p/n` older/newer frame, `z` scale.
+- `:weather Duisburg, Germany`: forecast, wind direction/gusts, current model conditions. Press `i` for radar, `u` for wind, or `m` for forecast maps.
+- `:radar Madrid, Spain`: RainViewer precipitation observations; `p/n` older/newer frame, `z` scale, `m` forecast maps.
+- `:forecast Berlin`: next 24 hours of modeled cloud cover, hourly precipitation and wind arrows; `p/n` time, `z` scale, `u` arrows.
 - `:wind Madrid` or `:windy Madrid`: hourly Open-Meteo wind and gusts, precipitation chart and `m` regional wind field; direct Windy map URL.
 - `:solar`: NOAA GOES measurements plus NOAA SUVI and NASA SDO solar disk imagery. Press `i` for the image list.
 - All graphics support `f/t/g` if enabled and a text preview otherwise. No arrow keys required. [Observatory details](docs/OBSERVATORY.md).
@@ -39,7 +40,7 @@ Use `:index` to browse the Singularity Index public datasets, or `:index tokens`
 ### Browser
 
 Choose the screen size, graphics channel and line speed before connecting.
-The defaults are **9600 baud** and **Robot36 SSTV**. Optional Display & capture
+**Retro line** defaults to **9600 baud / Robot36 SSTV**. **Low data** (phone default) uses direct speed and clean, immediate JPEG. Optional Display & capture
 settings below the screens change phosphor color, toggle scanlines, and save
 the current text or received image locally. Click **Connect**, then
 click or tap directly on the terminal screen and answer the arithmetic check.
@@ -107,7 +108,7 @@ On plain-text terminals, use `:history` or `:again`.
 
 ## Graphics terminal
 
-The second monitor receives low-resolution illustrations, PDF pages, graphs
+The second monitor receives illustrations, PDF pages, graphs
 and comic stills. In the web terminal, open `Osborne 1`, press i, select an
 illustration and press t, f or g. On a PDF page list, Enter sends the
 selected page directly when a graphics channel is enabled. With Robot SSTV, the actual audio signal
@@ -119,7 +120,7 @@ is transmitted and decoded progressively while text input pauses.
 | f | Robot36 | 320 × 240 | ~37 s |
 | g | Robot72 | 320 × 240 | ~73 s |
 
-JPEG, GIF and PCX are also available. Choose **None** to hide the graphics
+In Low data JPEG, f sends up to 320x240 and g up to 640x480 for supported source images, PDF pages, forecast maps and market graphs (48 KB maximum). Click pictures to enlarge them. GIF, PCX, M1 and SSTV remain available. Choose **None** to hide the graphics
 monitor. Ordinary Telnet terminals default to text only and support
 monochrome previews; they do not have to understand image data.
 

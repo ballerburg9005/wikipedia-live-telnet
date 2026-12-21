@@ -2,6 +2,11 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.13 — hourly weather maps and instant mobile pictures
+
+- Model-based hourly precipitation and cloud maps for the next 24 hours with optional wind-flow arrows, separate from observed radar.
+- Low data defaults to immediate clean JPEG, with larger 320x240 normal and 640x480 huge source images and native high-resolution forecast maps. Robot-family SSTV remains selectable; Retro line keeps its SSTV default.
+
 ## 1.2.12 — low-data mobile terminal
 
 - Optional compact WebSocket transport with byte counters and in-memory replay for brief connection losses. No commands are replayed.

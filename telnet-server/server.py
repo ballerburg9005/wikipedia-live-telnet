@@ -370,7 +370,9 @@ async def configure_terminal(writer, reader, conf):
         writer.write("Unknown graphics channel; text only.\r\n")
         choice=("off","jpeg")
     writer.picture_mode,writer.picture_codec=choice
-    writer.inline_pictures=str(writer.get_extra_info("TERM", "")).upper()=="ANSI-NIC-WEB"
+    term_name=str(writer.get_extra_info("TERM", "")).upper()
+    writer.inline_pictures=term_name in ("ANSI-NIC-WEB","ANSI-NIC-WEB-LOW")
+    writer.hd_pictures=term_name=="ANSI-NIC-WEB-LOW"
     writer.write(picture_status(writer)+"\r\n")
     writer.write("\r\nCommands: :help :morehelp :web :ai :term :quit\r\n")
     writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n\r\n")
@@ -1043,7 +1045,7 @@ HOME_LINES=[
     "DOCUMENTS  :paper  :doi  :oa  :pdf",
     "LIBRARY    :library  :archive  :learn",
     "MARKETS    :market  :quotes",
-    "OBSERVATORY :weather :radar :wind :solar :aurora",
+    "OBSERVATORY :weather :radar :forecast :wind :solar :aurora",
     "NETWORK    :web  :wiby  :ai  :pictures  :donate",
     "COMMUNITY  :board  :exchange  :comics  :asmr",
     "CONSOLE    :term  :packet  :history  :morehelp  :quit",
@@ -1622,7 +1624,7 @@ async def show_market(writer,reader,query,width,page_size):
         if result in ("frame","tiny","huge"):
             codec=writer.picture_codec
             if codec=="robot36":codec={"frame":"robot36","tiny":"robot24","huge":"robot72"}[result]
-            raster=await asyncio.to_thread(market_picture,data,period,result,codec)
+            raster=await asyncio.to_thread(market_picture,data,period,result,codec,writer.hd_pictures)
             if raster:await send_picture_frame(writer,reader,raster,width,codec,size=result,deferred=state)
             continue
         return result is True
@@ -1643,6 +1645,64 @@ def observatory_keys(writer):
 async def show_observatory_preview(writer,reader,raw,width,page_size):
     return await paginate(["GRAPHICS / MONO PREVIEW",""]+preview_lines(raw,width,max(3,page_size-3)),writer,reader,page_size,enter_label="back") is True
 
+async def show_model_map(writer,reader,place,width,page_size,z=6):
+    from observatory import forecast_grid_frames,compose_forecast,RADAR_ZOOMS,MODEL_COLS,MODEL_ROWS
+    frames=[];index=0;arrows=True;cached=None;state={};auto=None;target=None
+    async def send_map(size):
+        raw=cached[0]
+        if size=="huge" and writer.hd_pictures and writer.picture_codec=="jpeg":
+            result=await asyncio.to_thread(compose_forecast,place,z,frames[index],arrows,2)
+            if result:raw=result[0]
+        await observatory_send(writer,reader,raw,width,size,deferred=state)
+    while True:
+        if not frames:
+            writer.finish_line();writer.write("Retrieving hourly precipitation / cloud / wind forecast...\r\n");await writer.drain()
+            frames=await forecast_grid_frames(place,z)
+            if frames:
+                if target:index=min(range(len(frames)),key=lambda i:abs((datetime.fromisoformat(frames[i][0])-datetime.fromisoformat(target)).total_seconds()))
+                else:index=0
+            else:
+                result=await paginate(wrap_block_of_text([place.label,"MODEL MAP UNAVAILABLE","Forecast provider or local rate limit. Try another scale or return to radar."],width,writer.encoding),
+                    writer,reader,page_size,enter_label="back",extra_keys={"z":"zoom"},extra_hint="z:scale")
+                if result!="zoom":return result is True
+                z=RADAR_ZOOMS[(RADAR_ZOOMS.index(z)+1)%len(RADAR_ZOOMS)];continue
+        stamp=frames[index][0]
+        if cached is None:
+            cached=await asyncio.to_thread(compose_forecast,place,z,frames[index],arrows)
+            if cached and auto:await send_map(auto)
+        when=datetime.fromisoformat(stamp)
+        lines=[place.label,"CLOUD / PRECIPITATION FORECAST",f"{when:%d.%m.%Y %H:%M} UTC  {index+1}/{len(frames)}",
+               "Scale: "+{5:"wide",6:"regional",7:"local"}[z]+" / wind "+("on" if arrows else "off"),
+               "Gray clouds; color: 1h precip (mm).","Wind arrows: flow toward, km/h." if arrows else "Wind overlay hidden.",
+               "Model, not radar. Hatch: missing."]
+        if cached:
+            lines.append(f"Grid: {cached[1]}/{MODEL_COLS*MODEL_ROWS}; wind {cached[2]} arrows.")
+        center=frames[index][1][(MODEL_COLS*MODEL_ROWS)//2]
+        from weather_station import number,direction
+        lines+=["Center: "+number(center[0],"mm",1)+" | "+number(center[1],"%")+" cloud",
+                "Wind from "+direction(center[3])+" "+number(center[2]," km/h"),
+                "Open-Meteo / Natural Earth."]
+        keys={"p":"older","n":"newer","z":"zoom","u":"arrows",**(observatory_keys(writer) if cached else {})}
+        hint="p/n:time z:scale u:wind"+(" i:preview" if cached and writer.picture_mode=="off" else " f/t/g:pic" if cached else "")
+        result=await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back",state=state,extra_keys=keys,extra_hint=hint)
+        if result in ("older","newer","zoom","arrows"):
+            old=(index,z,arrows)
+            if result=="older":index=max(0,index-1)
+            elif result=="newer":index=min(len(frames)-1,index+1)
+            elif result=="arrows":arrows=not arrows
+            else:target=stamp;z=RADAR_ZOOMS[(RADAR_ZOOMS.index(z)+1)%len(RADAR_ZOOMS)];frames=[]
+            if old!=(index,z,arrows):cached=None;state={}
+            continue
+        if cached and result=="preview":
+            if await show_observatory_preview(writer,reader,cached[0],width,page_size):return True
+            continue
+        if cached and result in ("tiny","full","huge"):
+            # Once requested, fast browser receivers follow subsequent
+            # time steps. Native terminals and SSTV require each explicit send.
+            if writer.inline_pictures and writer.picture_mode=="companion" and writer.picture_codec in ("jpeg","gif","pcx","mono"):auto=result
+            await send_map(result);continue
+        return result is True
+
 async def show_radar(writer,reader,place,width,page_size):
     from observatory import radar_index,radar_map,RADAR_ZOOMS
     from datetime import timezone
@@ -1650,12 +1710,13 @@ async def show_radar(writer,reader,place,width,page_size):
     writer.finish_line();writer.write("Retrieving radar observations...\r\n");await writer.drain()
     frames=await radar_index()
     if not frames:
-        writer.write("Radar provider unavailable. No current observation.\r\n");await writer.drain();return False
-    index=0;z=6;image=None;state={}
+        writer.write("Radar provider unavailable. No current observation. Opening model forecast instead.\r\n");await writer.drain();return await show_model_map(writer,reader,place,width,page_size)
+    index=0;z=6;image=None;state={};auto=None
     while True:
         stamp,path=frames[index]
         if image is None:
             image=await radar_map(place,z,frames[index])
+            if image and auto:await observatory_send(writer,reader,image[0],width,auto,deferred=state)
             if not image:
                 writer.write("Radar image unavailable for this area/frame; try another scale or time.\r\n");await writer.drain()
         date=datetime.fromtimestamp(stamp,timezone.utc)
@@ -1669,9 +1730,12 @@ async def show_radar(writer,reader,place,width,page_size):
             if missing or coverage_missing:lines.append(f"Unavailable tiles: radar {missing}, coverage {coverage_missing}.")
         else:lines.append("No radar image available.")
         lines+=["","RainViewer / Natural Earth","https://www.rainviewer.com/","Not a forecast or severe weather warning.","Windy map:",windy_url(place)]
-        keys={"p":"older","n":"newer","z":"zoom",**(observatory_keys(writer) if image else {})}
-        hint="p/n:time z:scale"+(" i:preview" if image else "")+(" f/t/g:pic" if image and writer.picture_mode!="off" else "")
+        keys={"p":"older","n":"newer","z":"zoom","m":"forecast",**(observatory_keys(writer) if image else {})}
+        hint="p/n:time z:scale m:fcst"+(" i:preview" if image else "")+(" f/t/g:pic" if image and writer.picture_mode!="off" else "")
         result=await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back",state=state,extra_keys=keys,extra_hint=hint)
+        if result=="forecast":
+            if await show_model_map(writer,reader,place,width,page_size,z):return True
+            continue
         if result in ("older","newer","zoom"):
             old=(index,z)
             if result=="older":index=min(len(frames)-1,index+1)
@@ -1683,6 +1747,7 @@ async def show_radar(writer,reader,place,width,page_size):
             if await show_observatory_preview(writer,reader,image[0],width,page_size):return True
             continue
         if image and result in ("tiny","full","huge"):
+            if writer.inline_pictures and writer.picture_mode=="companion" and writer.picture_codec in ("jpeg","gif","pcx","mono"):auto=result
             await observatory_send(writer,reader,image[0],width,result,deferred=state);continue
         return result is True
 
@@ -1739,6 +1804,7 @@ async def show_weather(writer,reader,query,width,page_size,mode="weather"):
         if not isinstance(selected,int):return selected=="superquit"
     place=choices[selected]
     if mode=="radar":return await show_radar(writer,reader,place,width,page_size)
+    if mode=="forecast":return await show_model_map(writer,reader,place,width,page_size)
     writer.write("Retrieving forecast...\r\n");await writer.drain()
     doc=await forecast_document(place)
     lines=forecast_lines(place,doc)
@@ -1748,9 +1814,12 @@ async def show_weather(writer,reader,query,width,page_size,mode="weather"):
     state={}
     while True:
         result=await paginate(wrap_block_of_text(lines,width,writer.encoding),writer,reader,page_size,enter_label="back",state=state,
-            extra_keys={"i":"radar","u":"wind"},extra_hint="i:radar u:wind")
+            extra_keys={"i":"radar","u":"wind","m":"forecast"},extra_hint="i:radar u:wind m:map")
         if result=="radar":
             if await show_radar(writer,reader,place,width,page_size):return True
+            continue
+        if result=="forecast":
+            if await show_model_map(writer,reader,place,width,page_size):return True
             continue
         if result=="wind":
             if await show_wind(writer,reader,place,doc,width,page_size):return True
@@ -1931,7 +2000,8 @@ async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,l
         await writer.drain();return False
     writer.write("Receiving reduced picture...\r\n"); await writer.drain()
     codec=writer.picture_codec
-    jpeg=await picture(url,tiny=tiny,**({"codec":codec} if codec!="jpeg" else {}),**({"huge":True} if huge else {}),**({"detailed":True} if detailed else {}))
+    hd=writer.hd_pictures and codec=="jpeg"
+    jpeg=await picture(url,tiny=tiny,**({"web_hd":True} if hd else {}),**({"codec":codec} if codec!="jpeg" else {}),**({"huge":True} if huge else {}),**({"detailed":True} if detailed else {}))
     if not jpeg:
         message=["Picture unavailable.", "The source may have refused the file, the decoder may be busy, or the image exceeds its size limit.", "Enter or q to try another page."]
         return await paginate(wrap_block_of_text(message,width,writer.encoding),writer,reader,page_size,enter_label="back") is True
@@ -1943,7 +2013,7 @@ async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,l
         result=await paginate(lines,writer,reader,page_size,enter_label="back",extra_keys=keys,extra_hint="f:send t:tiny g:huge" if keys else "")
         if result not in ("frame","tiny","huge"):return result is True
         if result=="huge":
-            jpeg=await picture(url,codec=codec,huge=True)
+            jpeg=await picture(url,codec=codec,huge=True,**({"web_hd":True} if hd else {}))
             if not jpeg:
                 writer.write("Huge picture unavailable.\r\n");await writer.drain();return False
         if result=="tiny":
@@ -2011,7 +2081,7 @@ MORE_HELP={
     "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Arrow keys work where supported.",
     "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
     "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. Single stocks use trading time (observed bars only). A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart; o shows raw provider timestamped values.",
-    "weather":"Use :weather city, country for the seven-day Open-Meteo forecast. i opens observed radar; u opens hourly wind/gusts/rain. :radar city is direct; p/n moves through past observations; z changes scale. :wind or :windy city opens model wind data and a Windy map link; m opens the regional model wind field. i previews graphics, f/t/g sends images. :solar lists actual NASA/NOAA solar images (i), and :aurora provides space-weather data. No arrow keys required.",
+    "weather":"Use :weather city, country for the seven-day Open-Meteo forecast. i opens observed radar; u opens hourly wind/gusts/rain. :radar city is direct; p/n moves through past observations; z changes scale; m opens hourly cloud/precipitation forecasts with wind arrows. :forecast city opens these maps directly; p/n steps through 24 hours, u toggles wind, z changes scale. :wind or :windy city opens model wind data and a Windy map link; m opens the regional model wind field. i previews graphics, f/t/g sends images. :solar lists actual NASA/NOAA solar images (i), and :aurora provides space-weather data. No arrow keys required.",
     "index":"Use :index to browse Singularity Index. :index trends, hockey, flat, current, tokens or all opens the publisher CSV exports. :index <indicator> searches reviewed indicators. Data is reported as published; correlations do not prove causation.",
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
@@ -2028,7 +2098,7 @@ MORE_HELP={
 async def show_morehelp(writer,reader,query,width,page_size):
     key=query.lower().lstrip(":")
     if key=="memes":key="comics"
-    if key in ("radar","wind","windy","solar","aurora"):key="weather"
+    if key in ("radar","forecast","wind","windy","solar","aurora"):key="weather"
     if key in MORE_HELP:
         return await paginate(wrap_block_of_text([key.upper(),MORE_HELP[key]],width),writer,reader,page_size,enter_label="back")
     selected=0
@@ -2280,8 +2350,8 @@ async def run_shell(reader, writer):
                         shell_mode="wiki"
                 elif c in (":market",":quotes",":maket"):
                     await show_market(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size)
-                elif c in (":weather",":radar",":wind",":windy"):
-                    await show_weather(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size,mode={"weather":"weather","radar":"radar","wind":"wind","windy":"wind"}[c[1:]])
+                elif c in (":weather",":radar",":forecast",":wind",":windy"):
+                    await show_weather(writer,reader,cmd.partition(" ")[2].strip(),article_width,page_size,mode={"weather":"weather","radar":"radar","forecast":"forecast","wind":"wind","windy":"wind"}[c[1:]])
                 elif c==":random":
                     await top_level_wiki_search(CONF,writer,reader,"",article_width,page_size,random_article=True)
                 elif c==":library":

@@ -197,3 +197,15 @@ while allowing a second external SSTV decoder to listen to the phone.
 Choose **Retro line** for server-originated PCM on the wire, or a native
 companion/SIP/radio client for physical modem/serial experiments. The
 local browser audio path is explicitly labeled LOCAL SSTV.
+
+For **Low data + JPEG**, `f` sends up to 320x240 pixels / 20 KB and `g`
+sends up to 640x480 / 48 KB for source illustrations and original PDF
+pages; a smaller source is not upscaled. The server may reduce JPEG
+quality or dimensions to keep the byte budget. Wikimedia thumbnails are
+requested at larger sizes when available, falling back to the original.
+Hourly forecast maps and market graphs are rendered directly at 640x480 for
+this large JPEG option; the underlying model and market observation
+resolution is unchanged. Observed radar tiles and some other generated
+charts retain their original resolution. Click a received
+raster in the browser to enlarge it without another download. All Retro line graphics retain CRT scanlines; Low data pictures
+have no scanline filtering. Audio noise is only part of the Retro line SSTV signal.

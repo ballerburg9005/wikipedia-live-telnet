@@ -293,3 +293,18 @@ The client never retries a typed command; if it was interrupted, check the
 visible screen before submitting it again. A reload or long disconnect starts
 a new session. The byte counter measures WebSocket application payloads,
 excluding HTTP, TLS and packet-radio overhead.
+
+### Forecast maps
+
+Type `:forecast city, country` or press **m** from `:radar` or `:weather`.
+The hourly model maps show cloud fraction (gray) and hourly precipitation
+(color, mm water equivalent), plus 10 m wind arrows pointing downwind. These
+are coarse Open-Meteo forecasts, not extrapolated radar or official
+warnings. Gray hatching denotes unavailable data. **p/n** change the valid
+forecast hour, **z** changes map scale, **u** toggles the wind overlay, and
+**i** previews the graphic. **f/t/g** send full/tiny/huge frames. On a
+browser with an instant raster codec, subsequent timeline/scale/overlay
+steps refresh the graphics monitor automatically after the first send.
+Classic terminals, capture clients and SSTV retain explicit sends.
+Low data now defaults to JPEG for immediate pictures. Select SSTV manually
+for locally generated audio or switch to Retro line for live server PCM.
