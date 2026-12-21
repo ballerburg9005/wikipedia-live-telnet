@@ -446,7 +446,7 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
     tiny=size=="tiny";huge=size=="huge"
     # Robot36 has a native 320x240 scan. Use it for the full graph rather
     # than upscaling an already tiny 160x120 text-like bitmap.
-    w,h=((80,50) if tiny else (320,200)) if codec=="cga" else (160,120) if tiny and codec=="robot24" else (80,60) if tiny else (320,240)
+    w,h=((160,100) if tiny else (320,200)) if codec=="cga" else (160,120) if tiny and codec=="robot24" else (80,60) if tiny else (320,240)
     scale=1 if codec=="cga" else 2;W,H=w*scale,h*scale
     image=Image.new("RGB",(W,H),"#000000" if codec=="cga" else "#101a16");draw=ImageDraw.Draw(image)
     native_cga=codec=="cga"

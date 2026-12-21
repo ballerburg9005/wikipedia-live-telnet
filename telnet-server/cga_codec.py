@@ -4,7 +4,7 @@ import io
 import struct
 from PIL import Image, ImageOps
 
-SCALES={"tiny":4,"full":1,"huge":1,"frame":1}
+SCALES={"tiny":2,"full":1,"huge":1,"frame":1}
 # Actual CGA RGBI palette 1, high intensity (black, cyan, magenta, white).
 PALETTE=(0,0,0, 85,255,255, 255,85,255, 255,255,255)
 def packbits(raw):

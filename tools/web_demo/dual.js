@@ -5,7 +5,7 @@ const statusEl=document.getElementById("status"),dial=document.getElementById("d
 const font=document.getElementById("dual-font"),scanlines=document.getElementById("scanlines");
 const baudSelector=document.getElementById("dual-baud");
 const rates={"300":"1","1200":"3","2400":"4","4800":"5","9600":"6"};
-let baud="9600",bootStep=0;
+let baud="1200",bootStep=0;
 try{const saved=localStorage.getItem("nic-dual-baud");if(Object.hasOwn(rates,saved))baud=saved}catch(e){}
 baudSelector.value=baud;
 document.getElementById("modem-era").textContent=baudSelector.selectedOptions[0].textContent;

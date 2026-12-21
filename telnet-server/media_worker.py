@@ -56,7 +56,7 @@ else:
                     sys.exit(0)
             raise ValueError('WebP frame too large')
         if codec=='cga':
-            im.thumbnail((80,60) if small else (320,240),Image.Resampling.LANCZOS)
+            im.thumbnail((160,120) if small else (320,240),Image.Resampling.LANCZOS)
             im.save(sys.stdout.buffer,format='PNG');sys.exit(0)
         if codec not in ('gif','pcx','robot24','robot36','robot72'):codec='jpeg'
         # Only the negotiated low-data browser JPEG channel gets these

@@ -230,7 +230,7 @@ No VGA, Hercules graphics, or 386 instructions needed.
    a separate graphics port; choose 80x25, ANSI, ASCII, `companion cga`.
    Use h/j/k/l, Enter and the usual NIC keys. Ctrl-X then B sends Escape;
    Ctrl-X then Q exits.
-3. Press i, select a picture and send with f/t/g. Tiny is 80x50. Full and huge are now
+3. Press i, select a picture and send with f/t/g. Tiny is 160x100 (four times the previous tiny pixel count). Full and huge are
    320x200, the genuine CGA resolution; native software scales tiny frames
    to fill the display. Text stays on MDA. Wired physical
    serial hardware and CGA timing remain experimental, especially at 9600.
@@ -239,10 +239,10 @@ No VGA, Hercules graphics, or 386 instructions needed.
 a 4.77 MHz 8088, separate MDA+CGA, 8250 COM1, 512 KB RAM, floppy, and Hayes
 command modem. It boots FreeDOS/GLaBIOS and executes this very COM file.
 Dial `ATDT5550100` (fictional local number; the fixed gateway connects only
-to the NIC) or click Dial NIC. The emulator and gateway both use the selected rate (300, 1200, 2400, 4800 or 9600 bps; default 9600)
+to the NIC) or click Dial NIC. The emulator and gateway both use the selected rate (300, 1200, 2400, 4800 or 9600 bps; default 1200)
 8N1. The emulator has a buffered serial implementation, so this is not a
 claim that an unbuffered physical 8250 at 9600 works reliably. There is
-no actual telephone charge or PSTN connection. The two emulated adapters load real character-generator ROM data: a matched Terminus-derived set (8x14 MDA and derived 8x8 CGA) or VileR's period IBM MDA/CGA reconstructions. The two cabinets have equal 4:3 viewing areas; the framebuffer presentation preserves crisp character cells and scanlines are optional. The IBM PC 5150 launched in 1981; the 9600 bps V.32 telephone modem standard dates to 1984. NICDUAL.COM is a modern executable developed specifically for the NIC, not an archived DOS application.
+no actual telephone charge or PSTN connection. The two emulated adapters load real character-generator ROM data: a matched Terminus-derived set (8x14 MDA and derived 8x8 CGA) or VileR's period IBM MDA/CGA reconstructions (default). The two cabinets have equal 4:3 viewing areas; the framebuffer presentation preserves crisp character cells and scanlines are optional. The IBM PC 5150 launched in 1981; the 9600 bps V.32 telephone modem standard dates to 1984. NICDUAL.COM is a modern executable developed specifically for the NIC, not an archived DOS application.
 
 All graphics on the PC laboratory traverse the UART and are decoded by NICDUAL.COM into actual CGA video memory. Rate selection reboots the guest and enters its native COM port configuration menu; the guest itself sets the UART divisor. No browser-side WebP overlay or alternate graphics receiver is used. WebP remains available in the regular web terminal. No updated DOS binary is needed for full-resolution C1 frames.
 
@@ -255,7 +255,7 @@ byte low 7 bits + 1 gives count; high bit selects a repeat of the next byte,
 otherwise that many literal bytes. Native code validates CRC, dimensions,
 length and payload; it expands bytes to the two hardware CGA banks.
 Maximum raw picture is 16006 bytes; Base64 wire ~22 KB (~23 seconds at
-9600), normally much smaller for charts.
+9600), normally much smaller for charts. The reduced 160x100 frame is at most 4006 payload bytes (about 47 seconds at 1200 bps including Base64 framing), before compression; a full frame can take about three minutes. The decoder still supports legacy 80x50 frames.
 
 Build: `make bin/NICDUAL.COM`, `make test-dual` (Unicorn models the
 8086/8250 and checks actual MDA/CGA memory and controller writes). To build

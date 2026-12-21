@@ -2,6 +2,10 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.20 — 1981 default PC and improved reduced pictures
+- PC-88 defaults to the 1981 MDA/CGA character ROMs and 1200 bps. Existing user selections are remembered.
+- CGA t sends 160x100 instead of 80x50, including photos, charts and generated maps. It has a quarter of full-frame raw pixels, with native 2x expansion. Legacy 80x50 decoding remains supported.
+
 ## 1.2.19 — authentic dual-display PC laboratory
 - Identical 4:3 cabinets, small margins, crisp device-pixel-aligned character cells, and selectable matched or period character-generator ROMs.
 - Removed the browser-decoded WebP alternate receiver from PC-88. All pictures pass through the emulated COM1 and DOS CGA decoder; selectable 300–9600 bps rates configure the guest UART and line pacing. WebP remains available on the regular web terminal.
