@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.21 — Network Information Center**
+**WIKI TELNET NIC 1.2.22 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -72,6 +72,7 @@ contributions. Never paste a key into raw native Telnet.
 | `Osborne 1`, `:random` | Wikipedia; any article or surprise article |
 | `:web quantum computing` | Search the web, or enter a public URL |
 | `:brief`, `:feeds`, `:wire` | News, curated feeds, research and network dispatches |
+| `:hn`, `:hn new`, `:hn ask`, `:hn search topic` | Hacker News stories, original articles and native discussion reader |
 | `:science quantum error correction` | Scientific literature, PubMed and open research |
 | `:pubmed artemisinin`, `:arxiv physics` | Dedicated literature databases |
 | `:doi 10.1371/journal.pone.0087974` | Find accessible paper versions |

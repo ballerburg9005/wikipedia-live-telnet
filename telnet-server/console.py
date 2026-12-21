@@ -4,7 +4,7 @@ import re
 from wcwidth import wcswidth
 from terminal import printable
 
-COMMANDS = (":web",":index",":news",":feed",":feeds",":pubmed",":science",":papers",":arxiv",":paper",":learn",
+COMMANDS = (":web",":index",":news",":hn",":feed",":feeds",":pubmed",":science",":papers",":arxiv",":paper",":learn",
             ":market",":quotes",":weather",":radar",":forecast",":wind",":windy",":random",":archive",":library",":kiwix",":brief",":image",":pictures",":frame",":tinyframe",":hugeframe",":pdf",":doi",":oa",":find",":wiki",":ai",":donate",":home",":history",":again",":term",":packet",":guestbook",":board",":exchange",":wire",":solar",":aurora",":spacealerts",":outages",":incidents",":disasters",":situation",":wiby",":comics",":asmr",":morehelp",":help",":quit")
 
 class History:

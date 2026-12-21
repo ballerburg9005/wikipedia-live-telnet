@@ -2,6 +2,12 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.22 — Hacker News and feed reliability
+- Native :hn front page, newest, Ask, Show, best, jobs and keyword search; read public comment threads and subthreads, shortcut c from linked articles.
+- HN discussion fallback when the publisher page is blocked; no pretending the thread is the article.
+- RSS safety checks distinguish actual XML declarations from HTML in CDATA (restores NASA news releases); real DTDs/entities remain blocked.
+- Include METR research notes in the curated index and preserve stale feeds with a bounded retry delay after provider errors.
+
 ## 1.2.21 — actual observations in ASCII market charts
 - Text market charts now use the same provider observations as picture charts: intraday hourly bars for 7/14/28-day ranges, five-minute session bars and daily bars for six months. Marks are actual samples, with no interpolated connectors or stale-price marks; overlapping samples share a cell. Comparisons retain both instruments' own samples and use A/B/*.
 

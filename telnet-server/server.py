@@ -899,7 +899,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
         return await show_market(writer,reader,symbol,line_width,page_size)
     status = {"pdf":"Extracting public PDF...", "doi":"Looking for accessible paper records...", "pubmed":"Searching PubMed...", "science":"Searching science indexes...", "oa":"Searching open-access literature...",
               "arxiv":"Searching arXiv...", "feed":"Loading feed...", "paper":"Loading paper...",
-              "fulltext":"Loading open-access full text...", "news":"Searching news...", "singularity":"Loading Singularity Index..."}.get(mode,"Searching web...")
+              "fulltext":"Loading open-access full text...", "news":"Searching news...", "singularity":"Loading Singularity Index...", "hn":"Loading Hacker News..."}.get(mode,"Searching web...")
     writer.finish_line()
     writer.write(status+"\r\n")
     await writer.drain()
@@ -960,7 +960,9 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
 
 async def browse_source(conf, writer, reader, source, width, page_size, depth=0,siblings=False):
     from knowledge import paper_pmcid, pmc_figures
+    from hn_station import discussion_link
     pmcid=paper_pmcid(source)
+    discussion=discussion_link(source)
     tried_figures=False
     state={}
     selected=0
@@ -976,8 +978,17 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0,
         keys={"p":"previous-result","n":"next-result"} if siblings else {}
         if images or (pmcid and not tried_figures):keys["i"]="image"
         if conf.get("AI_ACTIVATED"):keys["a"]="ai"
-        result=await paginate(lines,writer,reader,page_size,enter_label="links" if source.links else "back",state=state,extra_keys=keys,extra_hint=" ".join(k for k in ("p/n:result" if siblings else "", "i:pic" if "i" in keys else "", "a:AI" if "a" in keys else "") if k))
+        if discussion and depth<8:keys["c"]="hn-comments"
+        result=await paginate(lines,writer,reader,page_size,enter_label="links" if source.links else "back",state=state,extra_keys=keys,extra_hint=" ".join(k for k in ("p/n:result" if siblings else "", "i:pic" if "i" in keys else "", "a:AI" if "a" in keys else "", "c:comments" if "c" in keys else "") if k))
         if result in ("previous-result","next-result"):return result
+        if result=="hn-comments":
+            writer.write("Loading Hacker News discussion...\r\n");await writer.drain()
+            try:records=await conf["RESEARCH"].search(discussion)
+            except ProviderError:records=[]
+            if records and await browse_source(conf,writer,reader,records[0],width,page_size,depth+1):return True
+            if not records:
+                writer.write("Discussion unavailable.\r\n");await writer.drain()
+            continue
         if result=="ai":
             passage="\n".join(lines[state.get("page",0)*page_size:(state.get("page",0)+1)*page_size])
             if await show_ai_conversation_overlay(conf,writer,reader,source.text,state.get("page",0),str(uuid.uuid4()),width,page_size,article_title=source.title,article_url=source.url,article_passage=passage):return True
@@ -1045,7 +1056,7 @@ HOME_LINES=[
     NIC_BANNER,
     "----------------------------------",
     "REFERENCE  Wikipedia topic  :random",
-    "DISPATCH   :brief  :news  :feeds  :wire",
+    "DISPATCH   :brief  :news  :hn  :feeds  :wire",
     "SCIENCE    :science  :pubmed  :arxiv  :index",
     "DOCUMENTS  :paper  :doi  :oa  :pdf",
     "LIBRARY    :library  :archive  :learn",
@@ -2102,7 +2113,7 @@ async def send_picture_frame(writer,reader,jpeg,width,codec,size="full",deferred
     return False
 
 async def show_brief(conf,writer,reader,width,page_size):
-    entries=[("AI / AGI research",":news artificial general intelligence"),("AI impact / Singularity Index",":index"),("Frontier science",":feed https://www.sciencedaily.com/rss/top/science.xml"),("AI preprints",":feed https://rss.arxiv.org/rss/cs.AI"),("Space dispatch",":feed https://www.nasa.gov/news-release/feed/"),("Mathematics and physics",":feed https://www.quantamagazine.org/feed/"),("Market wire",None)]
+    entries=[("AI / AGI research",":news artificial general intelligence"),("AI impact / Singularity Index",":index"),("Frontier science",":feed https://www.sciencedaily.com/rss/top/science.xml"),("AI preprints",":feed https://rss.arxiv.org/rss/cs.AI"),("Space dispatch",":feed https://www.nasa.gov/news-release/feed/"),("Mathematics and physics",":feed https://www.quantamagazine.org/feed/"),("Hacker News",":hn"),("Market wire",None)]
     selected=0
     while True:
         selected=await select_option([x[0] for x in entries],writer,reader,page_size,"Research dispatch",initial_index=selected)
@@ -2121,6 +2132,7 @@ MORE_HELP={
     "index":"Use :index to browse Singularity Index. :index trends, hockey, flat, current, tokens or all opens the publisher CSV exports. :index <indicator> searches reviewed indicators. Data is reported as published; correlations do not prove causation.",
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
+    "hn":"Use :hn for the Hacker News front page; :hn new, :hn ask, :hn show, :hn best, :hn jobs, or :hn search topic. Enter opens the linked article; c opens the actual HN discussion. Enter in a thread opens links and comment subthreads. HN text is reader comments, not verified reporting.",
     "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches; :outages, :incidents, :disasters, :solar, :aurora. Excerpts do not imply access to entire articles.",
     "pictures":"At login select none, companion or capture with webp/jpeg/gif/pcx/robot36/cga. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio. WebP supports compact lossless charts and photographic compression.",
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally. Escape, Ctrl-C or :cancel discards any draft; publication requires final y confirmation.",
@@ -2446,13 +2458,15 @@ async def run_shell(reader, writer):
                         full=query if c==":web" else c+" "+query
                         history.add(":web "+query if c==":web" else full)
                         await browse_web(CONF,writer,reader,full,article_width,page_size)
+                elif c==":hn":
+                    await browse_web(CONF,writer,reader,cmd,article_width,page_size)
                 elif c==":feeds":
                     chosen=0
                     while True:
                         chosen=await select_option([label for label,_ in FEEDS],writer,reader,page_size,"Science and news feeds",initial_index=chosen)
                         if not isinstance(chosen,int):
                             break
-                        if await browse_web(CONF,writer,reader,FEEDS[chosen][1] if FEEDS[chosen][1].endswith("/asi/") else ":feed "+FEEDS[chosen][1],article_width,page_size):
+                        if await browse_web(CONF,writer,reader,":hn" if FEEDS[chosen][0]=="Hacker News" else FEEDS[chosen][1] if FEEDS[chosen][1].endswith("/asi/") else ":feed "+FEEDS[chosen][1],article_width,page_size):
                             break
                 elif c==":learn":
                     query=cmd.partition(" ")[2].strip()

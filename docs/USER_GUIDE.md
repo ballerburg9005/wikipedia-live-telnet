@@ -18,12 +18,16 @@ browser screen itself accepts keyboard input; click or tap it first.
 | `:news AGI` | Search reported developments |
 | `:brief` | Quick research and news dispatches |
 | `:feeds` | Browse the curated source index |
+| `:hn`, `:hn new`, `:hn ask`, `:hn show`, `:hn best`, `:hn jobs` | Hacker News lists |
+| `:hn search retrocomputing` | Search public Hacker News submissions |
 | `:feed URL` | Open RSS, Atom, JSON Feed or advertised publisher feed |
 | `:wire` | Network, research and observational dispatches |
 | `:outages` | Internet disruption measurements from IODA or configured Radar API |
 | `:incidents` | Cloudflare service incidents |
 | `:disasters` | GDACS or configured ReliefWeb reports |
 | `:solar`, `:aurora`, `:spacealerts` | NOAA and AuroraWatch UK observations/alerts |
+
+Hacker News is available both in the general search results and through its own `:hn` station. Enter opens the submitted URL, and c opens its HN discussion when available. Threads retain commenter names, reply depth, public timestamps and links; the text view is bounded, and selected comments can be opened as subthreads. If a submitted article cannot be opened, the terminal labels the discussion instead of claiming to have read the original. HN comments are user opinions, not independently verified reporting.
 
 The curated index includes Hacker News, METR, LifeArchitect, Quanta, Nature,
 EarthSky, Reclaim The Net, Steve Hsu, NASA and other sources. Search works

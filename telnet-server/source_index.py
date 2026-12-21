@@ -22,12 +22,12 @@ _lock=asyncio.Lock()
 async def indexed_sources():
     # Keep a bounded, shared cache; retry failed endpoints sooner.
     now=time.monotonic()
-    if all(now-_cache.get(u,(0,[]))[0]<600 for _,u in FEEDS) and now-_cache.get("life-pages",(0,[]))[0]<600:
+    if all(u in _cache and now-_cache[u][0]<600 for _,u in FEEDS) and "life-pages" in _cache and now-_cache["life-pages"][0]<600:
         return [s for _,items in _cache.values() for s in items]
     async with _lock:
         now=time.monotonic()
         async def feed(session,name,url):
-            if now-_cache.get(url,(0,[]))[0]<600:return
+            if url in _cache and now-_cache[url][0]<600:return
             try:
                 if name=="LifeArchitect":
                     from knowledge import parse_life_posts
@@ -36,14 +36,14 @@ async def indexed_sources():
                 else:
                     raw,_=await fetch(session,url)
                     items=parse_feed(raw,url,limit=35)
-                items=[s for s in items if name!="METR" or (urlsplit(s.url).hostname=="metr.org" and urlsplit(s.url).path.startswith("/blog/"))]
+                items=[s for s in items if name!="METR" or (urlsplit(s.url).hostname=="metr.org" and urlsplit(s.url).path.startswith(("/blog/","/notes/")))]
                 for s in items:s.publisher=name;s.priority=10
                 if items:_cache[url]=(now,items)
-                elif url not in _cache:_cache[url]=(now-480,[])
+                else:_cache[url]=(now-480,_cache.get(url,(0,[]))[1])
             except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):
-                if url not in _cache:_cache[url]=(now-480,[])
+                _cache[url]=(now-480,_cache.get(url,(0,[]))[1])
         async def life_pages(session):
-            if now-_cache.get("life-pages",(0,[]))[0]<600:return
+            if "life-pages" in _cache and now-_cache["life-pages"][0]<600:return
             try:
                 raw,final=await fetch(session,"https://lifearchitect.ai/asi/")
                 soup=BeautifulSoup(raw,"html.parser")
@@ -58,7 +58,7 @@ async def indexed_sources():
                     if len(items)>=70:break
                 _cache["life-pages"]=(now,items)
             except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,AttributeError):
-                if "life-pages" not in _cache:_cache["life-pages"]=(now-480,[])
+                _cache["life-pages"]=(now-480,_cache.get("life-pages",(0,[]))[1])
         async with web_session() as session:
             await asyncio.gather(*(feed(session,n,u) for n,u in FEEDS),life_pages(session))
     return [s for _,items in _cache.values() for s in items]
@@ -76,15 +76,17 @@ def parse_hn(raw):
     out=[]
     try: hits=json.loads(raw).get("hits",[])
     except (ValueError,AttributeError):return []
+    if not isinstance(hits,list):return []
     for h in hits[:30]:
+        if not isinstance(h,dict):continue
         title=h.get("title"); ident=str(h.get("objectID",""))
-        if not title or not ident.isdigit():continue
+        if not isinstance(title,str) or not title or not ident.isdigit():continue
         thread="https://news.ycombinator.com/item?id="+ident
         url=h.get("url") or thread
         try:validate_url(url)
         except (ValueError,TypeError):continue
-        try:date=format_datetime(datetime.fromtimestamp(h.get("created_at_i",0),timezone.utc))
-        except (ValueError,TypeError,OverflowError,OSError):date=""
-        excerpt=BeautifulSoup(h["story_text"],"html.parser").get_text(" ",strip=True) if h.get("story_text") else title
+        try:date=format_datetime(datetime.fromtimestamp(h["created_at_i"],timezone.utc))
+        except (ValueError,TypeError,OverflowError,OSError,KeyError):date=""
+        excerpt=BeautifulSoup(h["story_text"],"html.parser").get_text(" ",strip=True) if isinstance(h.get("story_text"),str) and h["story_text"] else title
         out.append(Source(title[:300],url,excerpt[:1500],links=[("Hacker News discussion",thread)],publisher=(urlsplit(url).hostname or "Hacker News") if url!=thread else "Hacker News",published=date,snippet_only=True,kind="feed",priority=2))
     return out

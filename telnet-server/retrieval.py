@@ -6,6 +6,7 @@ import json
 import re
 import socket
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
@@ -464,11 +465,29 @@ def parse_json_feed(raw, base="", limit=MAX_CANDIDATES):
         if len(result)>=limit:break
     return result
 
+def safe_feed_xml(raw):
+    """Reject actual DTD/entity declarations, not HTML inside RSS CDATA.
+
+    Preflight with Expat before incremental ElementTree parsing. A truncated
+    or malformed suffix may still contain complete earlier feed entries.
+    The parser rejects DTDs before processing any entity declarations.
+    """
+    parser=expat.ParserCreate()
+    def reject(*args):raise ValueError("Forbidden XML declaration")
+    parser.StartDoctypeDeclHandler=reject
+    parser.EntityDeclHandler=reject
+    parser.ExternalEntityRefHandler=reject
+    try:parser.Parse(raw,False)
+    except ValueError:return False
+    except expat.ExpatError:pass
+    return True
+
+
 def parse_feed(raw, base="", limit=MAX_CANDIDATES):
     """RSS 2, RSS 1 and Atom; retain complete items in bounded/truncated feeds."""
     if raw.lstrip().startswith("{"):
         return parse_json_feed(raw,base,limit)
-    if re.search(r"<!DOCTYPE|<!ENTITY", raw, re.I):
+    if not safe_feed_xml(raw):
         return []
     def local(tag):
         return tag.rsplit("}",1)[-1].lower()

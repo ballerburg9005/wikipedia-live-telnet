@@ -404,6 +404,9 @@ class ResearchService:
                     return await asyncio.wait_for(read_pdf(term),35)
                 if mode == "doi":
                     return await asyncio.wait_for(doi_lookup(term),18)
+                if mode == "hn":
+                    from hn_station import read_hn
+                    return await asyncio.wait_for(read_hn(term),18)
                 if mode == "feed":
                     return await asyncio.wait_for(read_feed(term), 18)
                 if mode == "news":

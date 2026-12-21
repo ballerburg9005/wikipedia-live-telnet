@@ -60,6 +60,13 @@ def valid_link(label, url):
 def route_query(query):
     """Recognize native databases and explicitly supported public record URLs."""
     q = query.strip()
+    from hn_station import hn_url
+    if m:=re.fullmatch(r":hn(?:\s+(.*))?",q,re.I):
+        return "hn",(m[1] or "").strip()
+    if target:=hn_url(q):
+        return "hn",target
+    if q.casefold().rstrip("/")=="news.ycombinator.com":
+        return "hn",""
     from singularity import is_dashboard
     if q.casefold().rstrip("/")=="singularity-index.org" or is_dashboard(q):
         return "singularity",""
@@ -432,8 +439,13 @@ async def open_fulltext(pmcid):
 def parse_life_posts(raw):
     """LifeArchitect publishes a public WP REST index; RSS may return 403."""
     result=[]
-    for row in json.loads(raw)[:25]:
+    try:rows=json.loads(raw)
+    except (ValueError,TypeError):return []
+    if not isinstance(rows,list):return []
+    for row in rows[:25]:
+        if not isinstance(row,dict):continue
         url=row.get("link","")
+        if not isinstance(url,str):continue
         if urlsplit(url).hostname!="lifearchitect.ai" or not valid_link("",url):continue
         title=plain((row.get("title") or {}).get("rendered"),300)
         if not title:continue
@@ -525,13 +537,30 @@ async def open_source(source):
     """Lazy publisher resolution with explicit alternate-coverage fallback."""
     if source.opened or source.kind=="paper" or not source.snippet_only:
         return source
+    from hn_station import thread_url,discussion_link,read_hn
     origin=source
+    if thread_url(origin.url):
+        records=await read_hn(origin.url)
+        if records:return records[0]
+        return replace(origin,opened=True,text="Hacker News discussion unavailable. Try the source URL again later.\n\n"+origin.text)
     source=replace(source,opened=True)
     async with web_session() as session:
         # Try the real source first, including ordinary public redirects.
-        result=await article_page(session,origin,origin.title)
+        discussion=discussion_link(origin)
+        result=await article_page(session,origin,None if discussion else origin.title)
         if result:
             return result
+        # A submitted HN URL may be blocked or have a different title
+        # from the real article. Preserve the actual discussion rather
+        # than inventing alternate coverage of the submitted headline.
+        if discussion:
+            records=await read_hn(discussion)
+            if records:
+                thread=records[0]
+                thread.text="Linked publisher page unavailable. Hacker News discussion follows.\n\n"+thread.text
+                if not any(u==origin.url for _,u in thread.links):
+                    thread.links.insert(0,("Open linked article",origin.url))
+                return thread
         source.links=[("Open original URL",origin.url)]+[(l,u) for l,u in source.links if u!=origin.url]
         from retrieval import section_url,section_candidates
         if section_url(origin.url):
