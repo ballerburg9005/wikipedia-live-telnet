@@ -41,6 +41,11 @@ mcopy -i boot.img KERNEL.SYS COMMAND.COM NICDUAL.COM ::
 printf 'FILES=12\r\nBUFFERS=8\r\nSHELL=COMMAND.COM /P=FDAUTO.BAT\r\n' > FDCONFIG.SYS
 printf '@ECHO OFF\r\nNICDUAL.COM /A\r\n' > FDAUTO.BAT
 mcopy -i boot.img FDCONFIG.SYS FDAUTO.BAT ::
-cp pcx86.js pcjs-license.txt bios.json font-1218.json boot.img terminus-license.txt "$out/"
+# A second boot disk invokes the actual DOS serial setup menu. The browser
+# sends the selected configuration as ordinary emulated keystrokes.
+cp boot.img boot-select.img
+printf '@ECHO OFF\r\nNICDUAL.COM\r\n' > FDAUTO.BAT
+mcopy -o -i boot-select.img FDAUTO.BAT ::
+cp pcx86.js pcjs-license.txt bios.json font-1218.json boot.img boot-select.img terminus-license.txt "$out/"
 cp "$root/docs/DUAL_PC_SOURCES.txt" "$out/sources.txt"
 printf 'Installed PCjs + BIOS + FreeDOS dual-display assets in %s\n' "$out"

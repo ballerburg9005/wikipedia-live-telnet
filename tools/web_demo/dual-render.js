@@ -11,16 +11,21 @@
   });
   function geometry(view,cols){
     const r=view.screen.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
-    const pad=Math.max(2,Math.round(Math.min(r.width,r.height)*dpr*.018));
-    const w=Math.max(1,Math.floor(r.width*dpr)-2*pad);
+    const pad=Math.max(2,Math.round(Math.min(r.width,r.height)*dpr*.012));
+    const displayW=Math.max(1,Math.floor(r.width*dpr)-2*pad);
     const available=Math.max(1,Math.floor(r.height*dpr)-2*pad);
-    const h=cols&&available>=25?Math.floor(available/25)*25:available;
-    const x=(Math.round(r.left*dpr+(r.width*dpr-w)/2)-r.left*dpr)/dpr;
-    const y=(Math.round(r.top*dpr+(r.height*dpr-h)/2)-r.top*dpr)/dpr;
-    const key=[w,h,x,y,dpr].join("/");
+    const displayH=cols&&available>=25?Math.floor(available/25)*25:available;
+    // Never discard any native glyph bit to squeeze an 80-column
+    // display into a smaller window. At narrow sizes the completed
+    // framebuffer is downsampled as a whole, not one glyph at a time.
+    const w=cols?Math.max(displayW,cols*8):displayW;
+    const h=cols?Math.max(displayH,25*(view.index===0?14:8)):displayH;
+    const x=(Math.round(r.left*dpr+(r.width*dpr-displayW)/2)-r.left*dpr)/dpr;
+    const y=(Math.round(r.top*dpr+(r.height*dpr-displayH)/2)-r.top*dpr)/dpr;
+    const key=[w,h,displayW,displayH,x,y,dpr].join("/");
     if(view.layout!==key){
       view.layout=key;view.target.width=w;view.target.height=h;
-      Object.assign(view.target.style,{left:x+"px",top:y+"px",width:w/dpr+"px",height:h/dpr+"px"});
+      Object.assign(view.target.style,{left:x+"px",top:y+"px",width:displayW/dpr+"px",height:displayH/dpr+"px",imageRendering:w!==displayW||h!==displayH?"auto":"pixelated"});
     }
     view.ctx.imageSmoothingEnabled=false;
     return {w,h};

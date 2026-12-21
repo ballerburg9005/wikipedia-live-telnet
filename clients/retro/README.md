@@ -239,12 +239,12 @@ No VGA, Hercules graphics, or 386 instructions needed.
 a 4.77 MHz 8088, separate MDA+CGA, 8250 COM1, 512 KB RAM, floppy, and Hayes
 command modem. It boots FreeDOS/GLaBIOS and executes this very COM file.
 Dial `ATDT5550100` (fictional local number; the fixed gateway connects only
-to the NIC) or click Dial NIC. The emulator and gateway both use 9600 bps
+to the NIC) or click Dial NIC. The emulator and gateway both use the selected rate (300, 1200, 2400, 4800 or 9600 bps; default 9600)
 8N1. The emulator has a buffered serial implementation, so this is not a
 claim that an unbuffered physical 8250 at 9600 works reliably. There is
 no actual telephone charge or PSTN connection. The two emulated adapters load real character-generator ROM data: a matched Terminus-derived set (8x14 MDA and derived 8x8 CGA) or VileR's period IBM MDA/CGA reconstructions. The two cabinets have equal 4:3 viewing areas; the framebuffer presentation preserves crisp character cells and scanlines are optional. The IBM PC 5150 launched in 1981; the 9600 bps V.32 telephone modem standard dates to 1984. NICDUAL.COM is a modern executable developed specifically for the NIC, not an archived DOS application.
 
-All graphics on the PC laboratory traverse the UART and are decoded by NICDUAL.COM into actual CGA video memory. No browser-side WebP overlay or alternate graphics receiver is used. WebP remains available in the regular web terminal. No updated DOS binary is needed for full-resolution C1 frames.
+All graphics on the PC laboratory traverse the UART and are decoded by NICDUAL.COM into actual CGA video memory. Rate selection reboots the guest and enters its native COM port configuration menu; the guest itself sets the UART divisor. No browser-side WebP overlay or alternate graphics receiver is used. WebP remains available in the regular web terminal. No updated DOS binary is needed for full-resolution C1 frames.
 
 C1 wire: `BEGIN RNET-CGA length sha256`, Base64, `END RNET-CGA`. Payload
 starts with ASCII C1, scale 1/2/4, compression flag 0 raw or 1 PackBits-like,

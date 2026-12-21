@@ -166,7 +166,7 @@ class Demo:
         if name=="dual.html" and request.query:raise web.HTTPBadRequest(text="Use /dual without emulator overrides.")
         if name in ("dual.html","dual.js","dual.css","dual-font.js","dual-render.js"):
             path=ASSETS/name
-        elif name in ("pcx86.js","bios.json","font.json","font-1218.json","font-clean-1219.json","font-period-1219.json","oldschool-license.txt","boot.img","pcjs-license.txt","terminus-license.txt","sources.txt"):
+        elif name in ("pcx86.js","bios.json","font.json","font-1218.json","font-clean-1219.json","font-period-1219.json","oldschool-license.txt","boot.img","boot-select.img","pcjs-license.txt","terminus-license.txt","sources.txt"):
             path=ASSETS/"dual_assets"/name
         else:
             raise web.HTTPNotFound()
@@ -187,9 +187,12 @@ class Demo:
         if self.active>=MAX_SESSIONS or self.clients[key]>=MAX_PER_IP:
             raise web.HTTPTooManyRequests(text="NIC busy")
         codec=request.query.get("picture","cga")
-        if codec != "cga" or set(request.query)-{"picture"}:
+        if codec != "cga" or set(request.query)-{"picture","baud"}:
             raise web.HTTPBadRequest(text="Unsupported graphics mode.")
-        baud=9600
+        selected=request.query.get("baud","9600")
+        if selected not in ("300","1200","2400","4800","9600"):
+            raise web.HTTPBadRequest(text="Unsupported modem speed.")
+        baud=int(selected)
         ws=web.WebSocketResponse(max_msg_size=MAX_INPUT,heartbeat=25,receive_timeout=IDLE_TIME)
         self.active+=1;self.clients[key]+=1
         writer=None;tasks=[]

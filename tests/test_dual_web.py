@@ -34,7 +34,9 @@ class DualWeb(unittest.IsolatedAsyncioTestCase):
                 for invalid in ("bad","webp"):
                     bad=await client.get("/dual-ws?picture="+invalid,headers={"Origin":"http://test.local"})
                     self.assertEqual(bad.status,400)
-                async with client.ws_connect("/dual-ws?picture="+codec,headers={"Origin":"http://test.local"}) as ws:
+                bad=await client.get("/dual-ws?baud=0",headers={"Origin":"http://test.local"})
+                self.assertEqual(bad.status,400)
+                async with client.ws_connect("/dual-ws?baud=9600&picture="+codec,headers={"Origin":"http://test.local"}) as ws:
                     text=b"";answered=False
                     while True:
                         msg=await asyncio.wait_for(ws.receive(),5)
