@@ -155,7 +155,7 @@ class Demo:
         if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js", "sw.js", "manifest.webmanifest", "nic.svg", "nic-192.png", "nic-512.png"):
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS / name, headers={
-            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.18" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
+            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.19" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -164,9 +164,9 @@ class Demo:
     async def dual_assets(self, request):
         name=request.match_info.get("asset","dual.html")
         if name=="dual.html" and request.query:raise web.HTTPBadRequest(text="Use /dual without emulator overrides.")
-        if name in ("dual.html","dual.js","dual.css"):
+        if name in ("dual.html","dual.js","dual.css","dual-font.js","dual-render.js"):
             path=ASSETS/name
-        elif name in ("pcx86.js","bios.json","font.json","font-1218.json","boot.img","pcjs-license.txt","terminus-license.txt","sources.txt"):
+        elif name in ("pcx86.js","bios.json","font.json","font-1218.json","font-clean-1219.json","font-period-1219.json","oldschool-license.txt","boot.img","pcjs-license.txt","terminus-license.txt","sources.txt"):
             path=ASSETS/"dual_assets"/name
         else:
             raise web.HTTPNotFound()
@@ -180,18 +180,15 @@ class Demo:
         })
 
     async def dual_socket(self, request):
-        """Native CGA via UART, or opt-in high-color browser receiver.
-        Both modes clock the printable frame over the same 9600 bps line."""
+        """Native CGA via UART: all picture decoding happens inside DOS."""
         if request.headers.get("Origin") not in self.origins:
             raise web.HTTPForbidden(text="Open the NIC DOS laboratory.")
         key=client_key(request)
         if self.active>=MAX_SESSIONS or self.clients[key]>=MAX_PER_IP:
             raise web.HTTPTooManyRequests(text="NIC busy")
         codec=request.query.get("picture","cga")
-        if codec not in ("cga","webp") or set(request.query)-{"picture"}:
+        if codec != "cga" or set(request.query)-{"picture"}:
             raise web.HTTPBadRequest(text="Unsupported graphics mode.")
-        enhanced=codec=="webp"
-        frames=FrameFilter(typed=True,notice=b"",drop_invalid=True,announce=True) if enhanced else None
         baud=9600
         ws=web.WebSocketResponse(max_msg_size=MAX_INPUT,heartbeat=25,receive_timeout=IDLE_TIME)
         self.active+=1;self.clients[key]+=1
@@ -199,7 +196,7 @@ class Demo:
         try:
             await ws.prepare(request)
             reader,writer=await asyncio.wait_for(telnetlib3.open_connection(
-                "127.0.0.1",self.upstream_port,encoding=False,term="ANSI-NIC-DOS-HD" if enhanced else "ANSI-NIC-DOS",
+                "127.0.0.1",self.upstream_port,encoding=False,term="ANSI-NIC-DOS",
                 cols=80,rows=25,connect_minwait=.1,connect_maxwait=2),10)
             setup=Setup(80,25,codec)
             last_input=time.monotonic()
@@ -225,21 +222,7 @@ class Demo:
                     if command:
                         writer.write(command);await writer.drain()
                     async for part in paced_chunks(chunk,baud):
-                        if not enhanced:
-                            await ws.send_bytes(part)
-                            continue
-                        for kind,value in frames.feed_events(part):
-                            if kind=="text":await ws.send_bytes(value)
-                            elif kind=="picture_start":
-                                tag,length=value
-                                await ws.send_json({"type":"picture_start","tag":tag,"bytes":length})
-                            elif kind=="picture":
-                                fmt,picture=value
-                                if fmt in ("webp","jpeg","gif"):
-                                    await ws.send_json({"type":"picture","codec":fmt})
-                                    await ws.send_bytes(picture)
-                                else:await ws.send_json({"type":"picture_error"})
-                            elif kind=="picture_error":await ws.send_json({"type":"picture_error"})
+                        await ws.send_bytes(part)
             tasks=[asyncio.create_task(up()),asyncio.create_task(down())]
             done,_=await asyncio.wait(tasks,timeout=SESSION_TIME,return_when=asyncio.FIRST_COMPLETED)
             for task in done:task.result()

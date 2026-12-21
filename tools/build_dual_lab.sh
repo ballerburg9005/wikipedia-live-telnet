@@ -24,6 +24,8 @@ fetch https://deb.debian.org/debian/pool/main/x/xfonts-terminus/xfonts-terminus_
 tar xzf terminus.tar.gz xfonts-terminus-4.48.orig/ter-u14n.bdf xfonts-terminus-4.48.orig/OFL.TXT
 python3 "$root/tools/build_dual_font.py" font.h xfonts-terminus-4.48.orig/ter-u14n.bdf font-1218.json
 cp xfonts-terminus-4.48.orig/OFL.TXT terminus-license.txt
+fetch https://int10h.org/oldschool-pc-fonts/download/oldschool_pc_font_pack_v2.2_win.zip fontpack.zip ec0aad90d3eed2d468009bd0b9baa89f8ff5e68c3d1346db7de8528ec2fa2933
+python3 "$root/tools/build_period_fonts.py" fontpack.zip xfonts-terminus-4.48.orig/ter-u14n.bdf "$out"
 python3 - <<'PY'
 import json,pathlib
 pathlib.Path('bios.json').write_text(json.dumps({'bytes':list(pathlib.Path('bios.rom').read_bytes())},separators=(',',':')))

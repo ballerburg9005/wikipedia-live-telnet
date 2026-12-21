@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.18 — Network Information Center**
+**WIKI TELNET NIC 1.2.19 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -197,4 +197,4 @@ screen dimensions, character set, command and last visible line.
 GPLv3. Contributions welcome.
 
 
-**Dual-display PC laboratory:** [boot PC-88, an emulated IBM PC 5150 with MDA+CGA and FreeDOS](https://telnet.wiki.gd/dual) or [download NICDUAL.COM](clients/retro/bin/NICDUAL.COM). Native CGA is decoded on the emulated 8088; choose enhanced WebP before dialing for higher-color browser reception at 9600 bps. The latter requires a modern receiver and is not an original CGA display mode. Toggle CRT scanlines independently.
+**Dual-display PC laboratory:** [boot PC-88, an emulated IBM PC 5150 with MDA+CGA and FreeDOS](https://telnet.wiki.gd/dual) or [download NICDUAL.COM](clients/retro/bin/NICDUAL.COM). All images traverse the emulated serial adapter at 9600 bps and are decoded by the real-mode DOS client into CGA video memory. Choose matched Terminus-derived character ROMs or period IBM MDA/CGA glyph reconstructions before dialing. Toggle CRT scanlines independently. WebP is available on the separate regular browser terminal, not the DOS laboratory.

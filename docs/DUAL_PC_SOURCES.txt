@@ -33,3 +33,15 @@ No archived proprietary IBM BIOS, DOS, or font ROM is required.
 NIC native client and web wrapper:
 https://github.com/ballerburg9005/wikipedia-live-telnet
 Build the local floppy and assets: sh tools/build_dual_lab.sh
+
+Selectable character ROMs (1.2.19):
+  font-clean-1219.json: SIL OFL 1.1, Terminus-derived MDA 8x14 (hardware
+  adds ninth column) and 8x8 CGA glyphs adapted from the same font.
+  font-period-1219.json: VileR / Ultimate Oldschool PC Font Pack v2.2
+  (CC BY-SA 4.0); IBM MDA 9x14 and CGA 8x8 CP437 reconstructions,
+  extracted from Bm437_IBM_MDA.FON and Bm437_IBM_CGA.FON into PCjs
+  character ROM banks; no original proprietary ROM dumps.
+  https://int10h.org/oldschool-pc-fonts/
+  https://int10h.org/oldschool-pc-fonts/download/oldschool_pc_font_pack_v2.2_win.zip
+  SHA256 ec0aad90d3eed2d468009bd0b9baa89f8ff5e68c3d1346db7de8528ec2fa2933
+  See oldschool-license.txt and terminus-license.txt.

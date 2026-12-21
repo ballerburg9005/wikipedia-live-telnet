@@ -2,6 +2,10 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.19 — authentic dual-display PC laboratory
+- Identical 4:3 cabinets, small margins, crisp device-pixel-aligned character cells, and selectable matched or period character-generator ROMs.
+- Removed the browser-decoded WebP alternate receiver from PC-88. All pictures pass through the emulated 9600 bps COM1 and DOS CGA decoder. WebP remains available on the regular web terminal.
+
 ## 1.2.18 — compact results and clearer dual displays
 
 - Search and science lists reserve a right-hand date column (MM/YY, /p for papers; year only when that is all the index supplies). Unknown dates stay blank.

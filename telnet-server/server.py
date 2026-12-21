@@ -371,8 +371,8 @@ async def configure_terminal(writer, reader, conf):
         choice=("off","jpeg")
     writer.picture_mode,writer.picture_codec=choice
     term_name=str(writer.get_extra_info("TERM", "")).upper()
-    writer.inline_pictures=term_name in ("ANSI-NIC-WEB","ANSI-NIC-WEB-LOW","ANSI-NIC-DOS","ANSI-NIC-DOS-HD")
-    writer.hd_pictures=term_name in ("ANSI-NIC-WEB-LOW","ANSI-NIC-DOS-HD")
+    writer.inline_pictures=term_name in ("ANSI-NIC-WEB","ANSI-NIC-WEB-LOW","ANSI-NIC-DOS")
+    writer.hd_pictures=term_name=="ANSI-NIC-WEB-LOW"
     writer.write(picture_status(writer)+"\r\n")
     writer.write("\r\nCommands: :help :morehelp :web :ai :term :quit\r\n")
     writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n\r\n")
