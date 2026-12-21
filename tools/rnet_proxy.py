@@ -18,13 +18,15 @@ class FrameFilter:
     Keep at most a marker suffix during regular traffic. An incomplete or
     oversized frame is released rather than swallowing the terminal forever.
     """
-    def __init__(self,typed=False,notice=b'[Picture received on companion display]',drop_invalid=False):
+    def __init__(self,typed=False,notice=b'[Picture received on companion display]',drop_invalid=False,announce=False):
         self.pending=b''
         self.in_frame=False
         self.typed=typed
         self.notice=notice
         self.drop_invalid=drop_invalid
         self.drop_tag=None
+        self.announce=announce
+        self.frame_announced=False
 
     def feed_events(self,data):
         """Return text and verified frames in original wire order."""
@@ -34,6 +36,8 @@ class FrameFilter:
         def output(value):
             if value: events.append(('text',value))
         def invalid(value):
+            if self.frame_announced:events.append(('picture_error',None))
+            self.frame_announced=False
             output(b'[Invalid picture dropped]' if self.drop_invalid else value)
         while self.pending:
             if self.drop_tag:
@@ -65,9 +69,12 @@ class FrameFilter:
                 output(self.pending[:start]);self.pending=self.pending[start:];self.in_frame=True
             newline=self.pending.find(b'\n')
             if newline<0 and len(self.pending)<=110:break
-            header=re.fullmatch(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1) [0-9]{1,5} [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
+            header=re.fullmatch(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1) ([0-9]{1,5}) [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
             if not header:
                 output(self.pending[:len(prefix)]);self.pending=self.pending[len(prefix):];self.in_frame=False;continue
+            if self.announce and not self.frame_announced and 4<=int(header[2])<=48000:
+                events.append(('picture_start',(header[1].decode('ascii'),int(header[2]))))
+                self.frame_announced=True
             end_marker=b'END RNET-'+header[1]
             end=self.pending.find(end_marker,newline)
             restart=self.pending.find(prefix,newline)
@@ -88,6 +95,7 @@ class FrameFilter:
             try:codec,picture=decode_frame_packet(frame)
             except ValueError:
                 invalid(frame);continue
+            self.frame_announced=False
             if not self.typed and codec!='jpeg':
                 # The simple local legacy monitor accepts JPEG only.
                 output(frame);continue
@@ -102,6 +110,7 @@ class FrameFilter:
     def flush(self):
         pending,self.pending=self.pending,b''
         self.in_frame=False
+        self.frame_announced=False
         if self.drop_tag:
             self.drop_tag=None
             return b''

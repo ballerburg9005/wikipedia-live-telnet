@@ -2,6 +2,11 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.16 — native serial clients and receive indication
+
+- Add self-contained compiled DOS, Intel 8080 CP/M, Apple II/IIe, Atari, Commodore 128/SwiftLink/Plus/4 and Oric Atmos serial terminal variants. Original C64 and Z80 clients retained; on 6502 targets the legacy wire decoder uses numeric ASCII constants independent of PETSCII/ATASCII charmaps.
+- Graphics terminal shows receiving as soon as the frame header arrives, before decoding; corrupt and incomplete frames clear receive status.
+
 ## 1.2.15 — adaptive WebP color graphics
 
 - Low data defaults to WebP: lossless generated graphics when they fit the same byte budgets, lossy compression for photographs and large frames. JPEG remains selectable; native retro modes and SSTV are unchanged.

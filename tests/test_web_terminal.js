@@ -233,3 +233,18 @@ test("low-data profile defaults to WebP and keeps retro SSTV selectable; no fake
   assert.equal(ctx.codecSelect.value,"robot36");assert.equal(ctx.baud.value,"9600");
   assert.match(css,/\.receiver:not\(\.retro-graphics\) \.picture-display::after\{display:none\}/);
 });
+
+test("graphics boot screen reports receiving immediately, then failure if invalid",()=>{
+  const fs=require("node:fs"),vm=require("node:vm");
+  const js=fs.readFileSync(path.join(__dirname,"../tools/web_demo/app.js"),"utf8");
+  const prompt={textContent:"RX> AWAITING FRAME"},light={classList:{add(){},remove(){}}},bytes={textContent:"0 BYTES"};
+  const ctx=vm.createContext({codecSelect:{value:"webp"},pictureReceiving:false,$(id){return id==="rx-prompt"?prompt:light},bytes});
+  vm.runInContext(js.slice(js.indexOf("function pictureStart("),js.indexOf("function startVoice(")),ctx);
+  ctx.pictureStart({tag:"WEBP",bytes:7000});
+  assert.equal(prompt.textContent,"RX> RECEIVING WEBP");
+  assert.match(bytes.textContent,/RECEIVING/);
+  assert.equal(ctx.pictureReceiving,true);
+  ctx.pictureError();
+  assert.equal(prompt.textContent,"RX> FRAME ERROR");
+  assert.equal(ctx.pictureReceiving,false);
+});

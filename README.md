@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.15 — Network Information Center**
+**WIKI TELNET NIC 1.2.16 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -15,14 +15,17 @@ it was built for: display characters.
 | Raw Telnet | `telnet telnet.wiki.gd 23` (alternative: `telnet telnet.wiki.gd 10023`) |
 | SIP audio laboratory | `telnet.wiki.gd:5068` (UDP, credentials required; [setup](tools/sip/README.md)) |
 
-### 8-bit serial clients
+### Native serial clients (8080, Z80, 6502 and 8086)
 
-Download [Z80 CP/M NIC.COM](clients/retro/bin/NIC.COM) or
-[C64 NIC64.PRG](clients/retro/bin/NIC64.PRG). Both understand the new
-`companion mono` picture mode; the C64 displays on its VIC-II bitmap and
-CP/M saves portable bitmaps. [Hardware settings, two-port relay and build guide](clients/retro/README.md).
-The native clients are experimental and require a compatible serial
-adapter/modem or the provided serial-to-Telnet relay.
+[Download all compiled clients and read the hardware guide](clients/retro/README.md).
+The native lineup includes CP/M (8080 and Z80), DOS (8086/8088), C64,
+C128, Plus/4, Apple II/IIe, Atari 8-bit and Oric Atmos. The original C64
+client displays bitmaps directly; compatible builds can save the optional
+legacy packed bitmap as a PBM file. Text-only machines can use a separate
+SSTV or digital graphics terminal via the serial relay.
+None of these binaries requires a vintage TCP stack; they require a
+compatible serial adapter/modem or the provided serial-to-Telnet relay.
+They are experimental hardware builds.
 
 ### AI indicators
 

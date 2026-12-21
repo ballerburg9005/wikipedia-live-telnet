@@ -8,6 +8,7 @@ const terminal = $("terminal"), output = $("screen"), cursor = $("cursor");
 const keyboard = $("terminal-keyboard"), status = $("status"), lamp = $("lamp");
 const image = $("picture"), waiting = $("no-picture"), bytes = $("bytes");
 const codecSelect=$("codec"), receiver=document.querySelector(".receiver"), scan=$("scan"), volume=$("volume"), baud=$("baud");
+let pictureReceiving=false;
 let frameCodec="jpeg", generation=0, audioContext=null, gain=null, voice=null, voiceBusy=false, voiceUnlock=0;
 const audioSources=new Set();
 let pendingTerminal="",localTimer=0,pendingLocal=false;
@@ -53,7 +54,7 @@ volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value
 let socket = null, imageURL = null, count = 0, paintPending = false;
 updateProfile();
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.15\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.16\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -89,6 +90,7 @@ function inputEnabled(active){
 }
 function setStatus(text, mode = "") { status.textContent = text; lamp.className = "lamp " + mode; }
 function resetImage() {
+  pictureReceiving=false;
   if($("picture-viewer").open)$("picture-viewer").close();
   generation++; stopAudio(); scan.hidden=true;$("save-image").disabled=true;
   if (imageURL) URL.revokeObjectURL(imageURL);
@@ -103,7 +105,22 @@ function edgeColor(img){
   const rgb=[0,1,2].map(n=>Math.round((a[n]+a[n+4]+a[n+8]+a[n+12])/4));
   return "rgb("+rgb.join(",")+")";
 }
+function pictureStart(data){
+  if(codecSelect.value==="none")return;
+  pictureReceiving=true;
+  const tag=String(data.tag),length=Number(data.bytes);
+  $("rx-prompt").textContent="RX> RECEIVING "+tag;
+  bytes.textContent="RECEIVING "+(Number.isFinite(length)?length.toLocaleString("en-US")+" B":"FRAME");
+  $("picture-lamp").classList.add("on");
+}
+function pictureError(){
+  pictureReceiving=false;
+  $("rx-prompt").textContent="RX> FRAME ERROR";
+  bytes.textContent="FRAME INCOMPLETE / INVALID";
+  $("picture-lamp").classList.remove("on");
+}
 function startVoice(data){
+  pictureReceiving=false;
   generation++;stopAudio();$("save-image").disabled=true;
   voiceBusy=true;inputEnabled(false);
   setStatus(data.local?"SSTV / local scan - text paused":"SSTV / receiving picture - text paused","online");
@@ -204,6 +221,7 @@ async function received(blob,codec) {
   if(codecSelect.value==="none"||codec==="robot36"||blob.size<4||blob.size>48000)return;
   const gen=++generation;stopAudio();
   let display=blob;
+  $("rx-prompt").textContent="RX> DECODING FRAME";
   try{
     if(codec==="pcx"||codec==="mono"){
       const raw=new Uint8Array(await blob.arrayBuffer());
@@ -218,14 +236,15 @@ async function received(blob,codec) {
     imageURL=URL.createObjectURL(display);
     image.onload=()=>{
       if(gen!==generation)return;
+      pictureReceiving=false; $("rx-prompt").textContent="RX> FRAME COMPLETE";
       count++;const label="#"+count+" · "+image.naturalWidth+"×"+image.naturalHeight+" · "+blob.size.toLocaleString("en-US")+" B";
       bytes.textContent=label;
       $("picture-lamp").classList.add("on");
       scan.hidden=true;image.hidden=false;waiting.hidden=true;image.style.backgroundColor=edgeColor(image);$("save-image").disabled=false;
     };
-    image.onerror=()=>{if(gen===generation)bytes.textContent="FRAME DECODE FAILED";};
+    image.onerror=()=>{if(gen===generation)pictureError();};
     image.src=imageURL;
-  }catch(_){bytes.textContent="FRAME INVALID";}
+  }catch(_){pictureError();}
 }
 function enlargePicture(){
   if(image.hidden||!image.complete||!image.naturalWidth)return;
@@ -255,7 +274,9 @@ function handleControl(data){
     if(data.type==="resumed"){
       setStatus("Link restored / session continued","online");inputEnabled(!voiceBusy);if(!voiceBusy)focusKeyboard();
     }
-  }else if(data.type==="picture")frameCodec=data.codec;
+  }else if(data.type==="picture_start")pictureStart(data);
+  else if(data.type==="picture_error")pictureError();
+  else if(data.type==="picture")frameCodec=data.codec;
   else if(data.type==="sstv_start")startVoice(data);
   else if(data.type==="local_sstv"){startVoice({...data,local:true});pendingLocal=true;}
   else if(data.type==="sstv_end")finishVoice(data.ok);
@@ -273,6 +294,7 @@ function handlePicture(buffer){
   else received(new Blob([buffer]),frameCodec);
 }
 function endSession(message){
+  if(pictureReceiving)pictureError();
   if(retryTimer)clearTimeout(retryTimer);retryTimer=0;
   if(ackTimer)clearTimeout(ackTimer);ackTimer=0;
   socket=null;sessionToken="";resuming=false;retryUntil=0;

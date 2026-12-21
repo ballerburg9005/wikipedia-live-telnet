@@ -42,6 +42,23 @@ class WebPTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 decode_frame_packet("\r\n".join(frame_lines(invalid,codec="webp")).encode())
 
+    def test_receive_start_once_and_failure(self):
+        payload=encode_webp(self.image,48000,graphics=True)
+        raw=frame_wire("webp",payload)
+        header,body=raw.split(b"\r\n",1)
+        f=FrameFilter(typed=True,announce=True,drop_invalid=True)
+        self.assertEqual(f.feed_events(header[:12]),[])
+        self.assertEqual(f.feed_events(header[12:]+b"\r\n"),[("picture_start",("WEBP",len(payload)))])
+        self.assertEqual(f.feed_events(body[:20]),[])
+        tail=f.feed_events(body[20:])
+        self.assertIn(("picture",( "webp",payload)),tail)
+        self.assertFalse(f.frame_announced)
+        corrupted=raw.replace(header.split()[-1],b"0"*64,1)
+        events=f.feed_events(corrupted)
+        self.assertIn(("picture_start",("WEBP",len(payload))),events)
+        self.assertIn(("picture_error",None),events)
+        self.assertFalse(f.frame_announced)
+
     async def test_source_resolution_and_reencoding(self):
         for kind,budget,dimensions in [("image-tiny-webp",3000,(80,60)),("image-web-webp",20000,(320,240)),("image-web-huge-webp",48000,(640,480))]:
             data=await run_worker(self.raw.getvalue(),kind)

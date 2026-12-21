@@ -1,14 +1,26 @@
-# NIC 8-bit terminal clients (1.2.7)
+# NIC native serial terminal clients
 
-Two experimental native applications, with no network, JPEG or SSTV decoder
-required on the old CPU. They receive text and a packed monochrome bitmap over
-a serial connection. No TCP stack is included; use a Telnet-aware Wi-Fi modem,
+Experimental native applications for 8-bit and 16-bit systems. No network, JPEG
+or SSTV decoder is required on the old CPU. All receive ASCII text; selected
+clients also receive the legacy packed monochrome bitmap over a serial connection. No TCP stack is included; use a Telnet-aware Wi-Fi modem,
 serial-to-Telnet bridge or an actual modem connected to a suitable gateway.
 
 | File | System | Graphics destination |
 | --- | --- | --- |
 | [NIC.COM](bin/NIC.COM) | Z80 / CP/M 2.2 (TPA through at least 5300h) | numbered PBM files written to the current drive |
 | [NIC64.PRG](bin/NIC64.PRG) | Commodore 64 | VIC-II 320×200 high-resolution bitmap; F1 returns to the text screen |
+
+| [NIC8080.COM](bin/NIC8080.COM) | Intel 8080 / CP/M | Text; independent graphics receiver |
+| [NICDOS.COM](bin/NICDOS.COM) | 8086/8088 IBM-compatible DOS | Text; independent graphics receiver |
+| [NIC64SL.PRG](bin/NIC64SL.PRG) | C64 with SwiftLink | PBM disk capture |
+| [NIC128.PRG](bin/NIC128.PRG) | C128 with SwiftLink | PBM disk capture |
+| [NIC12880.PRG](bin/NIC12880.PRG) | C128, 80-column VDC, SwiftLink | PBM disk capture |
+| [NICPLUS4.PRG](bin/NICPLUS4.PRG) | Commodore Plus/4 | PBM disk capture |
+| [NICAPPLE.AS](bin/NICAPPLE.AS) | Apple II / II+ / compatible II series | PBM disk capture |
+| [NICIIE.AS](bin/NICIIE.AS) | Enhanced Apple IIe | PBM disk capture |
+| [NICATARI.XEX](bin/NICATARI.XEX) | Atari 8-bit, standard R: driver | PBM disk capture |
+| [NICATARIX.XEX](bin/NICATARIX.XEX) | Atari XL/XE, XL R: driver | PBM disk capture |
+| [NICATMOS.TAP](bin/NICATMOS.TAP) | Oric Atmos with ACIA | Text; independent graphics receiver |
 
 [SHA-256 checksums](bin/SHA256SUMS). Source and reproducible build recipe below.
 
@@ -24,9 +36,11 @@ serial-to-Telnet bridge or an actual modem connected to a suitable gateway.
 3. If using a Wi-Fi modem, dial the server as documented by the modem, e.g.
    `ATDTtelnet.wiki.gd:23` on a Telnet-aware modem. With the serial bridge
    below the server connects automatically.
-4. Choose the actual dimensions, `dumb` terminal, `ASCII`, and
-   **`companion mono`** at the picture prompt (or type
-   `:pictures companion mono` later).
+4. Choose the actual dimensions, `dumb` terminal, `ASCII`, and graphics
+   **none** for text-only use. For the legacy bitmap-capable clients explicitly
+   enter `companion mono` (or `:pictures companion mono` later). This is
+   a compatibility mode for the old binaries, not the recommended web codec.
+   With an independent receiver choose the receiver's supported format instead.
 5. Open an article; press `i` and select an image, then `t` (tiny),
    `f` (full) or `g` (huge). Market charts and PDF pages use the same channel.
 
@@ -35,6 +49,45 @@ The C64 client retains the latest verified picture in memory; toggle it with F1.
 CP/M uses Ctrl-] then S to save the latest verified image, C to configure
 again, Q to quit; any other key resumes. On C64 F3 exits; cursor keys send
 j/k/h/l. Press Enter for ordinary text entry.
+
+### Additional hardware builds
+
+- **DOS:** run `NICDOS.COM`; select BIOS COM1–4, 300–19200 baud, 8N1, and
+  optional CTS for transmit. No automatic receive flow control; start slow
+  on a real PC/XT, especially with an unbuffered 8250. Ctrl-X or Escape opens
+  the local menu; B sends Escape to the remote session, Q exits. The UART
+  configuration is restored on exit.
+- **8080 CP/M:** run `NIC8080.COM` on an actual 8080 or compatible Z80.
+  Initialize the UART externally first; enter data/status port addresses,
+  RX/TX ready masks and inversion masks as two-digit hex (see examples below).
+  Ctrl-X/Escape, then B, sends Escape; Q exits.
+- **C64 SwiftLink / C128:** use `LOAD "NIC64SL.PRG",8,1` or the matching
+  128 filename, then `RUN`. Use the cc65-supported SwiftLink hardware and
+  wired RTS/CTS. The C128 80-column binary switches to the VDC display;
+  have the proper monitor connected. The original C64 binary remains the
+  choice for its built-in VIC-II bitmap viewer or user-port serial adapter.
+- **Plus/4:** load the PRG and run. Use the Plus/4 serial interface with
+  suitable level conversion and RTS/CTS; this is not a C16 user-port build.
+- **Apple II:** these are AppleSingle files, not raw binaries. Import with
+  an AppleSingle-aware ProDOS disk-image tool, e.g.
+  [AppleCommander](https://applecommander.github.io/), then BRUN the imported
+  binary. Use an SSC-compatible interface; choose its slot (//c port is
+  slot 2), and optional RTS/CTS. Use the enhanced build only on compatible
+  hardware.
+- **Atari:** load the XEX from a compatible DOS with the appropriate R:
+  handler already installed (e.g. Atari 850 interface). Try the standard
+  build first; the XL/XE-specific variant uses the XL serial driver.
+- **Oric:** load the TAP on an Atmos with a supported ACIA adapter, using
+  the normal tape loader (`CLOAD""`, then `RUN` if needed). Text only.
+
+The new cc65 variants use embedded serial drivers, with no separate .ser
+file. They offer 300–9600 baud; actual supported rates depend on the driver
+and hardware. Except on Apple II, they require hardware flow control:
+enable RTS/CTS on both endpoints. Ctrl-X or Escape opens the local menu;
+S saves the latest verified bitmap to a numbered PBM on disk and exits
+(Oric is text-only); Q exits. Navigate using h/j/k/l, particularly where
+cursor keys are not available. These builds do not implement a native SSTV
+demodulator; use a separate audio receiver or the gateway below.
 
 ### CP/M serial configuration
 
@@ -82,7 +135,7 @@ Connect the text terminal to one adapter and an image-capable machine (running
 one of the clients above) to the second. Configure appropriate levels and
 independent serial speeds on both. The second machine waits in the terminal
 client; it does not need to log in. The relay verifies the frame and sends it
-only over the second port. The text machine stays on the article.
+only over the second port. The text machine stays on the article. Text-only recipients can use a separate image-capable machine or smartphone decoder.
 
 ```sh
 python3 -m pip install telnetlib3 pyserial
@@ -141,15 +194,20 @@ uncompressed audio or a JPEG decoder to the 8-bit CPU.
 
 ## Build and verification
 
-On Debian: install `cc65 sdcc make gcc python3 libz80ex-dev` and run
-`make clean && make test && make all` in this directory.
+On Debian: install `cc65 sdcc nasm make gcc python3 libz80ex-dev` and run
+`make clean && make test && make checksums` in this directory. For the DOS
+CPU test also install `python3-unicorn` and run `make test-dos`.
 
 - Shared C decoder: native host and actual 6502 instruction simulation
   (sim65), including all three sizes, corrupt CRC and frame recovery.
 - Actual SDCC-produced CP/M COM: Z80Ex executes it with modelled raw serial
   ports and CP/M BDOS, configures the UART, verifies an incoming image and
   checks every byte of the PBM disk records.
-- C64 PRG compiles with cc65. The real KERNAL RS232, cartridge timing,
+- The 8080-subset binary executes in Z80Ex with modelled raw serial ports
+  and BDOS; the DOS binary executes in Unicorn x86 real mode with modelled
+  BIOS and UART (transmit, receive, configuration and restore).
+- All native cc65 platform variants compile; these have not been tested
+  with their complete machine/peripheral emulators. C64 PRG compiles with cc65. The real KERNAL RS232, cartridge timing,
   VIC-II output, physical serial wiring, and exact Osborne/Kaypro board
   I/O layouts have **not** been verified on physical hardware. The test
   suite does not emulate a full C64. These are experimental builds; report

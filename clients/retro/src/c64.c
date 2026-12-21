@@ -19,14 +19,14 @@ static void tx(uint8_t c){
         M(acia)=c;
     }else{cbm_k_ckout(2);cbm_k_bsout(c);cbm_k_clrch();}
 }
-static void print0(const char *s){while(*s)nic_text(*s++);}
+static void print0(const char *s){while(*s){uint8_t c=*s++;if(c!=10)cbm_k_bsout(c);}}
 void nic_text(uint8_t c){
     if(c==13){cbm_k_bsout(13);lastcr=1;return;}
     if(c==10){if(!lastcr)cbm_k_bsout(13);lastcr=0;return;}
     lastcr=0;
     if(c==8){cbm_k_bsout(20);return;}
-    if(c>='a'&&c<='z')c-=32;
-    else if(c>='A'&&c<='Z')c+=128;
+    if(c>=97&&c<=122)c-=32;
+    else if(c>=65&&c<=90)c+=128;
     if(c>=32&&c!=127)cbm_k_bsout(c);
 }
 void nic_picture(void){print0("\r\n[M1 verified - F1 view picture]\r\n");}
@@ -97,8 +97,8 @@ int main(void){
         if(c>=0xc1&&c<=0xda)c-=128;
         else if(c>=0x41&&c<=0x5a)c+=32;
         else if(c==20)c=8;
-        else if(c==0x11)c='j';else if(c==0x91)c='k';
-        else if(c==0x1d)c='l';else if(c==0x9d)c='h';
+        else if(c==0x11)c=106;else if(c==0x91)c=107;
+        else if(c==0x1d)c=108;else if(c==0x9d)c=104;
         if(c==13||c==8||(c>=32&&c<127))tx(c);
     }
     if(graphic)textmode();if(!mode)cbm_k_close(2);

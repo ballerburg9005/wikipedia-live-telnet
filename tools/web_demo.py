@@ -155,7 +155,7 @@ class Demo:
         if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js", "sw.js", "manifest.webmanifest", "nic.svg", "nic-192.png", "nic-512.png"):
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS / name, headers={
-            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.15" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
+            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.16" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -295,7 +295,7 @@ class Demo:
                 "127.0.0.1", self.upstream_port, encoding=False,
                 term="ANSI-NIC-WEB-LOW" if compact else "ANSI-NIC-WEB", cols=cols, rows=rows,
                 connect_minwait=0.1, connect_maxwait=2), 10)
-            setup, frames = Setup(cols, rows, codec), FrameFilter(typed=True, notice=b"")
+            setup, frames = Setup(cols, rows, codec), FrameFilter(typed=True, notice=b"",drop_invalid=True,announce=True)
             last_input=time.monotonic()
             line_busy=False
             hint=""
@@ -326,6 +326,12 @@ class Demo:
                         for kind, value in frames.feed_events(chunk):
                             if kind=="text":
                                 await visible_output(value)
+                            elif kind=="picture_start":
+                                if codec!="none":
+                                    tag,length=value
+                                    await ws.send_json({"type":"picture_start","tag":tag,"bytes":length})
+                            elif kind=="picture_error":
+                                await ws.send_json({"type":"picture_error"})
                             elif codec!="none":
                                 fmt,picture=value
                                 if fmt in ("robot24","robot36","robot72"):
@@ -354,6 +360,7 @@ class Demo:
                                 if hint and setup.graphics_negotiated:
                                     writer.write((":boardloc "+hint+"\r\n").encode("ascii"));await writer.drain()
                                 await ws.send_json({"type": "status", "text": "Connected / session ready"})
+                if frames.frame_announced:await ws.send_json({"type":"picture_error"})
                 if rest := frames.flush():
                     await visible_output(rest)
 
