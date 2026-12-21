@@ -495,7 +495,8 @@ async def article_page(session, item, original_title=None):
     try:
         raw,final=await fetch(session,item.url)
         title,body=await asyncio.to_thread(extract_text,raw,"",18000)
-        if generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<40 or body.strip().casefold()==title.strip().casefold():
+        from retrieval import section_url
+        if (section_url(final) and (original_title or item.kind=="feed")) or generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<40 or body.strip().casefold()==title.strip().casefold():
             return None
         if original_title:
             # Search results may redirect to a homepage, generic login or
@@ -530,16 +531,25 @@ async def open_source(source):
         if result:
             return result
         source.links=[("Open original URL",origin.url)]+[(l,u) for l,u in source.links if u!=origin.url]
+        from retrieval import section_url,section_candidates
+        if section_url(origin.url):
+            try:
+                raw,final=await asyncio.wait_for(fetch(session,origin.url),5)
+                entries=await asyncio.to_thread(section_candidates,raw,final,headline_query(origin.title))
+                if not entries:
+                    entries=[Source(label,url,"",snippet_only=True) for label,url in extract_links(raw,final) if not section_url(url)]
+                source.links.extend((entry.title,entry.url) for entry in entries[:12])
+            except (ValueError,aiohttp.ClientError,asyncio.TimeoutError):pass
+            source.title="Publisher index: "+origin.title
+            source.text="This URL is a publisher index, not an article. Enter opens available links.\n\n"+origin.text
+            source.published="";source.kind="web"
+            return source
         # Direct feed/publisher links first. Do not attempt to bypass a
         # Google consent wall; use publisher-native discovery instead.
         if len(origin.feed_body)>200 or origin.images:
             return feed_text(origin)
         # Native RSS, HN, and ordinary web search excerpts can also have
         # broken publisher links; use the same bounded alternate discovery.
-        if origin.kind != "feed" and not origin.publisher_url:
-            source.links.append(("Try archived snapshot",":archive "+origin.url))
-            source.text="Source page could not be opened.\n\n"+source.text
-            return source
         if not origin.publisher_url and urlsplit(origin.url).hostname!="news.google.com":
             p=urlsplit(origin.url)
             origin=replace(origin,publisher_url=f"{p.scheme}://{p.netloc}/")

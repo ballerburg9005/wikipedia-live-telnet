@@ -371,8 +371,8 @@ async def configure_terminal(writer, reader, conf):
         choice=("off","jpeg")
     writer.picture_mode,writer.picture_codec=choice
     term_name=str(writer.get_extra_info("TERM", "")).upper()
-    writer.inline_pictures=term_name in ("ANSI-NIC-WEB","ANSI-NIC-WEB-LOW","ANSI-NIC-DOS")
-    writer.hd_pictures=term_name=="ANSI-NIC-WEB-LOW"
+    writer.inline_pictures=term_name in ("ANSI-NIC-WEB","ANSI-NIC-WEB-LOW","ANSI-NIC-DOS","ANSI-NIC-DOS-HD")
+    writer.hd_pictures=term_name in ("ANSI-NIC-WEB-LOW","ANSI-NIC-DOS-HD")
     writer.write(picture_status(writer)+"\r\n")
     writer.write("\r\nCommands: :help :morehelp :web :ai :term :quit\r\n")
     writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n\r\n")
@@ -926,9 +926,11 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
     adjacent=False
     while True:
         if not direct and not adjacent:
-            labels=[("[paper] " if s.kind=="paper" else "[feed] " if s.kind=="feed" and s.snippet_only else "[excerpt] " if s.snippet_only else "")+s.title for s in sources]
-            if hint: labels.insert(0,quote_label(hint,quote_data))
-            selected=await select_option(labels,writer,reader,page_size,"Results",initial_index=selected)
+            labels=[s.title for s in sources]
+            suffixes=[source_list_suffix(s) for s in sources]
+            if hint:
+                labels.insert(0,quote_label(hint,quote_data));suffixes.insert(0,"")
+            selected=await select_option(labels,writer,reader,page_size,"Results",initial_index=selected,suffixes=suffixes)
             if selected=="superquit":
                 return True
             if selected is None:
@@ -944,6 +946,9 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
                 writer.write("\r\nOpening publisher page...\r\n")
                 await writer.drain()
                 source=await conf["RESEARCH"].open_source(source)
+                # Lazy publisher metadata becomes visible on returning to the list.
+                if source.published and source.url==sources[source_index].url:
+                    sources[source_index].published=source.published
             opened[source_index]=source
         result=await browse_source(conf,writer,reader,opened[source_index],line_width,page_size,siblings=len(sources)>1)
         if result is True:return True
@@ -1026,7 +1031,7 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0,
         if len(children)>1:
             active=0
             while True:
-                active=await select_option([x.title for x in children],writer,reader,page_size,"Linked records",initial_index=active)
+                active=await select_sources(children,writer,reader,page_size,"Linked records",initial_index=active)
                 if active=="superquit": return True
                 if not isinstance(active,int): break
                 if await browse_source(conf,writer,reader,children[active],width,page_size,depth+1): return True
@@ -1416,7 +1421,33 @@ async def top_level_wiki_search(conf, writer, reader, query, line_width, page_si
 
 # --------------------- SELECT OPTION ---------------------
 
-async def select_option(options, writer, reader, page_size, prompt, previous_page=None, is_toc=False, initial_index=0, action_keys=(), action_enter="preview"):
+def source_list_suffix(source):
+    from retrieval import short_publication_date
+    date=short_publication_date(getattr(source,"published","") or getattr(source,"date",""))
+    if getattr(source,"kind","")=="paper":
+        return date+"/p" if date else "p"
+    return date
+
+
+def result_row(writer,index,selected,title,suffix=""):
+    """Reserve terminal cells for dates, after character-set conversion."""
+    prefix=f"{index}. "+("-> " if selected else "   ")
+    if not suffix or writer.width-writer.cell_width(prefix+suffix)<5:
+        return writer.truncate(prefix+title)
+    limit=writer.width-writer.cell_width(prefix+suffix)-1
+    title=printable(title,writer.encoding)
+    if writer.cell_width(title)>limit:
+        while title and writer.cell_width(title)>limit-1:title=title[:-1]
+        title=title.rstrip()+"~"
+    return prefix+title+" "*(limit-writer.cell_width(title)+1)+suffix
+
+
+async def select_sources(sources,writer,reader,page_size,prompt,**kwargs):
+    return await select_option([s.title for s in sources],writer,reader,page_size,prompt,
+                               suffixes=[source_list_suffix(s) for s in sources],**kwargs)
+
+
+async def select_option(options, writer, reader, page_size, prompt, previous_page=None, is_toc=False, initial_index=0, action_keys=(), action_enter="preview", suffixes=None):
     if not writer or writer.is_closing():
         return None
     selected = 0
@@ -1436,8 +1467,8 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
             start = page_idx * page_size
             end = min(start + page_size, total)
             for i in range(start, end):
-                arrow = "-> " if i == sel_idx else "   "
-                writer.write(writer.truncate(f"{i}. {arrow}{display_options[i]}") + "\r\n")
+                suffix=suffixes[i] if suffixes and not is_toc else ""
+                writer.write(result_row(writer,i,i==sel_idx,display_options[i],suffix)+"\r\n")
             if action_keys:
                 writer.footer(f"Page {page_idx+1}/{total_pages} j/k f:send t:tiny g:huge Enter:{action_enter} q/w r h/l {digits}")
             else:
@@ -1849,7 +1880,7 @@ async def show_comics(conf,writer,reader,query,width,page_size):
         writer.write("Comic source unavailable.\r\n");await writer.drain();return False
     index=0
     if feed:
-        selection=await select_option([x.title for x in items],writer,reader,page_size,COMIC_FEEDS[term][0]+" / recent comics")
+        selection=await select_sources(items,writer,reader,page_size,COMIC_FEEDS[term][0]+" / recent comics")
         if not isinstance(selection,int):return selection=="superquit"
         index=selection
     else:
@@ -1900,7 +1931,7 @@ async def show_asmr(writer,reader,query,width,page_size):
     index=0
     cards={}
     while True:
-        choice=await select_option([v.title for v in items],writer,reader,page_size,
+        choice=await select_sources(items,writer,reader,page_size,
             CHANNEL_NAME,initial_index=index,action_keys=("f","t","g") if writer.picture_mode!="off" else ())
         if choice=="superquit":return True
         if not isinstance(choice,(int,tuple)):return False
@@ -1948,7 +1979,7 @@ async def show_library(conf,writer,reader,query,width,page_size):
             writer.write("No records returned. Try a different query or :web.\r\n");await writer.drain();continue
         index=0
         while True:
-            index=await select_option([s.title for s in sources],writer,reader,page_size,"Library records",initial_index=index)
+            index=await select_sources(sources,writer,reader,page_size,"Library records",initial_index=index)
             if not isinstance(index,int):
                 if index=="superquit":return True
                 break
@@ -1983,7 +2014,7 @@ async def show_archive(conf,writer,reader,query,width,page_size):
             continue
         chosen=0
         while True:
-            chosen=await select_option([s.title for s in sources],writer,reader,page_size,"Archive records",initial_index=chosen)
+            chosen=await select_sources(sources,writer,reader,page_size,"Archive records",initial_index=chosen)
             if not isinstance(chosen,int):
                 if chosen=="superquit":return True
                 break

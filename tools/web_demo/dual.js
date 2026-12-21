@@ -1,11 +1,29 @@
 "use strict";
-// PCjs runs the real 8088 COM program. No JS terminal or image raster
-// reconstruction here: all bytes pass through the emulated COM1 UART.
+// PCjs runs the real 8088 COM program. Native mode sends every byte to
+// COM1; optional enhanced mode consumes verified picture packets only.
 const statusEl=document.getElementById("status"),dial=document.getElementById("dial"),hang=document.getElementById("hangup");
-let socket=null,keyboard=null,port=null,call=null,ready=false;
+const mode=document.getElementById("dual-picture-mode"),scanlines=document.getElementById("scanlines");
+const enhanced=document.getElementById("enhanced-screen"),image=document.getElementById("enhanced-image"),pictureStatus=document.getElementById("enhanced-status");
+let socket=null,keyboard=null,port=null,call=null,ready=false,awaitingPicture=null,imageURL=null;
+function resetPicture(){
+  awaitingPicture=null;if(imageURL){URL.revokeObjectURL(imageURL);imageURL=null}
+  image.removeAttribute("src");image.hidden=true;pictureStatus.textContent="GRAPHICS RECEIVER / STANDBY";
+}
+function applyMode(){
+  const hd=mode.value==="webp";document.querySelector(".color").classList.toggle("enhanced",hd);
+  enhanced.hidden=!hd;document.getElementById("display-mode").textContent=hd?"WEBP · HIGH COLOR":"CGA · RGBI";
+  resetPicture();try{localStorage.setItem("nic-dual-graphics",mode.value)}catch(e){}
+}
+function applyScanlines(){
+  document.body.classList.toggle("no-scanlines",!scanlines.checked);
+  try{localStorage.setItem("nic-dual-scanlines",String(scanlines.checked))}catch(e){}
+}
+try{if(localStorage.getItem("nic-dual-graphics")==="webp")mode.value="webp";
+  if(localStorage.getItem("nic-dual-scanlines")==="false")scanlines.checked=false}catch(e){}
+applyMode();applyScanlines();mode.addEventListener("change",applyMode);scanlines.addEventListener("change",applyScanlines);
 function status(s){statusEl.textContent=s}
 function focusPC(){document.querySelector(".mono textarea").focus()}
-function closeCall(){if(socket){socket.close();socket=null}call=null;hang.disabled=true;dial.disabled=!ready}
+function closeCall(){if(socket){socket.close();socket=null}call=null;hang.disabled=true;dial.disabled=!ready;mode.disabled=false;awaitingPicture=null}
 function establish(){
   try{
     port=Component.getComponentByID("nicpc.com1",false);
@@ -19,11 +37,32 @@ function establish(){
       connect(send,hangup){
         if(socket)return;
         const url=new URL("/dual-ws",location.href);url.protocol=url.protocol==="https:"?"wss:":"ws:";
-        const ws=new WebSocket(url);socket=ws;call=hangup;dial.disabled=true;hang.disabled=false;ws.binaryType="arraybuffer";
+        const hd=mode.value==="webp";url.searchParams.set("picture",hd?"webp":"cga");
+        const ws=new WebSocket(url);socket=ws;call=hangup;dial.disabled=true;hang.disabled=false;mode.disabled=true;ws.binaryType="arraybuffer";
+        if(hd)resetPicture();
         status("MODEM / DIALING 555-0100");
         ws.onopen=()=>{if(socket===ws)status("CARRIER / 9600 bps")};
-        ws.onmessage=e=>{if(socket!==ws||!(e.data instanceof ArrayBuffer))return; if(port.abReceive.length>65536){ws.close();return}send(Array.from(new Uint8Array(e.data)))};
-        ws.onclose=()=>{if(socket!==ws)return;socket=null;call=null;hang.disabled=true;dial.disabled=false;hangup();status("NO CARRIER")};
+        ws.onmessage=e=>{
+          if(socket!==ws)return;
+          if(hd&&typeof e.data==="string"){
+            let m;try{m=JSON.parse(e.data)}catch(err){return}
+            if(m.type==="picture_start"){awaitingPicture=null;pictureStatus.textContent="RECEIVING "+m.tag+" / "+m.bytes+" BYTES"}
+            else if(m.type==="picture"&&["webp","jpeg","gif"].includes(m.codec))awaitingPicture=m.codec;
+            else if(m.type==="picture_error"){awaitingPicture=null;pictureStatus.textContent="PICTURE ERROR — RETRY"}
+            return;
+          }
+          if(!(e.data instanceof ArrayBuffer))return;
+          if(hd&&awaitingPicture){
+            const fmt=awaitingPicture;awaitingPicture=null;
+            if(imageURL)URL.revokeObjectURL(imageURL);
+            imageURL=URL.createObjectURL(new Blob([e.data],{type:"image/"+fmt}));
+            image.onload=()=>{image.hidden=false;pictureStatus.textContent=""};
+            image.onerror=()=>{pictureStatus.textContent="PICTURE ERROR — RETRY"};
+            image.src=imageURL;return;
+          }
+          if(port.abReceive.length>65536){ws.close();return}send(Array.from(new Uint8Array(e.data)));
+        };
+        ws.onclose=()=>{if(socket!==ws)return;socket=null;call=null;hang.disabled=true;dial.disabled=false;mode.disabled=false;awaitingPicture=null;hangup();status("NO CARRIER")};
         ws.onerror=()=>status("MODEM / CONNECTION FAILED");
       },
       receive(data){if(socket?.readyState===WebSocket.OPEN)socket.send(Uint8Array.from(data))},

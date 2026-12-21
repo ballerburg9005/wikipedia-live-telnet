@@ -12,12 +12,12 @@ class CGA(unittest.IsolatedAsyncioTestCase):
         out=io.BytesIO();im.save(out,format="PNG");return out.getvalue()
     async def test_codec_and_worker(self):
         source=self.image()
-        for size,scale in (("tiny",4),("full",2),("huge",1)):
+        for size,scale in (("tiny",4),("frame",2),("full",1),("huge",1)):
             payload=cga_payload(source,size)
             got,pixels=decode_cga(payload)
             self.assertEqual(got,scale);self.assertEqual(len(pixels),16000//scale**2)
             self.assertLess(len(payload),len(pixels))
-            self.assertEqual(encode_station_picture(source,"cga",size),source)
+            if size!="frame":self.assertEqual(encode_station_picture(source,"cga",size),source)
             wire=("\r\n".join(frame_lines(payload,64,"cga"))+"\r\n").encode()
             self.assertEqual(decode_frame_packet(wire),("cga",payload))
             filt=FrameFilter(typed=True,announce=True)

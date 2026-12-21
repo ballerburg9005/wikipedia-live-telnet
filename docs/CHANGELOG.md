@@ -2,6 +2,12 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.18 — compact results and clearer dual displays
+
+- Search and science lists reserve a right-hand date column (MM/YY, /p for papers; year only when that is all the index supplies). Unknown dates stay blank.
+- Broader web/news pool, sparse-result reference/news fallback and publisher-section article extraction; inaccessible publishers remain explicitly labeled as excerpts, not full articles.
+- PC-88 dual-display link in the main header, padded CRTs, shorter/brighter MDA text and optional scanlines. Native CGA full frames now use 320×200. Select high-color WebP before dialing for a browser-decoded alternate receiver, still clocked at 9600 bps (not native CGA).
+
 ## 1.2.17 — MDA + CGA dual-display PC laboratory
 
 - Native 8086 NICDUAL.COM independently drives MDA ANSI text and CGA 320×200 4-color graphics; compact C1 packed raster, RLE, CRC and receive status.

@@ -76,7 +76,7 @@ def parse_hn(raw):
     out=[]
     try: hits=json.loads(raw).get("hits",[])
     except (ValueError,AttributeError):return []
-    for h in hits[:12]:
+    for h in hits[:30]:
         title=h.get("title"); ident=str(h.get("objectID",""))
         if not title or not ident.isdigit():continue
         thread="https://news.ycombinator.com/item?id="+ident

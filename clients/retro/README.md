@@ -230,9 +230,9 @@ No VGA, Hercules graphics, or 386 instructions needed.
    a separate graphics port; choose 80x25, ANSI, ASCII, `companion cga`.
    Use h/j/k/l, Enter and the usual NIC keys. Ctrl-X then B sends Escape;
    Ctrl-X then Q exits.
-3. Press i, select a picture and send with f/t/g. Tiny is 80x50, full
-   160x100, huge the genuine 320x200 CGA resolution; all are enlarged by
-   native software to fill the display. Text stays on MDA. Wired physical
+3. Press i, select a picture and send with f/t/g. Tiny is 80x50. Full and huge are now
+   320x200, the genuine CGA resolution; native software scales tiny frames
+   to fill the display. Text stays on MDA. Wired physical
    serial hardware and CGA timing remain experimental, especially at 9600.
 
 [Boot the real PC in your browser](https://telnet.wiki.gd/dual). PCjs emulates
@@ -244,6 +244,8 @@ to the NIC) or click Dial NIC. The emulator and gateway both use 9600 bps
 claim that an unbuffered physical 8250 at 9600 works reliably. There is
 no actual telephone charge or PSTN connection. Font glyphs are open ASCII
 approximations of the original CRT ROM, and scanlines are visual simulation.
+
+The browser laboratory also offers enhanced WebP reception before dialing. That option is handled by the browser rather than NICDUAL.COM; choose native CGA for accurate hardware emulation or physical MDA+CGA machines. No updated DOS binary is needed for full-resolution C1 frames.
 
 C1 wire: `BEGIN RNET-CGA length sha256`, Base64, `END RNET-CGA`. Payload
 starts with ASCII C1, scale 1/2/4, compression flag 0 raw or 1 PackBits-like,

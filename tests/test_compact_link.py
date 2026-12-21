@@ -132,13 +132,13 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_shell_assets_are_public_and_worker_never_caches_donations(self):
         async with TestClient(TestServer(Demo(["http://test.local"]).app())) as client:
-            for path in ("/","/sw.js","/manifest.webmanifest","/nic.svg","/nic-192.png","/nic-512.png","/app.js?v=1.2.17"):
+            for path in ("/","/sw.js","/manifest.webmanifest","/nic.svg","/nic-192.png","/nic-512.png","/app.js?v=1.2.18"):
                 r=await client.get(path); self.assertEqual(r.status,200); await r.read()
             r=await client.get("/sw.js");self.assertEqual(r.headers["Cache-Control"],"no-cache")
             worker=await r.text()
             self.assertIn('if(!urls.has(url))return',worker)
             self.assertNotIn('donations/status',worker)
-            r=await client.get("/app.js?v=1.2.17")
+            r=await client.get("/app.js?v=1.2.18")
             self.assertIn("max-age",r.headers["Cache-Control"])
             await r.read()
             r=await client.get("/donations/status")

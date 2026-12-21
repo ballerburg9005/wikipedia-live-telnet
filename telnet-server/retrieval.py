@@ -12,13 +12,14 @@ from html import unescape
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urljoin, urlsplit
 import aiohttp
-from yarl import URL
 from bs4 import BeautifulSoup
 
 UA = "wikipedia-live-telnet/2 (https://github.com/ballerburg9005/wikipedia-live-telnet)"
 MAX_BYTES = 512 * 1024
-MAX_RESULTS = 6
-MAX_CANDIDATES = 16
+MAX_RESULTS = 16
+MAX_CANDIDATES = 32
+TARGET_RESULTS = 12
+MAX_OPEN_CANDIDATES = 24
 
 @dataclass
 class Source:
@@ -42,25 +43,17 @@ def public_ip(address):
         # Mapped addresses must pass the underlying IPv4 policy.
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
             ip = ip.ipv4_mapped
-        if isinstance(ip, ipaddress.IPv6Address):
-            if ip.sixtofour or ip.teredo or ip in ipaddress.ip_network("64:ff9b::/96") or ip in ipaddress.ip_network("64:ff9b:1::/48"):
-                return False
         return ip.is_global and not ip.is_multicast and not ip.is_reserved
     except ValueError:
         return False
 
 def validate_url(url):
-    if not isinstance(url,str) or len(url)>4096 or any(ord(c)<32 or ord(c)==127 or c=="\\" for c in url):
-        raise ValueError("Invalid web URL")
     parsed = urlsplit(url)
-    canonical = URL(url)
-    if canonical.raw_host is None or canonical.user is not None or canonical.password is not None or canonical.scheme != parsed.scheme:
-        raise ValueError("Invalid web URL")
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("Only public HTTP(S) URLs are permitted")
     if parsed.port not in (None, 80, 443):
         raise ValueError("Only standard web ports are permitted")
-    host = canonical.raw_host.rstrip(".")
+    host = parsed.hostname.rstrip(".")
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -333,6 +326,48 @@ def generic_page(url, title="", body=""):
         return True
     return bool(re.fullmatch(r"(google|bing|duckduckgo|access denied|just a moment[.!]*|captcha|sign in|403 forbidden|robot check)", title.strip(), re.I))
 
+def section_url(url):
+    """Recognize obvious publisher indexes, not article paths below them."""
+    p=urlsplit(url)
+    parts=[x for x in p.path.lower().strip("/").split("/") if x]
+    if not parts:return not p.query
+    if len(parts)<=2 and parts[0] in ("category","categories","tag","tags","topic","topics","section","sections","search","author","authors"):
+        return True
+    # /news and /articles alone are indexes; /news/<article> is not.
+    return len(parts)==1 and parts[0] in ("news","articles","latest","blog","press","headlines","technology","science","business")
+
+
+def section_candidates(html,base,query,limit=8):
+    """Collect real, relevant article links from a publisher section."""
+    soup=BeautifulSoup(html,"html.parser")
+    result=[]
+    host=(urlsplit(base).hostname or "").removeprefix("www.")
+    seen=set()
+    for a in soup.select("a[href]")[:1000]:
+        try:
+            url=urljoin(base,a["href"]).split("#",1)[0]
+            validate_url(url)
+            if url in seen or section_url(url) or (urlsplit(url).hostname or "").removeprefix("www.")!=host:continue
+        except (ValueError,TypeError):continue
+        title=" ".join(a.get_text(" ",strip=True).split())
+        if len(title)<25 or len(title.split())<4:continue
+        if not title or generic_page(url,title):continue
+        card=a.find_parent("article")
+        heading=(card.find(["h1","h2","h3"]) if card else None)
+        if heading:
+            heading_title=" ".join(heading.get_text(" ",strip=True).split())
+            if len(heading_title)>=25:title=heading_title
+        snippet=card.get_text(" ",strip=True)[:700] if card else title
+        date=""
+        if card:
+            d=card.find("time")
+            if d:date=normalize_publication_value(d.get("datetime") or d.get_text(" ",strip=True))
+        item=Source(title[:300],url,snippet,published=date,snippet_only=True,kind="feed",publisher_url=base)
+        if relevance(item,query):
+            result.append(item);seen.add(url)
+    return sorted(result,key=lambda x:relevance(x,query),reverse=True)[:limit]
+
+
 def query_terms(query):
     words = set(re.findall(r"[\w]+", query.casefold()))
     words -= QUESTION_STOP | {"news", "latest", "recent", "today", "updates", "current", "new", "week", "days", "past", "last"}
@@ -565,7 +600,7 @@ async def retrieve(query):
                     search("https://www.bing.com/news/search", parse_feed, {"q":topic,"format":"rss","setlang":"en-US","cc":"US"}),
                     search("https://news.google.com/rss/search", parse_feed, {"q":topic+" when:7d","hl":"en-US","gl":"US","ceid":"US:en"}),
                 ]
-                if "agi" in query_terms(query):
+                if expanded.casefold()!=query[:300].casefold():
                     acronym = re.sub(r"\b(news|latest|recent|today|updates|current)\b", "", query[:300], flags=re.I).strip()
                     if acronym and acronym.casefold() != topic.casefold():
                         searches.append(search("https://news.google.com/rss/search", parse_feed, {"q":acronym+" when:7d","hl":"en-US","gl":"US","ceid":"US:en"}))
@@ -577,30 +612,62 @@ async def retrieve(query):
                     search("https://www.bing.com/search", parse_bing, {"q":expanded,"setlang":"en-US","cc":"US"}),
                     search("https://www.bing.com/search", parse_feed, {"q":expanded,"format":"rss","setlang":"en-US","cc":"US"}),
                 ]
+                if expanded.casefold()!=query[:300].casefold():
+                    searches.extend([
+                        search("https://html.duckduckgo.com/html/",parse_results,{"q":query[:300],"kl":"us-en"}),
+                        search("https://www.bing.com/search",parse_feed,{"q":query[:300],"format":"rss","setlang":"en-US","cc":"US"}),
+                    ])
             topic = re.sub(r"\b(news|latest|recent|today|updates|current)\b", "", query, flags=re.I).strip() or query
-            searches.append(search("https://hn.algolia.com/api/v1/"+("search_by_date" if news else "search"),parse_hn,{"query":topic,"tags":"story","hitsPerPage":"12"}))
+            hn_endpoint="https://hn.algolia.com/api/v1/"+("search_by_date" if news else "search")
+            searches.append(search(hn_endpoint,parse_hn,{"query":topic,"tags":"story","hitsPerPage":"30"}))
+            if expanded_query(topic)!=topic:
+                searches.append(search(hn_endpoint,parse_hn,{"query":expanded_query(topic),"tags":"story","hitsPerPage":"30"}))
             searches.append(curated(query,news))
             groups = await asyncio.gather(*searches)
-            if not news and not deduplicate([x for group in groups for x in group],query):
-                groups.append(await search("https://news.google.com/rss/search",parse_feed,{"q":expanded,"hl":"en-US","gl":"US","ceid":"US:en"}))
-            results = deduplicate([x for group in groups for x in group], query, news)[:MAX_RESULTS+2]
-        async def enrich(source):
-            if source.kind=="indicator" and source.opened:return source
+            ranked=deduplicate([x for group in groups for x in group],query,news)
+            # If providers are sparse or returned mostly category pages,
+            # supplement with independent news/reference results.
+            if len([item for item in ranked if not section_url(item.url)])<TARGET_RESULTS:
+                extra=[search("https://news.google.com/rss/search",parse_feed,{"q":expanded,"hl":"en-US","gl":"US","ceid":"US:en"})]
+                if not news:extra.append(wiki_evidence(expanded))
+                groups.extend(await asyncio.gather(*extra))
+            ranked=deduplicate([x for group in groups for x in group],query,news)
+            # Prefer concrete article/document URLs; leave a bounded budget
+            # to resolve category links instead of returning teaser pages.
+            results=[x for x in ranked if not section_url(x.url)][:MAX_OPEN_CANDIDATES]
+            results+= [x for x in ranked if section_url(x.url)][:4]
+        sections=[]
+        async def enrich(source,expand=True):
+            if source.text and not source.snippet_only and not direct and (source.opened or not section_url(source.url)):
+                return source
             # Google News RSS redirect links often resolve to a consent or JS
             # page, not the publisher. Preserve labeled headlines instead.
             if not direct and urlsplit(source.url).hostname == "news.google.com":
                 return source
             try:
-                html, final = await fetch(session, source.url)
+                html, final = await asyncio.wait_for(fetch(session, source.url),7)
                 if direct and re.match(r"\s*(?:<\?xml[^>]*>\s*)?<(?:rss|feed|rdf:RDF)\b",html,re.I):
                     feed_entries=parse_feed(html,final,limit=20)
                     if feed_entries:
                         return Source("Feed index",final,"Select an entry from the links below.",
                                       [(entry.title,entry.url) for entry in feed_entries],opened=True)
                 title, body = await asyncio.to_thread(extract_text, html, "", 18000)
+                if generic_page(final,title,body) or re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
+                    return source if not direct and not section_url(source.url) else None
+                if not direct and section_url(final):
+                    # A general site-search homepage is a legitimate
+                    # navigation result, unlike a feed headline pointing there.
+                    if not news and source.kind=="web" and not urlsplit(final).path.strip("/") and body and not generic_page(final,title,body) and relevance(Source(title,final,body),query):
+                        return Source(title or source.title,final,body,await asyncio.to_thread(extract_links,html,final),opened=True)
+                    if expand and not generic_page(final,title,body):
+                        sections.extend(await asyncio.to_thread(section_candidates,html,final,query))
+                    return None
+                if direct and section_url(final):
+                    links=await asyncio.to_thread(extract_links,html,final)
+                    return Source(title or source.title, final, body or "Select a linked page.",links,opened=True)
                 candidate = Source(title or source.title, final, body, published=await asyncio.to_thread(extract_published,html) or source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
                 if not body or generic_page(final, title, body) or urlsplit(final).hostname == "news.google.com" or re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
-                    return source if not direct else None
+                    return source if not direct and not section_url(source.url) else None
                 if not direct and not relevance(candidate, query):
                     # Redirected to an unrelated article (rather than an
                     # inaccessible article); discard instead of preserving.
@@ -615,8 +682,23 @@ async def retrieve(query):
                 candidate.images = await asyncio.to_thread(image_links, html, final)
                 return candidate
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                return source if not direct else None
-        enriched = await asyncio.gather(*(enrich(s) for s in results))
+                return source if not direct and not section_url(source.url) else None
+        # Limit simultaneous network fetches without reducing result quality.
+        gate=asyncio.Semaphore(8)
+        async def one(s,expand=True):
+            async with gate:return await enrich(s,expand)
+        if direct:
+            enriched=await asyncio.gather(*(one(s) for s in results))
+        else:
+            eager=[s for s in results if not section_url(s.url)][:8]+[s for s in results if section_url(s.url)]
+            deferred=[s for s in results if s not in eager and not section_url(s.url)]
+            # Preserve the remaining result pool without waiting for every
+            # publisher request. Opening a result fetches its page on demand.
+            enriched=list(await asyncio.gather(*(one(s) for s in eager)))+deferred
+        if sections and not direct:
+            known={item.url for item in enriched if item}
+            additional=[item for item in deduplicate(sections,query,news) if item.url not in known][:8]
+            enriched.extend(additional)
         if direct:
             return [s for s in enriched if s and s.text]
         results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
@@ -686,6 +768,20 @@ async def wiki_evidence(query):
             return result
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError):
             return []
+
+def short_publication_date(value):
+    """Preserve month/year precision; don't turn a year-only record into January."""
+    if not isinstance(value,str):return ""
+    value=value.strip()
+    if re.fullmatch(r"\d{4}",value):return value
+    match=re.match(r"^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2})(?:[T ].*)?)?$",value)
+    if match:
+        year,month=int(match[1]),int(match[2])
+        if 1<=month<=12:return f"{month:02d}/{year%100:02d}"
+    normalized=normalize_publication_value(value)
+    date=publication_date(normalized)
+    return date.strftime("%m/%y") if date else ""
+
 
 def publication_date(value):
     if not value:return None

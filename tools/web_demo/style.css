@@ -79,3 +79,5 @@ body.no-scanlines .terminal::after,body.no-scanlines .picture-display::after{dis
 #picture-viewer::backdrop{background:#000c}
 #picture-viewer img{display:block;max-width:90vw;max-height:84vh;object-fit:contain;width:auto;height:auto;margin:8px auto;image-rendering:auto}
 #picture-viewer button{display:block;margin-left:auto}
+
+.header-links{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}@media(max-width:570px){header{flex-wrap:wrap}.header-links{justify-content:flex-start}}

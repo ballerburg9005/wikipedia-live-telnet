@@ -135,8 +135,9 @@ class AITests(unittest.IsolatedAsyncioTestCase):
                 return '<title>Google</title><p>Privacy terms blah blah blah</p>',"https://google.com/"
             if "wiby.me" in url: return "[]",url
             if "hn.algolia.com" in url: return '{"hits":[]}',url
+            if "news.google.com" in url:return "<rss><channel/></rss>",url
             raise AssertionError(url)
-        with patch.object(retrieval,"fetch",fake_fetch), patch("source_index.curated",new=AsyncMock(return_value=[])):
+        with patch.object(retrieval,"fetch",fake_fetch), patch("source_index.curated",new=AsyncMock(return_value=[])),patch.object(retrieval,"wiki_evidence",new=AsyncMock(return_value=[])):
             s=await retrieval.retrieve("AGI")
         self.assertEqual(len(s),1)
         self.assertIn("AGI research",s[0].title)
