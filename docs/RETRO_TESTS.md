@@ -236,3 +236,21 @@ The [follow-up to issue #2](https://github.com/ballerburg9005/wikipedia-live-tel
     18005558971 telnet.wiki.gd:23
 
 Or dial ATDTtelnet.wiki.gd:23 directly. On dialers accepting digits only, the current IPv4 address can be written as 141147039097 (verify DNS first). Check port 23 from the host with telnet/netcat. A blocked or unmapped dial leaves the server unable to display any login text. See [86Box networking documentation](https://86box.readthedocs.io/en/stable/hardware/network.html). At login select dumb, ASCII, none; or dumb-line if Enter is required after keys. The exact guest setup still needs a retest.
+
+
+## NIC 1.2.17: IBM PC dual-display laboratory
+
+- Real-mode Unicorn harness executed NICDUAL.COM for each CGA scale
+  (80x50, 160x100, 320x200), raw and compressed payloads, and rejected a
+  corrupt CRC. Checked both interleaved CGA VRAM banks, receive text and
+  unchanged MDA article. Build and checksum passed.
+- PCjs 2.32 in headless Chromium booted the 360 KB FreeDOS floppy with
+  GLaBIOS, 4.77 MHz 8088, 512 KB RAM, MDA and CGA installed. The DOS
+  client dialed the public NIC via the emulated Hayes modem at 9600 bps,
+  answered an actual subtraction access check, opened `:market BTC` and
+  requested a huge chart with g. Observed the CGA text receive indicator,
+  then actual graphics mode 4 and nonzero bitmap VRAM; image appeared
+  about 12 seconds after receive started. MDA market article remained
+  visible. This validates the VM path, not physical serial timing.
+- 29 selected Docker regression tests passed (CGA, existing image formats,
+  compact link, web demo, inline reader, monochrome and stations).

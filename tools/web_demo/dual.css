@@ -8,9 +8,9 @@ a{color:#b4cfad;text-decoration:none}a:hover{text-decoration:underline}main{max-
 .screen{position:relative;overflow:hidden;border-radius:9px;aspect-ratio:4/3;background:#040806;isolation:isolate;box-shadow:inset 0 0 18px #000}
 .screen canvas{display:block;width:100%!important;height:100%!important;object-fit:fill;image-rendering:pixelated;outline:none}
 .screen textarea{position:absolute;inset:0;width:100%;height:100%;padding:0;opacity:0;resize:none;z-index:3;cursor:text}
-.screen::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:2;background:repeating-linear-gradient(0deg,#0004 0,#0004 1px,transparent 1px,transparent 3px),radial-gradient(ellipse,#0000 50%,#0007 100%);box-shadow:inset 0 0 20px #0009}
-.mono canvas{filter:sepia(1) hue-rotate(70deg) saturate(1.7) brightness(.9)}
-.mono .screen::after{background:repeating-linear-gradient(0deg,#0003 0,#0003 1px,transparent 1px,transparent 2px),radial-gradient(ellipse,#0000 55%,#0008 100%)}
+.screen::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:2;background-image:linear-gradient(0deg,#0004 0,transparent 52%),radial-gradient(ellipse,#0000 55%,#0007 100%);background-size:100% .5%,100% 100%;background-repeat:repeat,no-repeat;box-shadow:inset 0 0 20px #0009}
+.mono canvas{filter:brightness(1.5) saturate(1.2)}
+.mono .screen::after{background-image:linear-gradient(0deg,#0002 0,transparent 50%),radial-gradient(ellipse,#0000 65%,#0005 100%);background-size:100% .285714%,100% 100%}
 .badge{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:10px;font-weight:bold;margin-top:12px;letter-spacing:.04em}
 .led{display:inline-block;width:8px;height:8px;margin-left:auto;border-radius:50%;background:#76d05f;box-shadow:0 0 5px #5afa5b;border:1px solid #354830}
 .system{margin:18px auto 0;background:linear-gradient(#c9c1a8,#a59e87);color:#25271e;border:2px solid #dad3be;border-radius:6px;max-width:850px;padding:22px;display:flex;gap:24px;align-items:center;box-shadow:0 10px 24px #0007}
