@@ -98,7 +98,7 @@ class BrowserDemoTests(unittest.IsolatedAsyncioTestCase):
                             break
                     self.assertEqual(picture, jpeg)
                     self.assertIn("Before", shown)
-                    self.assertIn("Picture received on companion display", shown)
+                    self.assertNotIn("Picture received on companion display", shown)
                     self.assertIn("After", shown)
                     self.assertNotIn("BEGIN RNET-JPEG", shown)
                     self.assertEqual(received, [b"52x24\r\n", b"ansi\r\n", b"ASCII\r\n",
@@ -157,7 +157,7 @@ class BrowserDemoTests(unittest.IsolatedAsyncioTestCase):
                 for prompt in (b"Terminal size [80x24]: ",b"Terminal type [ansi]: ",
                                b"Character set [ASCII]: ",b"Access check: 2 + 3 = ",b"Wiki> "):
                     writer.write(prompt);await writer.drain();await line(reader)
-                writer.write(b"Before\r\n"+frame+b"\r\nAfter\r\n");await writer.drain()
+                writer.write(b"Article body\r\n"+frame+b"\r\nPage 2/13 h/l Enter:links\r\n");await writer.drain()
                 got.set_result(await asyncio.wait_for(reader.read(1),8))
             finally:
                 writer.close()
@@ -194,15 +194,15 @@ class BrowserDemoTests(unittest.IsolatedAsyncioTestCase):
                                         await ws.send_str("5\r\n");answered=True
                                 elif d["type"]=="sstv_start":
                                     self.assertEqual((d["rate"],d["samples"],d["format"]),(RATE,SAMPLES,"s16le"))
-                                    self.assertIn("Before",shown)
-                                    self.assertNotIn("After",shown)
+                                    self.assertIn("Article body",shown)
+                                    self.assertNotIn("Page 2/13",shown)
                                 elif d["type"]=="sstv_end":
-                                    self.assertTrue(d["ok"]);self.assertNotIn("After",shown);finished=True
+                                    self.assertTrue(d["ok"]);self.assertNotIn("Page 2/13",shown);finished=True
                                 elif d["type"]=="picture":
                                     self.fail("A Robot36 raster was sent to the browser")
                             else:self.fail("Connection closed during SSTV")
                         self.assertEqual(len(pcm),2*SAMPLES)
-                        while "After" not in shown:
+                        while "Page 2/13" not in shown:
                             msg=await asyncio.wait_for(ws.receive(),3)
                             self.assertEqual(msg.type,WSMsgType.TEXT)
                             d=json.loads(msg.data)

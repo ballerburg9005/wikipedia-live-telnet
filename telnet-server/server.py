@@ -147,6 +147,8 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
                 end = min(start + page_size, total_lines)
                 for line in lines[start:end]:
                     writer.write(line + "\r\n")
+                if state is not None:
+                    await send_pending_picture(writer,reader,state)
                 writer.footer(f"Page {page_index+1}/{total_pages} h/l:page Enter:{enter_label} q/w:exit r:redraw {extra_hint} {digit_buffer}" if not extra_hint else f"Page {page_index+1}/{total_pages} h/l Enter:{enter_label} q/w r {extra_hint} {digit_buffer}")
                 await writer.drain()
             except (BrokenPipeError, ConnectionError):
@@ -368,6 +370,7 @@ async def configure_terminal(writer, reader, conf):
         writer.write("Unknown graphics channel; text only.\r\n")
         choice=("off","jpeg")
     writer.picture_mode,writer.picture_codec=choice
+    writer.inline_pictures=str(writer.get_extra_info("TERM", "")).upper()=="ANSI-NIC-WEB"
     writer.write(picture_status(writer)+"\r\n")
     writer.write("\r\nCommands: :help :morehelp :web :ai :term :quit\r\n")
     writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n\r\n")
@@ -516,6 +519,7 @@ async def paginate_article(
 
     page = article
     article_pictures = None
+    picture_state = {}
     links = [l for l in (page.links if page else []) if len(l) > 1]
     link_positions = []
 
@@ -600,6 +604,7 @@ async def paginate_article(
                 page_lines = highlight_lines_with_links(page_lines, page_index, selected_link)
                 for line in page_lines:
                     writer.write(line + "\r\n")
+                await send_pending_picture(writer,reader,picture_state)
                 writer.footer(f"Page {page_index+1}/{total_pages} h/l:page j/k:link t:TOC q/w:exit s/d/f:find r:redraw"
                               f"{' a:AI' if conf['AI_ACTIVATED'] else ''} i:image {digit_buffer}")
                 await writer.drain()
@@ -803,7 +808,7 @@ async def paginate_article(
                 if isinstance(choice,(int,tuple)):
                     action,idx=choice if isinstance(choice,tuple) else ("",choice)
                     im=images[idx]
-                    if await show_picture(writer,reader,im.url,line_width,page_size,send=bool(action),tiny=action=="t",huge=action=="g",label=im.caption,section=im.section):return True
+                    if await show_picture(writer,reader,im.url,line_width,page_size,send=bool(action),tiny=action=="t",huge=action=="g",label=im.caption,section=im.section,deferred=picture_state):return True
             else:
                 if await paginate(["No article illustrations available."],writer,reader,page_size,enter_label="back") is True:return True
             need_reprint=True
@@ -986,8 +991,10 @@ async def browse_source(conf, writer, reader, source, width, page_size, depth=0,
                 if not isinstance(choice,(int,tuple)):break
                 action,idx=choice if isinstance(choice,tuple) else ("f" if direct_pdf else "",choice)
                 image_index=state["image_index"]=idx
-                if await show_picture(writer,reader,images[idx][1],width,page_size,send=bool(action),tiny=action=="t",huge=action=="g",label=images[idx][0],detailed=(images[idx][1].startswith(("https://sdo.gsfc.nasa.gov/","https://services.swpc.noaa.gov/images/")))): return True
-                if not pdf_pages:break
+                if await show_picture(writer,reader,images[idx][1],width,page_size,send=bool(action),tiny=action=="t",huge=action=="g",label=images[idx][0],detailed=(images[idx][1].startswith(("https://sdo.gsfc.nasa.gov/","https://services.swpc.noaa.gov/images/"))),deferred=state): return True
+                # The browser returns to the article itself during the scan.
+                # Native PDF readers retain their original page-menu flow.
+                if "_picture" in state or not pdf_pages:break
             continue
         if result is True:
             return True
@@ -1595,7 +1602,7 @@ async def show_market(writer,reader,query,width,page_size):
     symbols=market_symbols(query)
     if not symbols:
         writer.write("Use BTC, gold, BTC in EUR, or BTC vs gold.\r\n");await writer.drain();return False
-    period="week";data=None
+    period="week";data=None;state={}
     while True:
         if data is None:
             writer.finish_line()
@@ -1606,9 +1613,9 @@ async def show_market(writer,reader,query,width,page_size):
         keys={"d":"day","v":"week","7":"week","2":"fortnight","4":"month","6":"halfyear"}
         if valid:keys["o"]="observations"
         if valid and writer.picture_mode!="off":keys.update({"f":"frame","t":"tiny","g":"huge"})
-        result=await paginate(lines,writer,reader,page_size,enter_label="back",extra_keys=keys,extra_hint="d:day 7:7d 2:14d 4:28d 6:6mo"+(" o:data" if valid else "")+(" f/t/g:pic" if "f" in keys else ""))
+        result=await paginate(lines,writer,reader,page_size,enter_label="back",state=state,extra_keys=keys,extra_hint="d:day 7:7d 2:14d 4:28d 6:6mo"+(" o:data" if valid else "")+(" f/t/g:pic" if "f" in keys else ""))
         if result in ("day","week","fortnight","month","halfyear"):
-            period=result;data=None;continue
+            period=result;data=None;state={};continue
         if result=="observations":
             if await paginate(wrap_block_of_text(observation_lines(data,period,width),width,writer.encoding),writer,reader,page_size,enter_label="back") is True:return True
             continue
@@ -1616,17 +1623,17 @@ async def show_market(writer,reader,query,width,page_size):
             codec=writer.picture_codec
             if codec=="robot36":codec={"frame":"robot36","tiny":"robot24","huge":"robot72"}[result]
             raster=await asyncio.to_thread(market_picture,data,period,result,codec)
-            if raster:await send_picture_frame(writer,reader,raster,width,codec,size=result)
+            if raster:await send_picture_frame(writer,reader,raster,width,codec,size=result,deferred=state)
             continue
         return result is True
 
-async def observatory_send(writer,reader,raw,width,size):
+async def observatory_send(writer,reader,raw,width,size,deferred=None):
     from media_station import station_picture
     if writer.picture_mode=="off":return
     codec=writer.picture_codec
     if codec=="robot36":codec={"tiny":"robot24","full":"robot36","huge":"robot72"}[size]
     raster=await station_picture(raw,codec,size)
-    if raster:await send_picture_frame(writer,reader,raster,width,codec,size=size)
+    if raster:await send_picture_frame(writer,reader,raster,width,codec,size=size,deferred=deferred)
     else:
         writer.write("Picture encoding unavailable.\r\n");await writer.drain()
 
@@ -1676,7 +1683,7 @@ async def show_radar(writer,reader,place,width,page_size):
             if await show_observatory_preview(writer,reader,image[0],width,page_size):return True
             continue
         if image and result in ("tiny","full","huge"):
-            await observatory_send(writer,reader,image[0],width,result);continue
+            await observatory_send(writer,reader,image[0],width,result,deferred=state);continue
         return result is True
 
 async def show_wind_map(writer,reader,place,width,page_size):
@@ -1695,7 +1702,7 @@ async def show_wind_map(writer,reader,place,width,page_size):
             if await show_observatory_preview(writer,reader,raw,width,page_size):return True
             continue
         if action in ("tiny","full","huge"):
-            await observatory_send(writer,reader,raw,width,action);continue
+            await observatory_send(writer,reader,raw,width,action,deferred=state);continue
         return action is True
 
 async def show_wind(writer,reader,place,doc,width,page_size):
@@ -1714,7 +1721,7 @@ async def show_wind(writer,reader,place,doc,width,page_size):
             writer.write("No hourly wind data available for a chart.\r\n");await writer.drain();continue
         if result=="preview":
             if await show_observatory_preview(writer,reader,raw,width,page_size):return True
-        else:await observatory_send(writer,reader,raw,width,result)
+        else:await observatory_send(writer,reader,raw,width,result,deferred=state)
 
 async def show_weather(writer,reader,query,width,page_size,mode="weather"):
     from weather_station import places,forecast_document,forecast_lines
@@ -1781,8 +1788,9 @@ async def show_comics(conf,writer,reader,query,width,page_size):
         if term=="random":
             maximum=int(latest.url.rstrip("/").rsplit("/",1)[1])
             items=await load(str(secrets.randbelow(maximum)+1)) or items
+    state={}
     while True:
-        source=items[index];state={}
+        source=items[index]
         lines=wrap_block_of_text([source.title,"",*source.text.splitlines()],width,writer.encoding)
         keys={"p":"previous","n":"next","i":"picture"}
         if not feed:keys["z"]="random"
@@ -1791,9 +1799,10 @@ async def show_comics(conf,writer,reader,query,width,page_size):
             extra_keys=keys,extra_hint="p/n:comic i:pic"+(" z:random" if not feed else "")+(" f/t/g:send" if "f" in keys else ""))
         if action in ("picture","frame","tiny","huge"):
             if source.images:
-                if await show_picture(writer,reader,source.images[0][1],width,page_size,send=action!="picture",tiny=action=="tiny",huge=action=="huge",label=source.title,detailed=True):return True
+                if await show_picture(writer,reader,source.images[0][1],width,page_size,send=action!="picture",tiny=action=="tiny",huge=action=="huge",label=source.title,detailed=True,deferred=state):return True
             continue
         if action not in ("previous","next","random"):return action is True
+        state={}
         if feed:
             index=(index+(1 if action=="previous" else -1))%len(items);continue
         current=int(source.url.rstrip("/").rsplit("/",1)[1])
@@ -1828,8 +1837,9 @@ async def show_asmr(writer,reader,query,width,page_size):
         if not isinstance(choice,(int,tuple)):return False
         action,index=choice if isinstance(choice,tuple) else ("",choice)
         video=items[index]
+        state={}
         if action and await show_picture(writer,reader,video.thumbnail,width,page_size,send=True,
-                tiny=action=="t",huge=action=="g",label=video.title):return True
+                tiny=action=="t",huge=action=="g",label=video.title,deferred=state):return True
         while True:
             video=items[index]
             if video.ident not in cards:
@@ -1839,14 +1849,14 @@ async def show_asmr(writer,reader,query,width,page_size):
             keys={"p":"previous","n":"next","i":"picture"}
             if writer.picture_mode!="off":keys.update({"f":"frame","t":"tiny","g":"huge"})
             result=await paginate(wrap_block_of_text(cards[video.ident],width,writer.encoding),
-                writer,reader,page_size,enter_label="back",extra_keys=keys,
+                writer,reader,page_size,enter_label="back",state=state,extra_keys=keys,
                 extra_hint="p/n:video i:pic"+(" f/t/g:send" if "f" in keys else ""))
             if result in ("picture","frame","tiny","huge"):
                 if await show_picture(writer,reader,video.thumbnail,width,page_size,
-                    send=result!="picture",tiny=result=="tiny",huge=result=="huge",label=video.title):return True
+                    send=result!="picture",tiny=result=="tiny",huge=result=="huge",label=video.title,deferred=state):return True
                 continue
             if result in ("previous","next"):
-                index=(index+(-1 if result=="previous" else 1))%len(items);continue
+                index=(index+(-1 if result=="previous" else 1))%len(items);state={};continue
             if result is True:return True
             break
 
@@ -1913,7 +1923,7 @@ async def show_archive(conf,writer,reader,query,width,page_size):
                 if await browse_web(conf,writer,reader,source.url,width,page_size): return True
             elif await browse_source(conf,writer,reader,source,width,page_size): return True
 
-async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,label="",section="",huge=False,detailed=False):
+async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,label="",section="",huge=False,detailed=False,deferred=None):
     writer.finish_line()
     mode=writer.picture_mode
     if send and mode=="off":
@@ -1944,16 +1954,35 @@ async def show_picture(writer,reader,url,width,page_size,send=False,tiny=False,l
     if codec=="robot36":
         codec="robot24" if tiny or (not send and result=="tiny") else "robot72" if huge or (not send and result=="huge") else "robot36"
     size="tiny" if tiny or (not send and result=="tiny") else "huge" if huge or (not send and result=="huge") else "full"
-    return await send_picture_frame(writer,reader,jpeg,width,codec,size=size)
+    return await send_picture_frame(writer,reader,jpeg,width,codec,size=size,deferred=deferred)
 
-async def send_picture_frame(writer,reader,jpeg,width,codec,size="full"):
+
+async def send_pending_picture(writer,reader,state):
+    """Emit the picture after the current page body, before its navigation footer."""
+    pending=state.pop("_picture",None)
+    if pending:
+        raster,width,codec,size=pending
+        await send_picture_frame(writer,reader,raster,width,codec,size=size,inline=True)
+
+
+async def send_picture_frame(writer,reader,jpeg,width,codec,size="full",deferred=None,inline=False):
     mode=writer.picture_mode
+    if deferred is not None and writer.inline_pictures and mode=="companion":
+        deferred["_picture"]=(jpeg,width,codec,size)
+        return False
     writer.finish_line()
     if codec=="mono":
         from retro_mono import mono_payload
         try:jpeg=await asyncio.to_thread(mono_payload,jpeg,size)
         except (ValueError,OSError):
             writer.write("Monochrome conversion failed.\r\n");await writer.drain();return False
+    if inline:
+        # The browser's FrameFilter strips the entire printable frame.
+        # No diagnostic text or extra CRLF may disrupt the visible article.
+        # The footer itself follows with its normal CRLF after the END tag.
+        writer.control("\r\n".join(frame_lines(jpeg,min(64,width),codec)))
+        await writer.drain()
+        return False
     writer.write(f"Picture frame: {len(jpeg)} {codec.upper()} bytes.\r\n")
     for line in frame_lines(jpeg,min(64,width),codec):
         writer.write(line+"\r\n"); await writer.drain()
@@ -1990,7 +2019,7 @@ MORE_HELP={
     "pictures":"At login select none, companion or capture with jpeg/gif/pcx/robot36/mono. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio. Select companion mono for NIC's 8-bit clients (80x50 / 160x100 / 320x200).",
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally. Escape, Ctrl-C or :cancel discards any draft; publication requires final y confirmation.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
-    "donate":"Inside the HTTPS browser terminal, :donate opens private local key entry, :donate remove removes a contribution, :donate status checks availability. Only dedicated zero-credit OpenRouter inference keys are accepted. Raw Telnet must never carry credentials.",
+    "donate":"Inside the HTTPS browser terminal, :donate opens private local key entry, :donate remove removes a contribution, :donate status checks availability. Help keep AI research available by contributing unused free requests. OpenRouter offers 50/day, or 1000/day after buying $10 in credits once (account-wide; limits may change). Only dedicated zero-credit inference keys are accepted. Raw Telnet must never carry credentials.",
     "packet":"Use :packet for 40x16 ASCII line-mode with graphics disabled, or :packet 60x20. Number + Enter selects; q/w + Enter exits, h/l + Enter changes page. Use :term to restore normal settings. An AX.25/TNC gateway or TCP relay is required; the NIC does not transmit RF.",
     "asmr":"Use :asmr for Rapunzel ASMR recent videos, or :asmr followed by a title fragment. Enter checks public captions; i previews the thumbnail, f/t/g transmits, p/n changes video. When captions are inaccessible the source's timestamped chapter notes are shown if available, not invented dialogue.",
     "comics":"Use :comics to choose xkcd, SMBC, Qwantz/Dinosaur Comics, CommitStrip, Extra Ordinary or Bug Martini. :comics 123 jumps to an xkcd comic, p/n previous/next, z random, i preview, f/t/g transmit. :guestbook opens the older guestbook."
@@ -2229,7 +2258,7 @@ async def run_shell(reader, writer):
                     sub=cmd.partition(" ")[2].strip().lower()
                     if sub not in ("","remove","status"):
                         writer.write("Use :donate, :donate remove or :donate status.\r\n");await writer.drain();continue
-                    note="Open https://telnet.wiki.gd/ and type :donate within its HTTPS terminal. Never paste an API key into raw Telnet."
+                    note="Keep AI research available: contribute unused free OpenRouter requests. 50/day, or 1000/day after buying $10 in credits once (account-wide). Open https://telnet.wiki.gd/ and type :donate in its HTTPS terminal. Never paste a key into raw Telnet."
                     if vault:
                         try:
                             info=vault.status();note+="\r\nAvailable contributions: "+str(info["available_keys"])+"; verified local free-request balance: "+str(info["remaining"])+"."

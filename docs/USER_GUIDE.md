@@ -118,8 +118,14 @@ do not spend model calls. Conversations are session-local.
 
 No AI-service account is required to browse. To contribute, connect via
 [the HTTPS browser terminal](https://telnet.wiki.gd/) and type `:donate`
-at Wiki>. The private local entry masks the key and asks for explicit
-confirmation. No key is sent to the Telnet service. Use a dedicated
+at Wiki>. AI research uses donated free requests when the main allowance
+is exhausted. OpenRouter currently offers 50 free-model requests per day,
+or 1,000 per day after a one-time $10 credit purchase (account-wide, limits
+may change). The private local entry displays the dedicated key while
+typing, so keep the screen private; it asks for explicit confirmation.
+No key is sent to the Telnet service or included in Save text screen.
+Use Enter to continue, and q or / to cancel the instructions;
+a single / cancels key or receipt entry without needing Escape. Use a dedicated
 OpenRouter inference key from https://openrouter.ai/settings/keys with
 a credit limit of exactly $0, including BYOK usage. Choose your own
 expiry (or no expiry). Do not use a primary key or create accounts to

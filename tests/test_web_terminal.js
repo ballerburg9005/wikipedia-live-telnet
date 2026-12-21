@@ -159,3 +159,37 @@ test("M1 monochrome raster verifies CRC and preserves black/white bits",()=>{
   assert.deepEqual(Array.from(frame.pixels.slice(0,8)),[0,0,0,255,255,255,255,255]);
   raw[9]=1;assert.throws(()=>decodeMono(raw),/CRC/);
 });
+
+test("GRX/80 boot monitor and numbered text terminal advertise real formats",()=>{
+  const fs=require("node:fs");
+  const html=fs.readFileSync(path.join(__dirname,"../tools/web_demo/index.html"),"utf8");
+  assert.match(html,/RESEARCH TERMINAL \/ 01/);
+  assert.match(html,/GRAPHICS TERMINAL \/ 02/);
+  assert.match(html,/GRX\/80 MONITOR/);
+  assert.match(html,/SSTV\s+R24 R36 R72/);
+  assert.match(html,/RASTER J-92 GIF PCX M1/);
+  assert.doesNotMatch(html,/NO PICTURE RECEIVED|STANDBY/);
+});
+test("contribution instructions fit 40x16, visible key remains local, slash cancels",()=>{
+  const fs=require("node:fs"),vm=require("node:vm");
+  const js=fs.readFileSync(path.join(__dirname,"../tools/web_demo/app.js"),"utf8");
+  const Screen=require("../tools/web_demo/terminal.js");
+  const d={stage:"intro",action:"add",secret:"",screen:new Screen(40,16)};
+  const ctx=vm.createContext({donation:d,schedule(){},focusKeyboard(){},submitDonation(){throw Error("must not submit")}});
+  vm.runInContext(js.slice(js.indexOf("function donationLine("),js.indexOf("async function beginDonation("))+js.slice(js.indexOf("function endDonation("),js.indexOf("async function submitDonation(")),ctx);
+  ctx.drawDonation();
+  const intro=d.screen.text();
+  assert.match(intro,/KEEP AI RESEARCH ONLINE/);
+  assert.match(intro,/50 free requests\/day/);
+  assert.match(intro,/1000\/day/);
+  assert.match(intro,/Enter:continue/);
+  ctx.donationKey("Enter");
+  const sample="sk-or-v1-"+ "a".repeat(64);
+  ctx.donationText(sample);
+  assert.equal(d.secret,sample);
+  assert.match(d.screen.text(),/sk-or-v1-aaaa/);
+  ctx.donationKey("/");
+  assert.equal(ctx.donation,null);
+  assert.equal(d.secret,"");
+  assert.match(js,/screen\.text\(\)\.split\("\\n"\)/); // Save text excludes overlay.
+});

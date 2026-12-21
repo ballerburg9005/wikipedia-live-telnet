@@ -2,6 +2,18 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.11 — graphics monitor and reading during SSTV
+
+- Numbered research terminal and simulated GRX/80 graphics ROM monitor,
+  with the supported raster/SSTV formats and current receive mode.
+- Browser companion renders the article body before transmitting a
+  picture; navigation footer returns after the voice signal. Native
+  capture/companion clients retain their original framing and menus.
+- Clear contribution instructions, current OpenRouter free-tier quotas,
+  a locally visible dedicated key, and / cancellation without Escape.
+- Improved touch keyboard handling, retaining h/j/k/l, numeric selection
+  and plain terminal line-mode navigation.
+
 ## 1.2.10 — native Singularity Index reader
 
 - Public CSV exports for trend comparisons, unchanged indicators, current-year estimates and OpenRouter monthly tokens.

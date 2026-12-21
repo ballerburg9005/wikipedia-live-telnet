@@ -38,14 +38,14 @@ try{
  await key("[",true);await match(/Compose announcement/);await key("q");await match(/Wiki>/);
  console.log("PASS board draft cancelled via Ctrl+[");
  // No real key is sent to any endpoint; intercept outbound WS messages
- // and confirm masked sample text stays strictly local.
+ // and confirm visible sample text stays strictly local.
  await ev("window.testSent=[];const oldSend=socket.send.bind(socket);socket.send=x=>{window.testSent.push(x);oldSend(x)}");
- await command(":donate");await match(/PRIVATE CONTRIBUTION/);await match(/Paste key \(hidden\)/);
+ await command(":donate");await match(/KEEP AI RESEARCH ONLINE/);await match(/1000\/day/);await key("Enter");await match(/Paste your dedicated/);
  for(const k of "TEST-LOCAL-ONLY")await key(k);
- await match(/15 characters entered/);
+ await match(/TEST-LOCAL-ONLY/);
  assert.equal(await ev("window.testSent.some(x=>String(x).includes('TEST-LOCAL-ONLY'))"),false);
- assert.equal((await screen()).includes("TEST-LOCAL-ONLY"),false);
- await key("Escape");await match(/Wiki>/);
+ assert.equal((await screen()).includes("TEST-LOCAL-ONLY"),true);
+ await key("/");await match(/Wiki>/);
  console.log("PASS private contribution mode, no secret forwarded");
  await command(":market NVDA");await match(/NVDA.*NVIDIA/);
  await key("o");await match(/MARKET OBSERVATIONS/);await key("w");await match(/Wiki>/);
@@ -53,8 +53,10 @@ try{
  await command(":pdf https://arxiv.org/pdf/1706.03762");await match(/PDF PAGE 1/);
  await key("i");await match(/PDF page 1 \/ original layout/);
  await key("Enter");
- await until(()=>ev("document.getElementById('status').textContent.includes('voice channel')"),"PDF transmission start",30000);
+ await until(()=>ev("document.getElementById('status').textContent.includes('receiving picture')"),"PDF transmission start",30000);
  await until(()=>ev("voice?.rx?.row>0"),"PDF voice progress",20000);
+ await match(/PDF PAGE 1/);
+ assert.doesNotMatch(await screen(),/Page \d+\/\d+ h\/l/);
  await until(()=>ev("document.getElementById('bytes').textContent.includes('COMPLETE')"),"PDF live decode",55000);
  assert.equal(await ev("document.getElementById('save-image').disabled"),false);
  const image=await cdp("Page.captureScreenshot",{format:"png"});fs.writeFileSync(path.join(artifacts,"nic126-desktop.png"),Buffer.from(image.data,"base64"));

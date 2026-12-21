@@ -53,3 +53,18 @@ body.no-scanlines .terminal::after,body.no-scanlines .picture-display::after{dis
 @media(min-width:901px){.terminal-base{margin-bottom:4px}.hardware-heading label{white-space:nowrap}}
 @media(max-width:900px){.connection{flex-wrap:wrap}.buttons{justify-content:flex-start}.status{flex-basis:100%}.guide{grid-template-columns:1fr 1fr}.guide>div:first-child{grid-column:1/-1}}
 @media(max-width:570px){.guide{grid-template-columns:1fr;gap:18px}.guide>div:first-child{grid-column:auto}.buttons{gap:9px}.buttons label{gap:5px}.buttons select{max-width:150px}.connection{padding:14px 0}.display-options{gap:10px}header h1{letter-spacing:.07em}}
+
+/* Fictional second-machine ROM monitor, not part of the text terminal. */
+#no-picture{position:absolute;inset:0;place-items:start;text-align:left;padding:clamp(12px,4%,24px);gap:0;letter-spacing:0;background:#191a13;overflow:hidden}
+#receiver-boot{margin:0;max-width:100%;font-family:ui-monospace,"Courier New",monospace;font-size:clamp(9px,1.05vw,14px);line-height:1.55;white-space:pre;color:#ccad73;text-shadow:0 0 7px #c79a5370}
+#receiver-boot .boot-title{font-weight:bold;color:#f1d29a}
+#receiver-boot .boot-line{animation:rx-boot .25s ease-out both}
+#receiver-boot .boot-line:nth-of-type(3){animation-delay:.15s}
+#receiver-boot .boot-line:nth-of-type(4){animation-delay:.3s}
+#receiver-boot .boot-line:nth-of-type(5){animation-delay:.45s}
+#receiver-boot #rx-prompt{color:#f1d29a}
+.rx-cursor{animation:rx-cursor 1.1s steps(1,end) infinite}
+@keyframes rx-boot{from{opacity:0}to{opacity:1}}
+@keyframes rx-cursor{50%{opacity:0}}
+@media(max-width:900px){#receiver-boot{font-size:clamp(10px,2.1vw,14px)}}
+@media(prefers-reduced-motion:reduce){#receiver-boot .boot-line,.rx-cursor{animation:none}}

@@ -18,12 +18,19 @@ function stopAudio(){
   if(gain){try{gain.disconnect();}catch(_){}gain=null;}
   voice=null;voiceBusy=false;pendingTerminal="";
 }
-function modeUI(){const none=codecSelect.value==="none";receiver.hidden=none;document.querySelector(".station").classList.toggle("no-receiver",none);$("format-label").textContent=codecSelect.selectedOptions[0].textContent;$("volume-control").hidden=codecSelect.value!=="robot36";}
+const receiverModes={robot36:"SSTV / VIS AUTO",jpeg:"J-92 / JPEG",gif:"GIF87 / LZW",pcx:"PCX / RLE",mono:"M1 / 1-BIT",none:"DISABLED"};
+function modeUI(){
+  const codec=codecSelect.value,none=codec==="none";
+  receiver.hidden=none;document.querySelector(".station").classList.toggle("no-receiver",none);
+  $("format-label").textContent=codecSelect.selectedOptions[0].textContent;$("volume-control").hidden=codec!=="robot36";
+  $("rx-mode").textContent="MODE   "+receiverModes[codec];
+  $("rx-prompt").textContent=codec==="robot36"?"RX> AWAITING VIS":"RX> AWAITING FRAME";
+}
 codecSelect.addEventListener("change",modeUI);modeUI();
 volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value)/100;if(audioContext)audioContext.resume().catch(()=>{});});
 let socket = null, imageURL = null, count = 0, paintPending = false;
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.10\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.11\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -62,7 +69,7 @@ function resetImage() {
   generation++; stopAudio(); scan.hidden=true;$("save-image").disabled=true;
   if (imageURL) URL.revokeObjectURL(imageURL);
   imageURL = null; image.removeAttribute("src"); image.hidden = true;
-  waiting.hidden = false; bytes.textContent = "0 BYTES"; count = 0;
+  waiting.hidden = false; bytes.textContent = "0 BYTES"; count = 0; modeUI();
   $("picture-lamp").classList.remove("on");
 }
 function edgeColor(img){
@@ -75,7 +82,7 @@ function edgeColor(img){
 function startVoice(data){
   generation++;stopAudio();$("save-image").disabled=true;
   voiceBusy=true;inputEnabled(false);
-  setStatus("SSTV / voice channel - modem paused","online");
+  setStatus("SSTV / receiving picture - text paused","online");
   if(imageURL)URL.revokeObjectURL(imageURL);imageURL=null;
   image.removeAttribute("src");image.hidden=true;waiting.hidden=true;scan.hidden=false;
   const ctx=scan.getContext("2d");ctx.fillStyle="#101811";ctx.fillRect(0,0,320,240);
@@ -124,7 +131,7 @@ function finishVoice(ok){
     bytes.textContent=complete?"#"+count+" · SSTV RX "+v.rx.height+"/"+v.rx.height+" · COMPLETE":"SSTV SIGNAL INCOMPLETE";
     if(queued){screen.write(queued);schedule();}
     if(socket&&socket.readyState===WebSocket.OPEN){
-      setStatus("Connected / modem data restored","online");inputEnabled(true);terminal.focus();
+      setStatus("Connected / modem data restored","online");inputEnabled(true);focusKeyboard();
     }
   },Math.ceil((tail+.02)*1000));
 }
@@ -165,7 +172,7 @@ $("connect").addEventListener("click", () => {
   setStatus("Dialing NIC...", "connecting"); online(true);
   const url = new URL("ws", location.href); url.searchParams.set("size", sizeSelect.value); url.searchParams.set("picture",codecSelect.value); url.searchParams.set("baud",baud.value); url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(url); socket = ws; ws.binaryType = "arraybuffer";
-  ws.addEventListener("open", () => terminal.focus());
+  ws.addEventListener("open", () => focusKeyboard());
   ws.addEventListener("message", event => {
     if (ws !== socket) return;
     if (event.data instanceof ArrayBuffer) {
@@ -238,6 +245,8 @@ keyboard.addEventListener("compositionend",flushKeyboard);
 const keys = {Enter:"\r\n",Backspace:"\x7f",Tab:"\t",ArrowUp:"\x1b[A",ArrowDown:"\x1b[B",ArrowRight:"\x1b[C",ArrowLeft:"\x1b[D",Escape:"\x1b"};
 terminal.addEventListener("keydown", event => {
   if (!socket || socket.readyState !== WebSocket.OPEN || event.metaKey || event.altKey || event.isComposing) return;
+  if(event.target===keyboard&&softKeyboard()&&!event.ctrlKey&&
+     (["Unidentified","Process","Dead"].includes(event.key)||event.key.length===1))return;
   if(donation){
     if(event.ctrlKey&&event.key.toLowerCase()==="v")return;
     if(event.ctrlKey&&event.key.toLowerCase()==="c"&&String(window.getSelection()))return;
@@ -345,25 +354,33 @@ function donationLine(s,text){
 function drawDonation(){
   const d=donation;if(!d)return;
   const s=d.screen;s.reset();
-  donationLine(s,"NIC / PRIVATE CONTRIBUTION");
+  donationLine(s,"NIC / KEEP AI RESEARCH ONLINE");
   if(d.stage==="checking"){donationLine(s,"Checking contribution service...");}
-  else if(d.stage==="entry"){
+  else if(d.stage==="intro"){
+    donationLine(s,"AI research relies on OpenRouter. Donate unused free requests when our main allowance runs out.");
+    donationLine(s,"50 free requests/day; buy $10 credits once for 1000/day (20x, account-wide). Limits may change.");
+    donationLine(s,"Dedicated key: openrouter.ai/settings/keys");
+    donationLine(s,"Set credit limit $0; count BYOK. Choose expiry or none. Use your own key.");
+    donationLine(s,"Enter:continue  q or /:cancel");
+  }else if(d.stage==="entry"){
     if(d.action==="add"){
-      donationLine(s,"Dedicated key: openrouter.ai/settings/keys. Set credit limit exactly $0; count BYOK usage. Choose expiry or none. Use your own key.");
-      donationLine(s,"Encrypted storage; operator can access key. Revoke at OpenRouter.");
-      donationLine(s,"Paste key (hidden). Enter continues.");
-    }else donationLine(s,"Enter removal receipt (hidden).");
-    donationLine(s,d.secret.length?("["+d.secret.length+" characters entered]"):"[empty]");
-    donationLine(s,"Esc:cancel");
+      donationLine(s,"Paste your dedicated $0 key. It is visible only in this HTTPS screen; keep it private.");
+      donationLine(s,"Encrypted storage; operator can access it. Revoke at OpenRouter.");
+      donationLine(s,d.secret||"[empty]");
+    }else{
+      donationLine(s,"Paste your private removal receipt.");
+      donationLine(s,d.secret.length?("["+d.secret.length+" characters entered]"):"[empty]");
+    }
+    donationLine(s,"Enter:review  /:cancel");
   }else if(d.stage==="confirm"){
-    donationLine(s,d.action==="add"?"Authorize NIC free research requests using this key?":"Remove this contribution?");
-    donationLine(s,"y:confirm  Esc:cancel");
+    donationLine(s,d.action==="add"?"Authorize the NIC to use this key for free AI research requests? No paid requests.":"Remove this contribution?");
+    donationLine(s,"y:confirm  n/q or /:cancel");
   }else if(d.stage==="pending"){
     donationLine(s,"Verifying with provider. Please wait.");
   }else if(d.stage==="done"){
     donationLine(s,d.message);
     if(d.receipt){donationLine(s,"REMOVAL RECEIPT / save privately");donationLine(s,d.receipt);}
-    donationLine(s,"Enter / Esc:back to Wiki");
+    donationLine(s,"Enter/q or /:back to Wiki");
   }
   schedule();
 }
@@ -374,7 +391,7 @@ async function beginDonation(action){
   try{
     const r=await fetch("donations/status",{cache:"no-store"});
     const info=await r.json();if(d!==donation)return;
-    d.stage=info.enabled?"entry":"done";
+    d.stage=info.enabled?(d.action==="add"?"intro":"entry"):"done";
     if(!info.enabled)d.message="Contribution service unavailable.";
   }catch(_){if(d!==donation)return;d.stage="done";d.message="Contribution service unavailable.";}
   drawDonation();
@@ -385,15 +402,25 @@ function endDonation(){
   focusKeyboard();
 }
 function donationText(raw){
-  const d=donation;if(!d||d.stage!=="entry")return;
+  const d=donation;if(!d)return;
+  if(String(raw).trim()==="/"){donationKey("/");return;}
+  if(d.stage!=="entry"){
+    if(String(raw).length===1)donationKey(String(raw));
+    return;
+  }
   d.secret=(d.secret+String(raw).replace(/[^A-Za-z0-9_-]/g,"")).slice(0,d.action==="add"?80:43);
   drawDonation();
 }
 function donationKey(key){
   const d=donation;if(!d)return;
   if(d.stage==="pending")return;
-  if(key==="Escape"){endDonation();return;}
-  if(d.stage==="done"){if(key==="Enter")endDonation();return;}
+  if(key==="Escape"||key==="/"){endDonation();return;}
+  if(d.stage==="done"){if(key==="Enter"||key.toLowerCase()==="q")endDonation();return;}
+  if(d.stage==="intro"){
+    if(key==="Enter"){d.stage="entry";drawDonation();}
+    else if(["q","n"].includes(key.toLowerCase()))endDonation();
+    return;
+  }
   if(d.stage==="entry"){
     if(key==="Backspace")d.secret=d.secret.slice(0,-1);
     else if(key==="Enter"){if(d.secret)d.stage="confirm";}
@@ -401,7 +428,7 @@ function donationKey(key){
     drawDonation();
   }else if(d.stage==="confirm"){
     if(key.toLowerCase()==="y")submitDonation(d);
-    else if(key.toLowerCase()==="n"||key==="Enter")endDonation();
+    else if(["n","q"].includes(key.toLowerCase())||key==="Enter")endDonation();
   }
 }
 async function submitDonation(d){

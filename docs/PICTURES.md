@@ -143,8 +143,11 @@ The bridge converts that raster into phase-continuous 24 kHz, signed
 PCM over the WebSocket in real time**. The browser does not receive or
 decode a copy of the raster; it demodulates each arriving scan line or
 line pair, while playing the tones through its speakers at low gain.
-Text input is suspended and the next page is held until the voice
-signal has finished; keystrokes during the voice interval are discarded.
+For browser article, PDF, market and observatory readers, the current
+page body is restored before the voice signal begins. The navigation
+footer is withheld until the scan and audio tail finish, so the article
+can be read during transmission without an extra full redraw. Text input
+is suspended during the voice interval; keystrokes are discarded.
 The gain slider affects only the speaker, not the digital receiver.
 
 The ordinary Telnet version carries the printable GIF/JPEG/PCX raster

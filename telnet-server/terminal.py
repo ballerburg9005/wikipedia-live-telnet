@@ -56,6 +56,8 @@ class Terminal:
         self.line_open = False
         self.picture_mode = "off"
         self.picture_codec = "jpeg"
+        # Explicit browser transport capability, not a graphics opt-in.
+        self.inline_pictures = False
 
     @property
     def can_position(self):

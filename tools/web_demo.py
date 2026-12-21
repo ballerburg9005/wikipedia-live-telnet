@@ -234,9 +234,9 @@ class Demo:
             await ws.send_json({"type": "status", "text": "Dialing NIC..."})
             reader, writer = await asyncio.wait_for(telnetlib3.open_connection(
                 "127.0.0.1", self.upstream_port, encoding=False,
-                term="ANSI", cols=cols, rows=rows,
+                term="ANSI-NIC-WEB", cols=cols, rows=rows,
                 connect_minwait=0.1, connect_maxwait=2), 10)
-            setup, frames = Setup(cols, rows, codec), FrameFilter(typed=True)
+            setup, frames = Setup(cols, rows, codec), FrameFilter(typed=True, notice=b"")
             last_input=time.monotonic()
             line_busy=False
             hint=""
