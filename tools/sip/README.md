@@ -72,6 +72,14 @@ continue its data carrier through such a transmission; voice and modem
 data currently use separate calls. The browser voice-line simulation
 does switch modes in its custom receiver.
 
+
+For a paired receiver using a separate sound/voice path, the
+[split SSTV station guide](../../docs/SPLIT_SSTV.md) describes the
+Internet-side frame interception and standalone audio decoder.
+It does not inject tones into the live AudioSocket modem call or
+provide automatic SIP call pairing; the separate data/voice channels
+must be established independently.
+
 ## Isolated Docker lab
 
 Build the optional Asterisk and data bridge images separately from the

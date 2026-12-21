@@ -18,10 +18,13 @@ class FrameFilter:
     Keep at most a marker suffix during regular traffic. An incomplete or
     oversized frame is released rather than swallowing the terminal forever.
     """
-    def __init__(self,typed=False):
+    def __init__(self,typed=False,notice=b'[Picture received on companion display]',drop_invalid=False):
         self.pending=b''
         self.in_frame=False
         self.typed=typed
+        self.notice=notice
+        self.drop_invalid=drop_invalid
+        self.drop_tag=None
 
     def feed_events(self,data):
         """Return text and verified frames in original wire order."""
@@ -30,7 +33,28 @@ class FrameFilter:
         events=[]
         def output(value):
             if value: events.append(('text',value))
+        def invalid(value):
+            output(b'[Invalid picture dropped]' if self.drop_invalid else value)
         while self.pending:
+            if self.drop_tag:
+                end_marker=b'END RNET-'+self.drop_tag
+                end=self.pending.find(end_marker)
+                restart=self.pending.find(prefix)
+                if restart>=0 and (end<0 or restart<end):
+                    self.pending=self.pending[restart:]
+                    self.drop_tag=None
+                    self.in_frame=True
+                    continue
+                if end>=0:
+                    self.pending=self.pending[end+len(end_marker):]
+                    self.drop_tag=None
+                    self.in_frame=False
+                    continue
+                # Discard the oversized body incrementally. Retain only a
+                # possible fragmented end/start marker, never the payload.
+                keep=max(len(end_marker),len(prefix))-1
+                self.pending=self.pending[-keep:]
+                break
             if not self.in_frame:
                 start=self.pending.find(prefix)
                 if start<0:
@@ -48,22 +72,27 @@ class FrameFilter:
             end=self.pending.find(end_marker,newline)
             restart=self.pending.find(prefix,newline)
             if restart>=0 and (end<0 or restart<end):
-                output(self.pending[:restart]);self.pending=self.pending[restart:];continue
+                invalid(self.pending[:restart]);self.pending=self.pending[restart:];continue
             if end<0:
                 if len(self.pending)>MAX_FRAME:
-                    output(self.pending);self.pending=b'';self.in_frame=False
+                    invalid(self.pending)
+                    if self.drop_invalid:
+                        self.drop_tag=header[1]
+                        self.pending=self.pending[-max(len(end_marker),len(prefix))+1:]
+                    else:
+                        self.pending=b'';self.in_frame=False
                 break
             stop=end+len(end_marker)
             frame,self.pending=self.pending[:stop],self.pending[stop:]
             self.in_frame=False
             try:codec,picture=decode_frame_packet(frame)
             except ValueError:
-                output(frame);continue
+                invalid(frame);continue
             if not self.typed and codec!='jpeg':
                 # The simple local legacy monitor accepts JPEG only.
                 output(frame);continue
             events.append(('picture',(codec,picture) if self.typed else picture))
-            output(b'[Picture received on companion display]')
+            output(self.notice)
         return events
 
     def feed(self,data):
@@ -73,6 +102,11 @@ class FrameFilter:
     def flush(self):
         pending,self.pending=self.pending,b''
         self.in_frame=False
+        if self.drop_tag:
+            self.drop_tag=None
+            return b''
+        if self.drop_invalid and re.match(rb'BEGIN RNET-(JPEG|GIF|PCX|R24|R36|R72|M1) [0-9]{1,5} [a-f0-9]{64}\r?\n',pending):
+            return b'[Incomplete picture dropped]'
         return pending
 
 

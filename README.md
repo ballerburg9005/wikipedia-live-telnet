@@ -136,6 +136,13 @@ with `:pictures companion robot36` at the prompt. The companion intercepts
 checksummed picture frames without printing their base64 in the terminal.
 See the [picture protocol and serial integration guide](docs/PICTURES.md).
 
+For a real radio or serial station, the [split-channel SSTV relay and
+second-computer receiver](docs/SPLIT_SSTV.md) intercept pictures before
+the slow text link and transmit actual SSTV on a separate audio path.
+A phone can decode the signal directly, or a separate Pi/PC can demodulate
+it into M1 for the CP/M or C64 serial display. Text remains active during
+transmission; no SSTV tones are injected into an ordinary data modem.
+
 ## Dial-in and vintage hardware
 
 The optional SIP laboratory uses actual Bell 103 and V.21 modem tones
@@ -184,3 +191,4 @@ persistence, HTTPS, API limits, graphics and regression tests.
 For a display problem, include the client, hardware or emulator, profile,
 screen dimensions, character set, command and last visible line.
 GPLv3. Contributions welcome.
+

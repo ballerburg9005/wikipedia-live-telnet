@@ -99,6 +99,18 @@ frame is buffered before sending, with one pending image allowed; if the
 graphics queue fills, request the dropped picture again. This is a digital
 picture channel, not SSTV audio. Ordinary Telnet is plaintext.
 
+
+## Two computers with an actual SSTV audio channel
+
+The same binaries also work as receive-only graphics terminals, with
+no Internet connection on the second vintage machine. The
+[split-channel SSTV gateway](../../docs/SPLIT_SSTV.md) sends real audio
+over an independent speaker/cable/radio path, while the first machine
+continues to navigate the NIC over the data path. At the receiving end
+`tools/sstv_receiver.py` demodulates the waveform into grayscale M1
+and sends it to the second machine's serial port. No changes to the
+COM/PRG files are needed.
+
 ## M1 wire protocol
 
 Printable ASCII framing, compatible with the existing RNET channel:

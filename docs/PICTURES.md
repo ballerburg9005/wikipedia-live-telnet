@@ -177,3 +177,12 @@ received image as PNG, including actual demodulated SSTV pixels.
 ## Native 8-bit clients
 
 Select `companion mono` for packed monochrome pictures. See the [native hardware and protocol guide](../clients/retro/README.md) for CP/M and C64 binaries, wiring, serial settings and the dual-port relay.
+
+## Separate physical SSTV channel
+
+For a real serial terminal, connected-mode packet node, or independent
+voice/audio path, use the [split-channel gateway and audio receiver](SPLIT_SSTV.md).
+The Internet-side relay strips the verified frames before the data link,
+generates actual SSTV on a dedicated sound device and keeps text flowing.
+A second computer can receive the waveform through its audio input and
+convert grayscale to M1 for the existing C64/CP/M serial clients.

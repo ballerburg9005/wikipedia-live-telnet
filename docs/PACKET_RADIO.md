@@ -42,3 +42,13 @@ sends real modem tones through SIP; it is not an AX.25 radio modem.
 Actual on-air testing with TNCs and packet nodes is still outstanding.
 
 For serial-connected equipment, the [native CP/M and C64 clients and serial bridge](../clients/retro/README.md) accept the optional M1 monochrome channel. Use tiny pictures on constrained links; text-only remains the best default for slow packet channels.
+
+## Split text / SSTV gateway
+
+A station at the Internet end can now use `tools/packet_bridge.py` as
+a local connected-mode byte-stream relay. It intercepts NIC image frames
+before the TNC, emits actual SSTV on a separate ALSA sound output, and
+keeps the normal text stream active. The second receiving radio/audio
+chain can feed a phone or the experimental audio-to-M1 serial adapter
+for C64/CP/M. See the [complete split-channel diagram, setup and tests](SPLIT_SSTV.md).
+No automatic RF keying or same-frequency modem interruption is implemented.
