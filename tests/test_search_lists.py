@@ -9,7 +9,7 @@ from test_gateway import Wire,keyboard
 
 class SearchLists(unittest.IsolatedAsyncioTestCase):
     def test_dates_and_columns(self):
-        for date,expected in (("2026-2-3","02/26"),("2026-02","02/26"),("2026","2026"),("Mon, 21 Dec 2026 11:25:00 GMT","12/26"),("February 3, 2026","02/26"),("",""),("unknown","")):
+        for date,expected in (("2026-2-3","02/26"),("2026-02","02/26"),("2026","2026"),("Mon, 21 Dec 2026 11:25:00 GMT","12/26"),("February 3, 2026","02/26"),("2026 Feb 12","02/26"),("2026 February","02/26"),("2026 2 12","02/26"),("2024 Dec-Jan","2024"),("2024 Winter","2024"),("",""),("unknown","")):
             self.assertEqual(short_publication_date(date),expected)
         for cols in (40,80,132):
             for enc in ("ascii","utf-8"):

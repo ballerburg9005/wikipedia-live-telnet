@@ -176,7 +176,9 @@ def parse_pubmed(raw):
                 for author in art.findall("AuthorList/Author")[:30]:
                     name=" ".join(x for x in (text(author,"ForeName"),text(author,"LastName")) if x)
                     authors.append(name or text(author,"CollectiveName"))
-                date=art.find("Journal/JournalIssue/PubDate")
+                date=art.find("ArticleDate[@DateType='Electronic']")
+                if date is None:date=node.find("PubmedData/History/PubMedPubDate[@PubStatus='epublish']")
+                if date is None:date=art.find("Journal/JournalIssue/PubDate")
                 date_text=" ".join(x for x in (text(date,"Year"),text(date,"Month"),text(date,"Day"),text(date,"MedlineDate")) if x) if date is not None else ""
                 paragraphs=[]
                 for para in art.findall("Abstract/AbstractText"):
@@ -496,7 +498,7 @@ async def article_page(session, item, original_title=None):
         raw,final=await fetch(session,item.url)
         title,body=await asyncio.to_thread(extract_text,raw,"",18000)
         from retrieval import section_url
-        if (section_url(final) and (original_title or item.kind=="feed")) or generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<40 or body.strip().casefold()==title.strip().casefold():
+        if (section_url(final) and (original_title or item.kind=="feed")) or generic_page(final,title,body) or urlsplit(final).hostname=="news.google.com" or len(body)<(220 if original_title else 40) or body.strip().casefold()==title.strip().casefold():
             return None
         if original_title:
             # Search results may redirect to a homepage, generic login or

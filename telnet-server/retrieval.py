@@ -792,13 +792,23 @@ def short_publication_date(value):
     if not isinstance(value,str):return ""
     value=value.strip()
     if re.fullmatch(r"\d{4}",value):return value
+    # PubMed journal issues often use YYYY Mon DD or YYYY Mon, not ISO.
+    # Do not infer a month from a season, range, or year-only record.
+    journal=re.fullmatch(r"(\d{4})[ /]+([A-Za-z]+|\d{1,2})(?:[ /]+\d{1,2})?",value)
+    if journal:
+        year=int(journal[1]);token=journal[2]
+        try:
+            month=int(token) if token.isdigit() else next(i for i in range(1,13) if token.casefold() in (datetime(2000,i,1).strftime("%b").casefold(),datetime(2000,i,1).strftime("%B").casefold()))
+            if 1<=month<=12:return f"{month:02d}/{year%100:02d}"
+        except (ValueError,StopIteration):pass
+        return str(year)
     match=re.match(r"^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2})(?:[T ].*)?)?$",value)
     if match:
         year,month=int(match[1]),int(match[2])
         if 1<=month<=12:return f"{month:02d}/{year%100:02d}"
     normalized=normalize_publication_value(value)
     date=publication_date(normalized)
-    return date.strftime("%m/%y") if date else ""
+    return date.strftime("%m/%y") if date else value[:4] if re.match(r"^\d{4}\b",value) else ""
 
 
 def publication_date(value):
