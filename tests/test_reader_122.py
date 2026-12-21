@@ -98,13 +98,34 @@ class Graphs(unittest.TestCase):
         self.assertEqual(len(period_points(*a,"week",intraday=True)),168)
         self.assertGreater(len(comparison_series(a,b,"week",intraday=True)[0]),7)
         plot="\n".join(comparison_lines(a,b,"week",78,24))
-        self.assertIn("A BTC-EUR",plot);self.assertIn("B NVDA",plot);self.assertIn(".",plot);self.assertIn(",",plot)
+        self.assertIn("A BTC-EUR",plot);self.assertIn("B NVDA",plot);self.assertIn("A:168 B:168 pts",plot)
         self.assertIn("14.12",plot);self.assertIn("20.12",plot)
         text=chart_lines(*a,"week",78,24)
         self.assertTrue(any(x.count("+")>=3 for x in text))
+        self.assertIn("(168 pts)"," ".join(text))
+        self.assertIn("* Observed 1h bars"," ".join(text))
         for mode,size,dim in (("jpeg","full",(320,240)),("robot36","frame",(320,240)),("robot24","tiny",(160,120)),("robot72","huge",(320,240))):
             im=Image.open(BytesIO(market_picture([a,b],"week",size,mode)))
             self.assertEqual(im.size,dim)
+
+    def test_ascii_only_marks_actual_samples(self):
+        from stations import chart_lines, grid_observations, comparison_lines
+        t=int(datetime(2026,12,14,tzinfo=timezone.utc).timestamp())
+        meta={"symbol":"BTC-USD","instrumentType":"CRYPTOCURRENCY","nic_interval":"1h"}
+        points=[(t,10),(t+2*3600,12),(t+6*86400,11)]
+        width=78;rows=9
+        lines=chart_lines(meta,points,"week",width,24)
+        # Three genuine samples, no fabricated points in the long outage.
+        trace=[row[6:] for row in lines[4:4+rows]]
+        self.assertEqual(sum(row.count("*") for row in trace),3)
+        self.assertTrue(all(set(row)<=set(" *") for row in trace))
+        self.assertIn("(3 pts)",lines[3])
+        # Every plotted glyph is backed by at least one sample, including overlap.
+        grid=[list("     ") for _ in range(3)]
+        grid_observations(grid,[(0,0),(4,2),(4,2)],"A")
+        grid_observations(grid,[(4,2),(1,1)],"B")
+        grid_observations(grid,[(4,2)],"A")
+        self.assertEqual(["".join(row) for row in grid],["A    "," B   ","    *"])
 
     def test_comparison_retains_crypto_weekend_and_does_not_bridge_market_closure(self):
         from stations import comparison_series, observation_segments, market_picture, quote_holds, comparison_lines
@@ -124,7 +145,10 @@ class Graphs(unittest.TestCase):
         self.assertEqual(len(holds),5)
         self.assertEqual(holds[-1],(bb[-1][0],aa[-1][0],bb[-1][1]))
         self.assertEqual(quote_holds(observation_segments(aa,"week",a[0],True),a[0],aa[-1][0]),[])
-        self.assertIn(";", "\n".join(comparison_lines(a,b,"week",78,24)))
+        text=comparison_lines(a,b,"week",78,24)
+        self.assertIn("A/B observed bars", " ".join(text))
+        for row in text[3:12]:
+            self.assertTrue(set(row[9:])<=set(" AB*"))
         im=Image.open(BytesIO(market_picture([a,b],"week","frame","robot36"))).convert("RGB")
         pixels=list(im.getdata())
         self.assertGreater(sum(g>r+30 and b>r+30 for r,g,b in pixels),100)

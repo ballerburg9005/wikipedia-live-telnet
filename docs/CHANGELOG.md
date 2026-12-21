@@ -2,6 +2,9 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.21 — actual observations in ASCII market charts
+- Text market charts now use the same provider observations as picture charts: intraday hourly bars for 7/14/28-day ranges, five-minute session bars and daily bars for six months. Marks are actual samples, with no interpolated connectors or stale-price marks; overlapping samples share a cell. Comparisons retain both instruments' own samples and use A/B/*.
+
 ## 1.2.20 — 1981 default PC and improved reduced pictures
 - PC-88 defaults to the 1981 MDA/CGA character ROMs and 1200 bps. Existing user selections are remembered.
 - CGA t sends 160x100 instead of 80x50, including photos, charts and generated maps. It has a quarter of full-frame raw pixels, with native 2x expansion. Legacy 80x50 decoding remains supported.

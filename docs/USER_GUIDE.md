@@ -172,13 +172,9 @@ be delayed, and can be missing. Metals are futures rather than spot quotes.
 | f / t / g | Transmit full, tiny or huge picture chart |
 | o | Inspect dated provider observations and historical-series URLs |
 
-ASCII charts show compact daily marks for longer periods (the last hourly
-bar where hourly data is used, not necessarily the official closing price). The HQ graphics
-plot actual hourly observations for shorter ranges where available and daily
-observations for six months. A single exchange-traded security uses trading time: consecutive actual bars are equally spaced and unobserved (including market-closed) hours are omitted. Tick labels are actual observed dates, not interpolated timestamps. This joins successive bars without suggesting an overnight trade. Press o to inspect the exact provider times and values. Comparisons normalize each instrument at its
-first common time bucket and retain each asset's timestamps. Intraday
-comparisons show thin dashed last quotes during exchange closures or missing
-intervals; solid strokes are observations. In comparisons, daily-close plots connect adjacent
+ASCII charts use the same actual observations as the HQ graphics: five-minute bars for the latest session, hourly bars for 7/14/28-day ranges, and daily bars for six months where available. Each plotted star (or A/B marker, with * for overlap in comparisons) represents one or more real observations mapped to the character grid; no connectors or repeated stale quotes are plotted in ASCII. Multiple samples can be in the same character cell. A single exchange-traded security uses trading time: consecutive actual bars are equally spaced and unobserved (including market-closed) hours are omitted. Tick labels are actual observed dates, not interpolated timestamps. Press o to inspect the exact provider times and values. Comparisons normalize each instrument at its
+first common time bucket and retain each asset's timestamps. The picture charts can show thin dashed last quotes during exchange closures or missing
+intervals; solid strokes connect observations. In comparisons, daily-close picture plots connect adjacent
 trading sessions across ordinary weekends and holiday weekends, without adding
 any synthetic daily observations. Longer missing intervals remain distinct. The two colored traces survive SSTV encoding;
 dates are DD.MM. Comparisons show percentage changes in the quoted currencies,

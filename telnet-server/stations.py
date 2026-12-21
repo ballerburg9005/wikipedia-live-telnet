@@ -199,8 +199,8 @@ async def market_data(symbol,period):
             return _cache[key][1]
         try:
             async with web_session() as session:
-                # Short ranges use actual intraday observations for the image
-                # chart; the text chart can still show daily closes efficiently.
+                # Short ranges share actual intraday observations across
+                # text and image charts. Six months use daily provider bars.
                 url='https://query1.finance.yahoo.com/v8/finance/chart/'+quote(symbol,safe='')
                 params=({'range':'1d','interval':'5m'} if period=='day' else
                         {'range':'6mo','interval':'1d'} if period=='halfyear' else
@@ -247,22 +247,25 @@ def axis_rows(first,last,plotw,lw,period,ticks=None):
         labels[start:start+len(label)]=label;taken.append((start,start+len(label)-1))
     return [" "*lw+"+"+"".join(axis)," "*(lw+1)+"".join(labels).rstrip()]
 
-def grid_series(grid,coords,point,stroke):
-    def put(x,y,ch):
+def grid_observations(grid,coords,point):
+    """Mark only observed samples; multiple samples can occupy one cell.
+
+    A shared A/B cell is marked '*'. No pixels or cells are generated
+    by interpolating between observations or repeating stale prices.
+    """
+    for x,y in coords:
         old=grid[y][x]
-        if old==" " or old in (point,stroke):
-            grid[y][x]=ch
-        elif old!=ch:grid[y][x]="*"
-    for (x0,y0),(x1,y1) in zip(coords,coords[1:]):
-        steps=max(abs(x1-x0),abs(y1-y0),1)
-        for k in range(1,steps):
-            put(round(x0+(x1-x0)*k/steps),round(y0+(y1-y0)*k/steps),stroke)
-    for x,y in coords:put(x,y,point)
+        if old==" " or old==point:grid[y][x]=point
+        else:grid[y][x]="*"
+
+def observation_interval(meta):
+    interval=meta.get("nic_interval")
+    return (interval+" ") if interval in ("5m","1h","1d") else ""
 
 def chart_lines(meta,points,period,width,height):
-    """Low-byte text chart: daily marks and connected segments, labeled axes."""
+    """Low-byte plot of actual provider bars at character-cell resolution."""
     width=max(18,width);height=max(3,min(9,height-8))
-    points=period_points(meta,points,period)
+    points=period_points(meta,points,period,intraday=True)
     if not points:return ["No market observations available."]
     kind=str(meta.get("instrumentType","")).upper();crypto=kind=="CRYPTOCURRENCY"
     currency=str(meta.get("currency",""))[:8];symbol=str(meta.get("symbol",""))[:16]
@@ -276,7 +279,7 @@ def chart_lines(meta,points,period,width,height):
     t0,t1=points[0][0],points[-1][0]
     trading_time=is_session_instrument(meta)
     coords=[(round((i/max(1,len(points)-1) if trading_time else (t-t0)/max(1,t1-t0))*(plotw-1)),round((hi-v)*(height-1)/span) if span else height//2) for i,(t,v) in enumerate(points)]
-    grid_series(grid,coords,"*",".")
+    grid_observations(grid,coords,"*")
     lines=[f"{symbol} | {label}",{"week":"7 CALENDAR DAYS" if crypto else "LAST 7 TRADING SESSIONS","day":"LATEST DAY / UTC" if crypto else "LATEST SESSION / UTC","fortnight":"LAST 14 CALENDAR DAYS","month":"LAST 28 CALENDAR DAYS","halfyear":"LAST 6 MONTHS"}[period],f"Last {fmt(last)} {currency}"]
     lines.append(f"Period {100*(last/first-1):+.2f}% ({len(points)} pts)" if first else f"{len(points)} observations")
     for y,row in enumerate(grid):
@@ -285,7 +288,7 @@ def chart_lines(meta,points,period,width,height):
         lines.append(axis[-lw:].rjust(lw)+("+" if tick else "|")+"".join(row))
     lines.extend(axis_rows(t0,t1,plotw,lw,period,observation_ticks(points,min(7,max(2,plotw//8)),period) if trading_time else None))
     if trading_time:lines.append("Trading-time axis / observed bars only")
-    if period!="day" and meta.get("nic_interval")=="1h":lines.append("Last hourly bar per day (not official close)")
+    lines.append("* Observed "+observation_interval(meta)+"bars; cells may overlap")
     lines.append("Yahoo Finance / may be delayed")
     if kind=="FUTURE":lines.append("Futures contract, not spot price")
     lines.append("UTC "+datetime.fromtimestamp(t1,timezone.utc).strftime("%Y-%m-%d %H:%M"))
@@ -388,7 +391,7 @@ def quote_holds(segments,meta,end):
     return holds
 
 def comparison_lines(a,b,period,width,height):
-    series=comparison_series(a,b,period)
+    series=comparison_series(a,b,period,intraday=True)
     if not series:return ["No overlapping market observations for this period."]
     label=lambda d:d[0].get("symbol","?")
     lw=min(8,width//2-1);plotw=max(3,width-lw-1);h=max(3,min(9,height-8))
@@ -397,15 +400,8 @@ def comparison_lines(a,b,period,width,height):
     grid=[[" "]*plotw for _ in range(h)]
     def coord(t,v):
         return round((t-first)*(plotw-1)/max(1,last-first)),round((hi-v)*(h-1)/(hi-lo)) if hi!=lo else h//2
-    for instrument,points,ch,stroke in zip((a,b),series,"AB",".,"):
-        for segment in observation_segments(points,period,instrument[0]):
-            grid_series(grid,[coord(t,v) for t,v in segment],ch,stroke)
-    for instrument,points,mark in zip((a,b),series,":;"):
-        segments=observation_segments(points,period,instrument[0])
-        for start,end,value in quote_holds(segments,instrument[0],last):
-            x0,y=coord(start,value);x1,_=coord(end,value)
-            for x in range(x0+1,x1+1,2):
-                if grid[y][x]==" ":grid[y][x]=mark
+    for points,ch in zip(series,"AB"):
+        grid_observations(grid,[coord(t,v) for t,v in points],ch)
     left=f"A {label(a)} {series[0][-1][1]:+.2f}%";right=f"B {label(b)} {series[1][-1][1]:+.2f}%"
     lines=[f"{label(a)} vs {label(b)}",f"Change from common start (%) / A:{len(series[0])} B:{len(series[1])} pts"]
     if len(left)+len(right)+2<=width:lines.append(left+" "*(width-len(left)-len(right))+right)
@@ -415,7 +411,7 @@ def comparison_lines(a,b,period,width,height):
         axis=f"{hi-(hi-lo)*y/(h-1):+.2f}" if tick else ""
         lines.append(axis[-lw:].rjust(lw)+("+" if tick else "|")+"".join(row))
     lines.extend(axis_rows(first,last,plotw,lw,period))
-    lines.extend(["A . / B , / * overlap. : ; last quote (no data).","Yahoo Finance / UTC / quoted currency changes."])
+    lines.extend(["A/B observed bars; * overlap; blank = no mark.","Yahoo Finance / UTC / quoted currency changes."])
     return [x[:width] for x in lines]
 
 def observation_lines(data,period,width):
