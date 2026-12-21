@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.9 — Network Information Center**
+**WIKI TELNET NIC 1.2.10 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -23,6 +23,10 @@ Download [Z80 CP/M NIC.COM](clients/retro/bin/NIC.COM) or
 CP/M saves portable bitmaps. [Hardware settings, two-port relay and build guide](clients/retro/README.md).
 The native clients are experimental and require a compatible serial
 adapter/modem or the provided serial-to-Telnet relay.
+
+### AI indicators
+
+Use `:index` to browse the Singularity Index public datasets, or `:index tokens` for monthly OpenRouter observations. Search specific indicators with `:index <topic>`. The original data sources and publisher caveats remain linked.
 
 ### Observatory
 

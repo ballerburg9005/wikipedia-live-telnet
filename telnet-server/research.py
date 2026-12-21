@@ -385,6 +385,9 @@ class ResearchService:
             try:
                 if mode in ("pubmed","science","oa","arxiv","paper","arxiv-id"):
                     return await asyncio.wait_for(science_search(mode,term), 28)
+                if mode == "singularity":
+                    from singularity import singularity_sources
+                    return await asyncio.wait_for(singularity_sources(term),18)
                 if mode == "fulltext":
                     return await asyncio.wait_for(open_fulltext(term), 18)
                 from stations import internet_archive,archive_text,wiby_search,space_alerts,comic_search,solar_status,aurora_watch,cloudflare_incidents,network_outages,disaster_updates

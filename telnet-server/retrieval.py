@@ -540,6 +540,9 @@ def deduplicate(sources, query, news=False):
     return result
 
 async def retrieve(query):
+    from singularity import is_dashboard,overview
+    if is_dashboard(query.strip()) or query.strip().casefold().rstrip("/")=="singularity-index.org":
+        return [overview()]
     direct = re.findall(r"https?://[^\s<>]+", query)
     if not direct and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:/[^\s]*)?",query.strip()):
         direct=["https://"+query.strip()]
@@ -582,6 +585,7 @@ async def retrieve(query):
                 groups.append(await search("https://news.google.com/rss/search",parse_feed,{"q":expanded,"hl":"en-US","gl":"US","ceid":"US:en"}))
             results = deduplicate([x for group in groups for x in group], query, news)[:MAX_RESULTS+2]
         async def enrich(source):
+            if source.kind=="indicator" and source.opened:return source
             # Google News RSS redirect links often resolve to a consent or JS
             # page, not the publisher. Preserve labeled headlines instead.
             if not direct and urlsplit(source.url).hostname == "news.google.com":

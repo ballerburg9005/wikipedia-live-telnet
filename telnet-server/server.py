@@ -892,7 +892,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
         return await show_market(writer,reader,symbol,line_width,page_size)
     status = {"pdf":"Extracting public PDF...", "doi":"Looking for accessible paper records...", "pubmed":"Searching PubMed...", "science":"Searching science indexes...", "oa":"Searching open-access literature...",
               "arxiv":"Searching arXiv...", "feed":"Loading feed...", "paper":"Loading paper...",
-              "fulltext":"Loading open-access full text...", "news":"Searching news..."}.get(mode,"Searching web...")
+              "fulltext":"Loading open-access full text...", "news":"Searching news...", "singularity":"Loading Singularity Index..."}.get(mode,"Searching web...")
     writer.finish_line()
     writer.write(status+"\r\n")
     await writer.drain()
@@ -913,7 +913,7 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
             writer.write("No matching records returned. Try fewer search terms, :library or a direct URL.\r\n")
         await writer.drain()
         return False
-    direct = (query.strip().startswith(("https://","http://")) or mode in ("paper","fulltext","arxiv-id","pdf","doi")) and len(sources)==1
+    direct = (query.strip().startswith(("https://","http://")) or mode in ("paper","fulltext","arxiv-id","pdf","doi","singularity")) and len(sources)==1
     selected=0
     opened={}
     adjacent=False
@@ -1032,7 +1032,7 @@ HOME_LINES=[
     "----------------------------------",
     "REFERENCE  Wikipedia topic  :random",
     "DISPATCH   :brief  :news  :feeds  :wire",
-    "SCIENCE    :science  :pubmed  :arxiv",
+    "SCIENCE    :science  :pubmed  :arxiv  :index",
     "DOCUMENTS  :paper  :doi  :oa  :pdf",
     "LIBRARY    :library  :archive  :learn",
     "MARKETS    :market  :quotes",
@@ -1967,7 +1967,7 @@ async def send_picture_frame(writer,reader,jpeg,width,codec,size="full"):
     return False
 
 async def show_brief(conf,writer,reader,width,page_size):
-    entries=[("AI / AGI research",":news artificial general intelligence"),("Frontier science",":feed https://www.sciencedaily.com/rss/top/science.xml"),("AI preprints",":feed https://rss.arxiv.org/rss/cs.AI"),("Space dispatch",":feed https://www.nasa.gov/news-release/feed/"),("Mathematics and physics",":feed https://www.quantamagazine.org/feed/"),("Market wire",None)]
+    entries=[("AI / AGI research",":news artificial general intelligence"),("AI impact / Singularity Index",":index"),("Frontier science",":feed https://www.sciencedaily.com/rss/top/science.xml"),("AI preprints",":feed https://rss.arxiv.org/rss/cs.AI"),("Space dispatch",":feed https://www.nasa.gov/news-release/feed/"),("Mathematics and physics",":feed https://www.quantamagazine.org/feed/"),("Market wire",None)]
     selected=0
     while True:
         selected=await select_option([x[0] for x in entries],writer,reader,page_size,"Research dispatch",initial_index=selected)
@@ -1983,6 +1983,7 @@ MORE_HELP={
     "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
     "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. Single stocks use trading time (observed bars only). A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart; o shows raw provider timestamped values.",
     "weather":"Use :weather city, country for the seven-day Open-Meteo forecast. i opens observed radar; u opens hourly wind/gusts/rain. :radar city is direct; p/n moves through past observations; z changes scale. :wind or :windy city opens model wind data and a Windy map link; m opens the regional model wind field. i previews graphics, f/t/g sends images. :solar lists actual NASA/NOAA solar images (i), and :aurora provides space-weather data. No arrow keys required.",
+    "index":"Use :index to browse Singularity Index. :index trends, hockey, flat, current, tokens or all opens the publisher CSV exports. :index <indicator> searches reviewed indicators. Data is reported as published; correlations do not prove causation.",
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
     "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches; :outages, :incidents, :disasters, :solar, :aurora. Excerpts do not imply access to entire articles.",
@@ -2011,7 +2012,7 @@ async def show_morehelp(writer,reader,query,width,page_size):
 async def show_learn(conf,writer,reader,topic,width,page_size):
     entries=[("Overview / reference",None),("Textbooks and tutorials",":library"),("Research papers",":science "+topic),("Preprints",":arxiv "+topic),("Web resources",topic+" tutorial"),("Latest developments",":news "+topic)]
     if topic.casefold() in ("agi","artificial general intelligence","asi","artificial superintelligence"):
-        entries=[("Concepts: artificial general intelligence",None),("METR: evaluations and research",":feed https://metr.org/feed.xml"),("LifeArchitect: ASI indicators","https://lifearchitect.ai/asi/"),("Research: AI capability evaluations",":arxiv language model capability evaluation"),("AI safety research",":science AI safety evaluations"),("Latest reported developments",":news artificial general intelligence"),("Textbooks and tutorials",":library")]
+        entries=[("Concepts: artificial general intelligence",None),("METR: evaluations and research",":feed https://metr.org/feed.xml"),("LifeArchitect: ASI indicators","https://lifearchitect.ai/asi/"),("Singularity Index: AI impact indicators",":index"),("Research: AI capability evaluations",":arxiv language model capability evaluation"),("AI safety research",":science AI safety evaluations"),("Latest reported developments",":news artificial general intelligence"),("Textbooks and tutorials",":library")]
     selected=0
     while True:
         selected=await select_option([x[0] for x in entries],writer,reader,page_size,"Study / "+topic,initial_index=selected)
@@ -2274,6 +2275,8 @@ async def run_shell(reader, writer):
                     if url: await show_picture(writer,reader,url,article_width,page_size,send=c in (":frame",":tinyframe",":hugeframe"),tiny=c==":tinyframe",huge=c==":hugeframe")
                 elif c in (":aurora",":solar",":spacealerts",":incidents",":outages",":disasters"):
                     await browse_web(CONF,writer,reader,c,article_width,page_size)
+                elif c in (":index",":singularity"):
+                    await browse_web(CONF,writer,reader,cmd,article_width,page_size)
                 elif c==":brief":
                     await show_brief(CONF,writer,reader,article_width,page_size)
                 elif c in (":situation",":wire"):

@@ -66,6 +66,9 @@ async def indexed_sources():
 async def curated(query,news=False):
     from dataclasses import replace
     sources=await indexed_sources()
+    if not news:
+        from singularity import overview
+        sources=sources+[overview()]
     # Do not advertise undated reference pages as news.
     return [replace(s,links=list(s.links),images=list(s.images)) for s in sources if relevance(s,query) and (not news or s.published)]
 

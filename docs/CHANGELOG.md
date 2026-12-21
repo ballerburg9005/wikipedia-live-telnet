@@ -2,6 +2,11 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.10 — native Singularity Index reader
+
+- Public CSV exports for trend comparisons, unchanged indicators, current-year estimates and OpenRouter monthly tokens.
+- Search reviewed indicators, access original sources, and browse through the existing keyboard-only reader.
+
 ## 1.2.9 — security and availability
 
 - Bound raw Telnet admission and input, including incomplete negotiation; avoid retaining closed protocol objects.

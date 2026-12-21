@@ -37,6 +37,7 @@ FEEDS = [
     ("LifeArchitect - ASI monitor", "https://lifearchitect.ai/asi/"),
     ("LifeArchitect - Updates", "https://lifearchitect.ai/feed/"),
     ("METR - Research updates", "https://metr.org/feed.xml"),
+    ("Singularity Index - AI impact indicators", "https://singularity-index.org/"),
     ("Hacker News", "https://news.ycombinator.com/rss"),
     ("Reclaim The Net", "https://reclaimthenet.org/feed"),
     ("EarthSky", "https://earthsky.org/feed/"),
@@ -59,6 +60,13 @@ def valid_link(label, url):
 def route_query(query):
     """Recognize native databases and explicitly supported public record URLs."""
     q = query.strip()
+    from singularity import is_dashboard
+    if q.casefold().rstrip("/")=="singularity-index.org" or is_dashboard(q):
+        return "singularity",""
+    m=re.fullmatch(r":(?:index|singularity)(?:\s+(.*))?",q,re.I)
+    if m:return "singularity",(m[1] or "").strip()
+    if q.lower().startswith(":feed ") and is_dashboard(q.partition(" ")[2].strip()):
+        return "singularity",""
     m = re.match(r"^:(pubmed|papers|science|arxiv|paper|feed|news|pdf|doi|oa)(?:\s+(.*))?$", q, re.I)
     if m:
         mode = m[1].lower()
