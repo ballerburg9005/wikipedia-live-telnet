@@ -1,0 +1,29 @@
+NIC PC-88 dual-monitor laboratory — upstream source and licenses
+
+PCjs 2.32, MIT, copyright Jeff Parsons
+https://github.com/jeffpar/pcjs/tree/717ab3a393121fb56ba54a6266c7f7133d4d1322
+License: /dual-assets/pcjs-license.txt
+The uncompiled JavaScript is the emulator itself.
+
+GLaBIOS 0.8.0, GPLv3, copyright 640KB and contributors
+https://github.com/640-KB/GLaBIOS/tree/v0.8.0
+Original release: https://github.com/640-KB/GLaBIOS/releases/tag/v0.8.0
+The BIOS is the 8P ROM for the original PC; JSON packaging only.
+
+FreeDOS 1.4 floppy edition (GPL and other free licenses)
+https://www.freedos.org/
+https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.4/
+Kernel source: https://github.com/FDOS/kernel
+FreeCOM source: https://github.com/FDOS/freecom
+KERNEL.SYS and COMMAND.COM are unmodified from the 1.4 floppy edition.
+The 360 KB NIC floppy adds only configuration/autoexec and NICDUAL.COM.
+The original FreeDOS public distribution includes links to its source packages.
+
+Font8x8 — public domain, Daniel Hepper and Marcel Sondaar
+https://github.com/dhepper/font8x8/tree/8e279d2d864e79128e96188a6b9526cfa3fbfef9
+ASCII glyphs expanded to MDA 8x14 cells and CGA 8x8 cells.
+No archived proprietary IBM BIOS, DOS, or font ROM is required.
+
+NIC native client and web wrapper:
+https://github.com/ballerburg9005/wikipedia-live-telnet
+Build the local floppy and assets: sh tools/build_dual_lab.sh

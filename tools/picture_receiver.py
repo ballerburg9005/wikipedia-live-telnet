@@ -18,7 +18,7 @@ def decode_frame_packet(frame):
     """Strict bounded decoder, accepting line-wrapped ASCII but not escapes."""
     if len(frame)>MAX_FRAME:
         raise ValueError('Frame is too large')
-    match=re.match(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1) ',frame)
+    match=re.match(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1|CGA) ',frame)
     if not match: raise ValueError('Missing frame markers')
     tag=match[1]; end=b'END RNET-'+tag
     if not frame.rstrip().endswith(end): raise ValueError('Missing frame end')
@@ -42,13 +42,16 @@ def decode_frame_packet(frame):
         valid=valid_webp(data)
     elif tag in (b'GIF',b'R24',b'R36',b'R72'):
         valid=len(data)>=14 and data[:6] in (b'GIF87a',b'GIF89a') and 0<int.from_bytes(data[6:8],'little')<=320 and 0<int.from_bytes(data[8:10],'little')<=240 and data.endswith(b';')
+    elif tag==b'CGA':
+        try:decode_cga(data);valid=True
+        except ValueError:valid=False
     elif tag==b'M1':
         try:decode_mono(data);valid=True
         except ValueError:valid=False
     else:
         valid=len(data)>=897 and data[0]==10 and data[2:4]==b'\x01\x08' and data[65]==1 and data[-769]==12 and 0<int.from_bytes(data[8:10],'little')-int.from_bytes(data[4:6],'little')+1<=320 and 0<int.from_bytes(data[10:12],'little')-int.from_bytes(data[6:8],'little')+1<=240
     if not valid: raise ValueError('Frame format mismatch')
-    return {'JPEG':'jpeg','WEBP':'webp','GIF':'gif','PCX':'pcx','R24':'robot24','R36':'robot36','R72':'robot72','M1':'mono'}[tag.decode()],data
+    return {'JPEG':'jpeg','WEBP':'webp','GIF':'gif','PCX':'pcx','R24':'robot24','R36':'robot36','R72':'robot72','M1':'mono','CGA':'cga'}[tag.decode()],data
 
 def valid_webp(data):
     # The station emits a single VP8 or VP8L image, no extra chunks or
@@ -86,6 +89,38 @@ def mono_pbm(data):
     w,h,bits=decode_mono(data)
     return f"P4\n{w} {h}\n".encode()+bits
 
+def decode_cga(data):
+    if not 6<len(data)<=16006 or data[:2]!=b"C1":raise ValueError("C1 length or magic")
+    scale,flag=data[2:4]
+    if scale not in (1,2,4) or flag not in (0,1):raise ValueError("C1 geometry")
+    n=16000//(scale*scale)
+    raw=bytearray()
+    if not flag:raw.extend(data[6:])
+    else:
+        pos=6
+        while pos<len(data):
+            ctl=data[pos];pos+=1;count=(ctl&127)+1
+            if len(raw)+count>n:raise ValueError("C1 overflow")
+            if ctl&128:
+                if pos==len(data):raise ValueError("C1 truncated run")
+                raw.extend(bytes([data[pos]])*count);pos+=1
+            else:
+                if pos+count>len(data):raise ValueError("C1 truncated literal")
+                raw.extend(data[pos:pos+count]);pos+=count
+    if len(raw)!=n or binascii.crc_hqx(raw,binascii.crc_hqx(data[:4],0xFFFF))!=int.from_bytes(data[4:6],"big"):
+        raise ValueError("C1 size or CRC")
+    return scale,bytes(raw)
+
+def cga_png(data):
+    from PIL import Image
+    from io import BytesIO
+    scale,raw=decode_cga(data)
+    px=bytes((v>>shift)&3 for v in raw for shift in (6,4,2,0))
+    im=Image.frombytes("P",(320//scale,200//scale),px)
+    im.putpalette([0,0,0,85,255,255,255,85,255,255,255,255]+[0]*756)
+    out=BytesIO();im.resize((320,200),Image.Resampling.NEAREST).save(out,format="PNG")
+    return out.getvalue()
+
 def decode_frame_bytes(frame):
     return decode_frame_packet(frame)[1]
 
@@ -94,7 +129,7 @@ def decode_frame(log):
     # Search from the end of the log for a complete, intact frame. Ignore
     # unrelated text, but do not attempt to repair corrupted image bytes.
     raw=log.encode('utf-8') if isinstance(log,str) else log
-    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1)',raw))):
+    for match in reversed(list(re.finditer(rb'END RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1|CGA)',raw))):
         start=raw.rfind(b'BEGIN RNET-'+match[1]+b' ',max(0,match.start()-MAX_FRAME),match.start())
         if start>=0:
             try:return decode_frame_bytes(raw[start:match.end()])

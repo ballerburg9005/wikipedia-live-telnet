@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NIC / PC-88 Dual Display</title>
+<link rel="stylesheet" href="/dual-assets/dual.css">
+<script defer src="/dual-assets/pcx86.js"></script>
+<script defer src="/dual-assets/dual.js"></script>
+</head>
+<body>
+<header><a href="/">WIKI TELNET NIC</a><span>PC-88 / DUAL DISPLAY LABORATORY</span></header>
+<main id="nicpc" class="pcx86-machine" data-value='{"id":"nicpc","resume":0}'>
+<div class="desk">
+<section class="monitor mono">
+<div class="bezel"><div class="screen pcx86-video-object" data-value='{"id":"nicpc.mda","model":"mda","screenWidth":720,"screenHeight":350,"fontROM":"/dual-assets/font.json"}'><canvas class="pcjs-canvas" width="720" height="350" aria-label="MDA research terminal"></canvas><textarea class="pcjs-overlay" aria-label="IBM PC keyboard"></textarea></div></div>
+<div class="badge"><span>RESEARCH TERMINAL / 01</span><span class="led"></span><span> MDA · 80×25</span></div>
+</section>
+<section class="monitor color">
+<div class="bezel"><div class="screen pcx86-video-object" data-value='{"id":"nicpc.cga","model":"cga","screenWidth":640,"screenHeight":400,"fontROM":"/dual-assets/font.json"}'><canvas class="pcjs-canvas" width="640" height="400" aria-label="CGA graphics terminal"></canvas><textarea class="pcjs-overlay" aria-label="IBM PC keyboard"></textarea></div></div>
+<div class="badge"><span>GRAPHICS TERMINAL / 02</span><span class="led"></span><span>CGA · RGBI</span></div>
+</section>
+</div>
+<div class="system">
+<div class="drive"><div class="slot"></div><div class="disk-led"></div><span> A:</span></div>
+<div class="controls"><div id="status" role="status">8088 / BOOTING</div>
+<button id="dial" disabled>Dial NIC</button><button id="hangup" disabled>Hang up</button><button id="reset">Reset PC</button>
+</div>
+<span class="spec">4.77 MHz / 512 KB / 9600 bps · 8N1</span>
+</div>
+<div class="instructions"><p>FreeDOS runs the native NICDUAL.COM client. When ready, type <kbd>ATDT5550100</kbd> or select Dial NIC, answer the access check and explore. Select an illustration and press <kbd>f</kbd> or <kbd>g</kbd>.</p><p><kbd>h j k l</kbd> navigation · <kbd>Ctrl-X</kbd> local menu · <a href="https://github.com/ballerburg9005/wikipedia-live-telnet/tree/main/clients/retro">Physical hardware &amp; downloads</a> · <a href="/dual-assets/sources.txt">Emulator and system sources</a></p></div>
+<div class="pcx86-rom-object component" data-value='{"id":"nicpc.bios","addr":1040384,"size":8192,"file":"/dual-assets/bios.json"}'></div>
+<div class="pcx86-ram-object component" data-value='{"id":"nicpc.ram","addr":0,"size":524288}'></div>
+<div class="pcx86-cpu-object component" data-value='{"id":"nicpc.cpu","model":8088,"autoStart":true}'></div>
+<div class="pcx86-chipset-object component" data-value='{"id":"nicpc.chipset","model":"5150","sw1":"01000011","sw2":"10001111"}'></div>
+<div class="pcx86-keyboard-object component" data-value='{"id":"nicpc.keyboard","model":"US83"}'></div>
+<div class="pcx86-fdc-object component" data-value='{"id":"nicpc.fdc","autoMount":{"A":{"name":"NIC FreeDOS","path":"/dual-assets/boot.img"}}}'></div>
+<div class="pcx86-serial-object component" data-value='{"id":"nicpc.com1","adapter":1}'></div>
+<div class="pcx86-computer-object component" data-value='{"id":"nicpc.computer","name":"NIC IBM PC","autoPower":true}'></div>
+</main>
+<footer>NIC / PCx86 · GLaBIOS · FreeDOS · <a href="/dual-assets/pcjs-license.txt">PCjs MIT license</a></footer>
+</body>
+</html>

@@ -69,7 +69,7 @@ class FrameFilter:
                 output(self.pending[:start]);self.pending=self.pending[start:];self.in_frame=True
             newline=self.pending.find(b'\n')
             if newline<0 and len(self.pending)<=110:break
-            header=re.fullmatch(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1) ([0-9]{1,5}) [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
+            header=re.fullmatch(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1|CGA) ([0-9]{1,5}) [a-f0-9]{64}\r?',self.pending[:newline]) if newline>=0 else None
             if not header:
                 output(self.pending[:len(prefix)]);self.pending=self.pending[len(prefix):];self.in_frame=False;continue
             if self.announce and not self.frame_announced and 4<=int(header[2])<=48000:
@@ -114,7 +114,7 @@ class FrameFilter:
         if self.drop_tag:
             self.drop_tag=None
             return b''
-        if self.drop_invalid and re.match(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1) [0-9]{1,5} [a-f0-9]{64}\r?\n',pending):
+        if self.drop_invalid and re.match(rb'BEGIN RNET-(JPEG|WEBP|GIF|PCX|R24|R36|R72|M1|CGA) [0-9]{1,5} [a-f0-9]{64}\r?\n',pending):
             return b'[Incomplete picture dropped]'
         return pending
 
@@ -128,9 +128,12 @@ class PictureStore:
 
     def new(self,jpeg,want_audio,codec="jpeg"):
         payload=jpeg
-        mime={"jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif","robot24":"image/gif","robot36":"image/gif","robot72":"image/gif","pcx":"image/png","mono":"image/png"}[codec]
+        mime={"jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif","robot24":"image/gif","robot36":"image/gif","robot72":"image/gif","pcx":"image/png","mono":"image/png","cga":"image/png"}[codec]
         note=""
-        if codec in ("pcx","mono"):
+        if codec=="cga":
+            from picture_receiver import cga_png
+            payload=cga_png(jpeg)
+        elif codec in ("pcx","mono"):
             try:
                 from PIL import Image
                 from io import BytesIO
@@ -238,7 +241,7 @@ async def run_proxy(remote,remote_port,listen_port,monitor_port,want_audio):
                     visible,pictures=filt.feed(data)
                     if visible:writer.write(visible);await writer.drain()
                     for codec,jpeg in pictures:
-                        audio_enabled=(want_audio and codec!="mono") or codec in ("robot24","robot36","robot72")
+                        audio_enabled=(want_audio and codec not in ("mono","cga")) or codec in ("robot24","robot36","robot72")
                         seq=await asyncio.to_thread(store.new,jpeg,audio_enabled,codec)
                         if audio_enabled:
                             # At most one encoding thread; replace queued work

@@ -155,11 +155,85 @@ class Demo:
         if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js", "sw.js", "manifest.webmanifest", "nic.svg", "nic-192.png", "nic-512.png"):
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS / name, headers={
-            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.16" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
+            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.17" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         })
+
+    async def dual_assets(self, request):
+        name=request.match_info.get("asset","dual.html")
+        if name=="dual.html" and request.query:raise web.HTTPBadRequest(text="Use /dual without emulator overrides.")
+        if name in ("dual.html","dual.js","dual.css"):
+            path=ASSETS/name
+        elif name in ("pcx86.js","bios.json","font.json","boot.img","pcjs-license.txt","sources.txt"):
+            path=ASSETS/"dual_assets"/name
+        else:
+            raise web.HTTPNotFound()
+        if not path.is_file():raise web.HTTPNotFound(text="DOS laboratory assets not installed.")
+        # PCjs 2.32 evaluates its own static component/font definitions.
+        # Keep the more permissive CSP isolated from the regular demo.
+        return web.FileResponse(path,headers={
+            "Cache-Control":"no-cache" if name.endswith((".html",".js",".css")) else "public, max-age=86400",
+            "X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",
+            "Content-Security-Policy":"default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        })
+
+    async def dual_socket(self, request):
+        """Raw serial bytes to one pinned upstream; the emulated UART decodes
+        the actual RNET-CGA frame, not the web page. Share the regular quota."""
+        if request.headers.get("Origin") not in self.origins:
+            raise web.HTTPForbidden(text="Open the NIC DOS laboratory.")
+        key=client_key(request)
+        if self.active>=MAX_SESSIONS or self.clients[key]>=MAX_PER_IP:
+            raise web.HTTPTooManyRequests(text="NIC busy")
+        baud=9600
+        ws=web.WebSocketResponse(max_msg_size=MAX_INPUT,heartbeat=25,receive_timeout=IDLE_TIME)
+        self.active+=1;self.clients[key]+=1
+        writer=None;tasks=[]
+        try:
+            await ws.prepare(request)
+            reader,writer=await asyncio.wait_for(telnetlib3.open_connection(
+                "127.0.0.1",self.upstream_port,encoding=False,term="ANSI-NIC-DOS",
+                cols=80,rows=25,connect_minwait=.1,connect_maxwait=2),10)
+            setup=Setup(80,25,"cga")
+            last_input=time.monotonic()
+            async def down():
+                nonlocal last_input
+                tokens=2048.;previous=time.monotonic()
+                while True:
+                    remain=last_input+(IDLE_TIME if setup.step>=3 else PREAUTH_IDLE_TIME)-time.monotonic()
+                    if remain<=0:return
+                    msg=await asyncio.wait_for(ws.receive(),remain)
+                    if msg.type in (WSMsgType.CLOSE,WSMsgType.CLOSED,WSMsgType.CLOSING,WSMsgType.ERROR):return
+                    if msg.type!=WSMsgType.BINARY:continue
+                    raw=msg.data
+                    if any(c>=127 or (c<32 and c not in (3,8,9,10,13,27)) for c in raw):continue
+                    now=time.monotonic();tokens=min(2048.,tokens+(now-previous)*1024);previous=now
+                    if len(raw)>tokens:return
+                    tokens-=len(raw)
+                    if setup.step<3:continue
+                    writer.write(raw);await writer.drain();last_input=time.monotonic()
+            async def up():
+                while chunk:=await reader.read(4096):
+                    command=setup.feed(chunk)
+                    if command:
+                        writer.write(command);await writer.drain()
+                    async for part in paced_chunks(chunk,baud):
+                        await ws.send_bytes(part)
+            tasks=[asyncio.create_task(up()),asyncio.create_task(down())]
+            done,_=await asyncio.wait(tasks,timeout=SESSION_TIME,return_when=asyncio.FIRST_COMPLETED)
+            for task in done:task.result()
+        except (asyncio.TimeoutError,OSError,ConnectionError,ValueError):
+            pass
+        finally:
+            for task in tasks:task.cancel()
+            if tasks:await asyncio.gather(*tasks,return_exceptions=True)
+            if writer:writer.close()
+            if ws.prepared and not ws.closed:await ws.close()
+            self.active-=1;self.clients[key]-=1
+            if self.clients[key]<=0:del self.clients[key]
+        return ws
 
     def donation_json(self, payload, status=200):
         return web.json_response(payload, status=status, headers={
@@ -334,6 +408,9 @@ class Demo:
                                 await ws.send_json({"type":"picture_error"})
                             elif codec!="none":
                                 fmt,picture=value
+                                if fmt=="cga":
+                                    from picture_receiver import cga_png
+                                    picture=await asyncio.to_thread(cga_png,picture);fmt="png"
                                 if fmt in ("robot24","robot36","robot72"):
                                     line_busy=True
                                     try:
@@ -438,7 +515,8 @@ class Demo:
     def app(self):
         app = web.Application(client_max_size=MAX_INPUT)
         app.on_shutdown.append(self.shutdown)
-        app.add_routes([web.get("/", self.assets), web.get("/ws", self.socket),
+        app.add_routes([web.get("/", self.assets), web.get("/ws", self.socket), web.get("/dual",self.dual_assets),
+                        web.get("/dual-ws",self.dual_socket),web.get("/dual-assets/{asset}",self.dual_assets),
                         web.get("/donations/status", self.donation_status),
                         web.post("/donations/add", self.donation_post),
                         web.post("/donations/revoke", self.donation_post),

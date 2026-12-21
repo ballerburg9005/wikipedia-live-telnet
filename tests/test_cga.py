@@ -1,0 +1,38 @@
+import asyncio,io,unittest,random
+from PIL import Image,ImageDraw
+from cga_codec import cga_payload,decode_cga,packbits
+from media_station import frame_lines,encode_station_picture,run_worker
+from picture_receiver import decode_frame_packet,cga_png
+from rnet_proxy import FrameFilter
+
+class CGA(unittest.IsolatedAsyncioTestCase):
+    def image(self):
+        im=Image.new("RGB",(320,240),"black");d=ImageDraw.Draw(im)
+        d.rectangle((0,0,100,239),fill=(85,255,255));d.rectangle((101,0,200,239),fill=(255,85,255));d.rectangle((201,0,319,239),fill="white")
+        out=io.BytesIO();im.save(out,format="PNG");return out.getvalue()
+    async def test_codec_and_worker(self):
+        source=self.image()
+        for size,scale in (("tiny",4),("full",2),("huge",1)):
+            payload=cga_payload(source,size)
+            got,pixels=decode_cga(payload)
+            self.assertEqual(got,scale);self.assertEqual(len(pixels),16000//scale**2)
+            self.assertLess(len(payload),len(pixels))
+            self.assertEqual(encode_station_picture(source,"cga",size),source)
+            wire=("\r\n".join(frame_lines(payload,64,"cga"))+"\r\n").encode()
+            self.assertEqual(decode_frame_packet(wire),("cga",payload))
+            filt=FrameFilter(typed=True,announce=True)
+            events=[]
+            for i in range(0,len(wire),23):events+=filt.feed_events(wire[i:i+23])
+            self.assertIn(("picture_start",("CGA",len(payload))),events)
+            self.assertIn(("picture",("cga",payload)),events)
+            with Image.open(io.BytesIO(cga_png(payload))) as im:self.assertEqual(im.size,(320,200))
+            bad=bytearray(payload);bad[4]^=1
+            with self.assertRaises(ValueError):decode_cga(bad)
+        self.assertTrue((await run_worker(source,"image-huge-cga")).startswith(b"\x89PNG"))
+    def test_compression_boundaries(self):
+        import binascii
+        rand=random.Random(2)
+        for raw in (bytes([5])*16000, bytes(rand.randrange(256) for _ in range(16000)),(b"ABCCCCD"*2286)[:16000]):
+            b=packbits(raw);flag=int(len(b)<len(raw));head=b"C1"+bytes((1,flag))
+            crc=binascii.crc_hqx(raw,binascii.crc_hqx(head,0xffff))
+            self.assertEqual(decode_cga(head+crc.to_bytes(2,"big")+(b if flag else raw)),(1,raw))

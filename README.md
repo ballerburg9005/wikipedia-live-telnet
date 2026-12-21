@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.16 — Network Information Center**
+**WIKI TELNET NIC 1.2.17 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -196,3 +196,5 @@ For a display problem, include the client, hardware or emulator, profile,
 screen dimensions, character set, command and last visible line.
 GPLv3. Contributions welcome.
 
+
+**Dual-display PC laboratory:** [boot an emulated 8088 with real MDA+CGA and FreeDOS](https://telnet.wiki.gd/dual) or [download NICDUAL.COM](clients/retro/bin/NICDUAL.COM).

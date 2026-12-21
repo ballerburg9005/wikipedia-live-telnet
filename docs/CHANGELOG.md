@@ -2,6 +2,11 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.17 — MDA + CGA dual-display PC laboratory
+
+- Native 8086 NICDUAL.COM independently drives MDA ANSI text and CGA 320×200 4-color graphics; compact C1 packed raster, RLE, CRC and receive status.
+- Browser runs the actual DOS executable inside PCjs with GLaBIOS, FreeDOS, 8250 serial modem, 360 KB boot disk and 9600 bps. Separate from the normal web terminal.
+
 ## 1.2.16 — native serial clients and receive indication
 
 - Add self-contained compiled DOS, Intel 8080 CP/M, Apple II/IIe, Atari, Commodore 128/SwiftLink/Plus/4 and Oric Atmos serial terminal variants. Original C64 and Z80 clients retained; on 6502 targets the legacy wire decoder uses numeric ASCII constants independent of PETSCII/ATASCII charmaps.

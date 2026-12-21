@@ -216,7 +216,7 @@ def image_links(html,base):
 def frame_lines(jpeg,width=64,codec="jpeg"):
     """Printable, checksummed frame; fixed-width base64 lines, no terminal escapes."""
     data=base64.b64encode(jpeg).decode('ascii'); width=max(12,min(64,width))
-    tag={'jpeg':'JPEG','webp':'WEBP','gif':'GIF','pcx':'PCX','robot24':'R24','robot36':'R36','robot72':'R72','mono':'M1'}[codec]
+    tag={'jpeg':'JPEG','webp':'WEBP','gif':'GIF','pcx':'PCX','robot24':'R24','robot36':'R36','robot72':'R72','mono':'M1','cga':'CGA'}[codec]
     return ['BEGIN RNET-'+tag+' '+str(len(jpeg))+' '+hashlib.sha256(jpeg).hexdigest()]+[data[i:i+width] for i in range(0,len(data),width)]+['END RNET-'+tag]
 
 def preview_lines(jpeg,width,height):
@@ -248,12 +248,12 @@ def encode_station_picture(data,codec="jpeg",size="full"):
     JPEG round trip.
     """
     from PIL import Image
-    if codec not in ("jpeg","webp","gif","pcx","mono","robot24","robot36","robot72") or size not in ("tiny","full","huge"):
+    if codec not in ("jpeg","webp","gif","pcx","mono","cga","robot24","robot36","robot72") or size not in ("tiny","full","huge"):
         return None
     if not 4<=len(data)<=1024*1024:return None
     with Image.open(io.BytesIO(data),formats=["PNG"]) as source:
         if source.size!=(320,240) and not (source.size==(640,480) and codec in ("jpeg","webp") and size=="huge"):return None
-        if codec=="mono":return data
+        if codec in ("mono","cga"):return data
         im=source.convert("RGB")
     if size=="tiny":
         im=im.resize((160,120) if codec=="robot24" else (80,60),Image.Resampling.LANCZOS)

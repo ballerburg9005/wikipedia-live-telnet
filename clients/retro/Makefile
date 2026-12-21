@@ -66,3 +66,11 @@ test-dos: bin/NICDOS.COM
 .PHONY: checksums
 checksums: all
 	cd bin && sha256sum *.COM *.PRG *.AS *.XEX *.TAP > SHA256SUMS
+
+all: bin/NICDUAL.COM
+bin/NICDUAL.COM: src/dos8086.asm src/dual_video.inc | build
+	cd build && nasm -DNIC_DUAL=1 -f bin -o ../$@ ../src/dos8086.asm
+
+.PHONY: test-dual
+test-dual: bin/NICDUAL.COM
+	python3 tests/dos_dual_harness.py bin/NICDUAL.COM

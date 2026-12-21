@@ -54,7 +54,7 @@ volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value
 let socket = null, imageURL = null, count = 0, paintPending = false;
 updateProfile();
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.16\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.17\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);
@@ -230,7 +230,7 @@ async function received(blob,codec) {
       canvas.getContext("2d").putImageData(new ImageData(decoded.pixels,decoded.width,decoded.height),0,0);
       display=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
       if(!display)return;
-    }else display=new Blob([blob],{type:codec==="webp"?"image/webp":codec==="jpeg"?"image/jpeg":"image/gif"});
+    }else display=new Blob([blob],{type:codec==="webp"?"image/webp":codec==="jpeg"?"image/jpeg":codec==="png"?"image/png":"image/gif"});
     if(gen!==generation)return;
     if(imageURL)URL.revokeObjectURL(imageURL);
     imageURL=URL.createObjectURL(display);

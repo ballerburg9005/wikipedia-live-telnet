@@ -448,10 +448,10 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
     # than upscaling an already tiny 160x120 text-like bitmap.
     w,h=(160,120) if tiny and codec=="robot24" else (80,60) if tiny else (320,240)
     scale=2;W,H=w*scale,h*scale
-    image=Image.new("RGB",(W,H),"#101a16");draw=ImageDraw.Draw(image)
+    image=Image.new("RGB",(W,H),"#000000" if codec=="cga" else "#101a16");draw=ImageDraw.Draw(image)
     series=comparison_series(*data,period,intraday=True) if len(data)==2 else [period_points(*data[0],period,intraday=True)]
     if not series or not all(series):return None
-    cols=["#21dfff","#ff8638"] if len(data)==2 else ["#7ffb9c"];xs=[t for pts in series for t,v in pts];ys=[v for pts in series for t,v in pts]
+    cols=(["#55ffff","#ff55ff"] if len(data)==2 else ["#55ffff"]) if codec=="cga" else (["#21dfff","#ff8638"] if len(data)==2 else ["#7ffb9c"]);xs=[t for pts in series for t,v in pts];ys=[v for pts in series for t,v in pts]
     lo,hi=min(ys),max(ys);first,last=min(xs),max(xs)
     trading_time=len(data)==1 and is_session_instrument(data[0][0])
     axis_positions={t:i/max(1,len(series[0])-1) for i,(t,_) in enumerate(series[0])} if trading_time else {}
@@ -501,7 +501,7 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
     # Draw thin dashed holds first, using a distinct style for stale prices.
     # No diagonal interpolation overnight or over the weekend.
     from PIL import ImageColor
-    bg=ImageColor.getrgb("#101a16")
+    bg=ImageColor.getrgb("#000000" if codec=="cga" else "#101a16")
     held_colors=[]
     for idx,pts in enumerate(series):
         c=ImageColor.getrgb(cols[idx])
@@ -543,6 +543,8 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
         image=image.resize((w,h),Image.Resampling.BOX if codec=="webp" else Image.Resampling.LANCZOS)
     limit=48000 # companion frame cap; preserve native graph resolution
     target=5000 if tiny else 12000 if not huge else limit
+    if codec=="cga":
+        out=BytesIO();image.save(out,format="PNG");return out.getvalue()
     if codec=="webp":
         from webp_codec import encode_webp
         return encode_webp(image,5000 if tiny else 20000 if not huge else 48000,graphics=True)

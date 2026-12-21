@@ -212,3 +212,51 @@ CPU test also install `python3-unicorn` and run `make test-dos`.
   I/O layouts have **not** been verified on physical hardware. The test
   suite does not emulate a full C64. These are experimental builds; report
   machine/model, adapter, baud and symptoms on GitHub.
+
+## IBM PC dual-monitor terminal (MDA + CGA)
+
+[NICDUAL.COM](bin/NICDUAL.COM) is an 8086/8088 DOS serial program written
+in assembler. It requires a real MDA-compatible text display and a separate
+CGA-compatible adapter/monitor at the conventional addresses. **Do not run
+it on a single-adapter machine.** Use MDA as the BIOS/DOS primary display,
+e.g. `MODE MONO`, before starting. MDA is 80x25 text; CGA is a true
+320x200, four-color RGBI bitmap, with a receive status before decoding.
+No VGA, Hercules graphics, or 386 instructions needed.
+
+1. Copy NICDUAL.COM to a DOS boot disk or hard drive. Run it; choose the
+   COM port and baud (start at 1200 or 2400 on untested physical hardware).
+   `NICDUAL.COM /A` uses COM1, 9600, 8N1 with no CTS.
+2. Connect a Telnet-aware serial modem or `tools/serial_bridge.py` without
+   a separate graphics port; choose 80x25, ANSI, ASCII, `companion cga`.
+   Use h/j/k/l, Enter and the usual NIC keys. Ctrl-X then B sends Escape;
+   Ctrl-X then Q exits.
+3. Press i, select a picture and send with f/t/g. Tiny is 80x50, full
+   160x100, huge the genuine 320x200 CGA resolution; all are enlarged by
+   native software to fill the display. Text stays on MDA. Wired physical
+   serial hardware and CGA timing remain experimental, especially at 9600.
+
+[Boot the real PC in your browser](https://telnet.wiki.gd/dual). PCjs emulates
+a 4.77 MHz 8088, separate MDA+CGA, 8250 COM1, 512 KB RAM, floppy, and Hayes
+command modem. It boots FreeDOS/GLaBIOS and executes this very COM file.
+Dial `ATDT5550100` (fictional local number; the fixed gateway connects only
+to the NIC) or click Dial NIC. The emulator and gateway both use 9600 bps
+8N1. The emulator has a buffered serial implementation, so this is not a
+claim that an unbuffered physical 8250 at 9600 works reliably. There is
+no actual telephone charge or PSTN connection. Font glyphs are open ASCII
+approximations of the original CRT ROM, and scanlines are visual simulation.
+
+C1 wire: `BEGIN RNET-CGA length sha256`, Base64, `END RNET-CGA`. Payload
+starts with ASCII C1, scale 1/2/4, compression flag 0 raw or 1 PackBits-like,
+big-endian CRC-16/CCITT-FALSE of the first four bytes plus raw packed
+pixels. Four two-bit pixels per byte (MSB first), row-major. The four RGBI
+colors are black, bright cyan, bright magenta, white. Compressed control
+byte low 7 bits + 1 gives count; high bit selects a repeat of the next byte,
+otherwise that many literal bytes. Native code validates CRC, dimensions,
+length and payload; it expands bytes to the two hardware CGA banks.
+Maximum raw picture is 16006 bytes; Base64 wire ~22 KB (~23 seconds at
+9600), normally much smaller for charts.
+
+Build: `make bin/NICDUAL.COM`, `make test-dual` (Unicorn models the
+8086/8250 and checks actual MDA/CGA memory and controller writes). To build
+the web lab, run `sh tools/build_dual_lab.sh` from the repository root.
+Source and license details: [DUAL_PC_SOURCES.txt](../../docs/DUAL_PC_SOURCES.txt).

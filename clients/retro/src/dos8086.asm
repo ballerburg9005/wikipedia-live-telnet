@@ -6,8 +6,30 @@ org 100h
 start:
     push cs
     pop ds
+%ifdef NIC_DUAL
+    cld
+    call dual_init
+%endif
     mov si, title
     call puts
+%ifdef NIC_DUAL
+    ; /A selects COM1, 9600, no CTS for the browser boot disk.
+    cmp word [81h], 2f20h
+    jne .manual
+    mov al,[83h]
+    and al,0dfh
+    cmp al,'A'
+    jne .manual
+    mov ax,40h
+    mov es,ax
+    mov ax,[es:0]
+    or ax,ax
+    jz invalid
+    mov [port],ax
+    mov word [divisor],12
+    jmp .no_cts
+.manual:
+%endif
     mov si, choose_port
     call puts
     mov ah, 0
@@ -97,6 +119,9 @@ start:
     in al, dx
     call received
 .keys:
+%ifdef NIC_DUAL
+    call dual_work
+%endif
     mov ah, 1
     int 16h
     jz .loop
@@ -159,6 +184,9 @@ menu:
 
 ; Drop unsupported controls: this is a dumb ASCII terminal.
 received:
+%ifdef NIC_DUAL
+    jmp dual_rx
+%endif
     cmp al, 8
     je putc
     cmp al, 13
@@ -213,6 +241,9 @@ send:
     ret
 ; BIOS teletype uses active page, preserving registers.
 putc:
+%ifdef NIC_DUAL
+    jmp dual_text
+%endif
     push ax
     push bx
     push cx
@@ -274,11 +305,19 @@ invalid:
     call puts
     mov ax, 4c01h
     int 21h
+%ifdef NIC_DUAL
+title db 13,10,"WIKI TELNET NIC / MDA + CGA",13,10,0
+%else
 title db 13,10,"WIKI TELNET NIC / IBM PC SERIAL",13,10,0
+%endif
 choose_port db "BIOS COM port 1-4: ",0
 choose_baud db 13,10,"1=300 2=600 3=1200 4=2400 5=4800 6=9600 7=19200: ",0
 choose_flow db 13,10,"Flow: 1=none 2=CTS transmit: ",0
+%ifdef NIC_DUAL
+ready db 13,10,"80x25 ANSI ASCII / companion cga.",13,10,"Dial modem or wait for serial bridge. Ctrl-X or Esc: local menu.",13,10,0
+%else
 ready db 13,10,"Use actual screen size, dumb ASCII, graphics none.",13,10,"Dial modem or wait for serial bridge. Ctrl-X or Esc: local menu.",13,10,0
+%endif
 local_menu db 13,10,"LOCAL: Q quit, B send Escape, other resume",13,10,0
 tx_error db 13,10,"[Serial TX busy; retry key]",13,10,0
 bad_port db 13,10,"Invalid selection / COM not installed.",13,10,0
@@ -292,3 +331,7 @@ old_ier db 0
 old_mcr db 0
 old_dll db 0
 old_dlm db 0
+
+%ifdef NIC_DUAL
+%include "../src/dual_video.inc"
+%endif

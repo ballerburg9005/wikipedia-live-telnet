@@ -296,7 +296,7 @@ def wrap_block_of_text(lines_list, width, encoding=None):
 
 # --------------------- CONFIGURE TERMINAL ---------------------
 
-PICTURE_FORMATS=("jpeg","webp","gif","pcx","robot36","mono") # mono: legacy receiver compatibility only
+PICTURE_FORMATS=("jpeg","webp","gif","pcx","robot36","mono","cga") # mono: legacy receiver compatibility only
 
 def picture_choice(value):
     """Explicit capability declaration: never infer graphics support from TERM."""
@@ -362,7 +362,7 @@ async def configure_terminal(writer, reader, conf):
     reader.nav_pending = ""
     default_graphics="none" if writer.picture_mode=="off" else writer.picture_mode+" "+writer.picture_codec
     writer.write("\r\nGraphics: none (text only), companion FORMAT (decoder),\r\n"
-                 "capture FORMAT (save terminal log). Formats: webp/jpeg/gif/pcx/robot36.\r\n"
+                 "capture FORMAT (save terminal log). Formats: webp/jpeg/gif/pcx/robot36/cga.\r\n"
                  f"Graphics channel [{default_graphics}]: ")
     await writer.drain()
     choice=picture_choice((await read_line_custom(writer,reader)).strip() or default_graphics)
@@ -371,7 +371,7 @@ async def configure_terminal(writer, reader, conf):
         choice=("off","jpeg")
     writer.picture_mode,writer.picture_codec=choice
     term_name=str(writer.get_extra_info("TERM", "")).upper()
-    writer.inline_pictures=term_name in ("ANSI-NIC-WEB","ANSI-NIC-WEB-LOW")
+    writer.inline_pictures=term_name in ("ANSI-NIC-WEB","ANSI-NIC-WEB-LOW","ANSI-NIC-DOS")
     writer.hd_pictures=term_name=="ANSI-NIC-WEB-LOW"
     writer.write(picture_status(writer)+"\r\n")
     writer.write("\r\nCommands: :help :morehelp :web :ai :term :quit\r\n")
@@ -1699,7 +1699,7 @@ async def show_model_map(writer,reader,place,width,page_size,z=6):
         if cached and result in ("tiny","full","huge"):
             # Once requested, fast browser receivers follow subsequent
             # time steps. Native terminals and SSTV require each explicit send.
-            if writer.inline_pictures and writer.picture_mode=="companion" and writer.picture_codec in ("jpeg","webp","gif","pcx","mono"):auto=result
+            if writer.inline_pictures and writer.picture_mode=="companion" and writer.picture_codec in ("jpeg","webp","gif","pcx","mono","cga"):auto=result
             await send_map(result);continue
         return result is True
 
@@ -1747,7 +1747,7 @@ async def show_radar(writer,reader,place,width,page_size):
             if await show_observatory_preview(writer,reader,image[0],width,page_size):return True
             continue
         if image and result in ("tiny","full","huge"):
-            if writer.inline_pictures and writer.picture_mode=="companion" and writer.picture_codec in ("jpeg","webp","gif","pcx","mono"):auto=result
+            if writer.inline_pictures and writer.picture_mode=="companion" and writer.picture_codec in ("jpeg","webp","gif","pcx","mono","cga"):auto=result
             await observatory_send(writer,reader,image[0],width,result,deferred=state);continue
         return result is True
 
@@ -2041,6 +2041,11 @@ async def send_picture_frame(writer,reader,jpeg,width,codec,size="full",deferred
         deferred["_picture"]=(jpeg,width,codec,size)
         return False
     writer.finish_line()
+    if codec=="cga":
+        from cga_codec import cga_payload
+        try:jpeg=await asyncio.to_thread(cga_payload,jpeg,size)
+        except (ValueError,OSError):
+            writer.write("CGA conversion failed.\r\n");await writer.drain();return False
     if codec=="mono":
         from retro_mono import mono_payload
         try:jpeg=await asyncio.to_thread(mono_payload,jpeg,size)
@@ -2086,7 +2091,7 @@ MORE_HELP={
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
     "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches; :outages, :incidents, :disasters, :solar, :aurora. Excerpts do not imply access to entire articles.",
-    "pictures":"At login select none, companion or capture with webp/jpeg/gif/pcx/robot36. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio. WebP supports compact lossless charts and photographic compression.",
+    "pictures":"At login select none, companion or capture with webp/jpeg/gif/pcx/robot36/cga. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio. WebP supports compact lossless charts and photographic compression.",
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally. Escape, Ctrl-C or :cancel discards any draft; publication requires final y confirmation.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
     "donate":"Inside the HTTPS browser terminal, :donate opens private local key entry, :donate remove removes a contribution, :donate status checks availability. Help keep AI research available by contributing unused free requests. OpenRouter offers 50/day, or 1000/day after buying $10 in credits once (account-wide; limits may change). Only dedicated zero-credit inference keys are accepted. Raw Telnet must never carry credentials.",
@@ -2364,7 +2369,7 @@ async def run_shell(reader, writer):
                         writer.picture_mode,writer.picture_codec=choice
                         writer.write(picture_status(writer)+"\r\n")
                     else:
-                        writer.write(picture_status(writer)+"\r\nUsage: :pictures off | companion [webp|jpeg|gif|pcx|robot36] | capture [format]\r\n")
+                        writer.write(picture_status(writer)+"\r\nUsage: :pictures off | companion [webp|jpeg|gif|pcx|robot36|cga] | capture [format]\r\n")
                     await writer.drain()
                 elif c in (":image",":frame",":tinyframe",":hugeframe"):
                     url=cmd.partition(" ")[2].strip()
@@ -2462,7 +2467,7 @@ async def run_shell(reader, writer):
                     shell_mode = "wiki"
                 elif c == ":help":
                     writer.finish_line()
-                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [webp|jpeg|gif|pcx|robot36]; off disables frames.",":morehelp pictures for graphics instructions.", "No arrows: h/l page, j/k select, Enter open, q back, w exit. Use :history or :again."],article_width):
+                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [webp|jpeg|gif|pcx|robot36|cga]; off disables frames.",":morehelp pictures for graphics instructions.", "No arrows: h/l page, j/k select, Enter open, q back, w exit. Use :history or :again."],article_width):
                         writer.write(line+"\r\n")
                     await writer.drain()
                 elif c==":morehelp":
