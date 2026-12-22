@@ -38,6 +38,12 @@ bounded time budgets, so a failed provider does not erase completed results.
 Sites requiring a login, disallowing the server, or returning only JavaScript
 may still be unavailable.
 
+When an exact news search produces no matches, NIC may retry without generic
+coverage qualifiers such as "research" or "headlines", preserving the named
+subject. Results are dated and identified as broader-topic coverage, not
+exact research matches. Search remains entirely free; publisher access
+restrictions and rate limits may still prevent full-text retrieval.
+
 Hacker News is available both in the general search results and through its own `:hn` station. Enter opens the submitted URL, and c opens its HN discussion when available. Threads retain commenter names, reply depth, public timestamps and links; the text view is bounded, and selected comments can be opened as subthreads. If a submitted article cannot be opened, the terminal labels the discussion instead of claiming to have read the original. HN comments are user opinions, not independently verified reporting.
 
 The curated index includes Hacker News, METR, LifeArchitect, Quanta, Nature,
@@ -89,6 +95,8 @@ it does not require the terminal to download ZIM files.
 | j / k, Down / Up | Move menu or link selection |
 | Enter | Open selection, open links or take the footer's action |
 | Number then Enter | Select numbered result or jump to page |
+| Number then h/j/k/l | Relative jump (e.g. 4j or 3l), one update |
+| Repeated movement letters then Enter | Line mode only: jjjj moves four entries with one redraw |
 | t | Wikipedia table of contents |
 | s, then d / f | Find text and jump between matches in Wikipedia |
 | i | List images or preview the current still |
@@ -333,9 +341,3 @@ steps refresh the graphics monitor automatically after the first send.
 Classic terminals, capture clients and SSTV retain explicit sends.
 Low data defaults to adaptive WebP for immediate pictures; JPEG is still selectable. Select SSTV manually
 for locally generated audio or switch to Retro line for live server PCM.
-
-When an exact news search produces no matches, NIC may retry without generic
-coverage qualifiers such as "research" or "headlines", preserving the named
-subject. Results are dated and identified as broader-topic coverage, not
-exact research matches. Search remains entirely free; publisher access
-restrictions and rate limits may still prevent full-text retrieval.
