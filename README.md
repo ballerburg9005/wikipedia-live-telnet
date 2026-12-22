@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.25 — Network Information Center**
+**WIKI TELNET NIC 1.2.26 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -107,8 +107,10 @@ Counted navigation works in each reader and list: **4j** moves four
 entries down, **3k** moves three up, and **5l** advances five pages.
 Numbers followed by Enter still select an absolute item or page.
 On a terminal set to `dumb-line`, type `jjjj` or `4j` then Enter
-for one redraw; another Enter opens the selected item. On `dumb` or
-ANSI clients, `4j` acts immediately and individual j/k keys remain instant.
+for one redraw; another Enter opens the selected item. On `dumb`,
+`osborne` and redraw-only terminals, quick successive j/k/h/l or arrow presses
+are grouped into one repaint after a short pause. ANSI/VT52 terminals with
+cursor addressing keep immediate targeted updates.
 The footer lists the keys available on each screen. On cursor-capable
 terminals, Up/Down recall prompt history and Tab completes commands.
 On plain-text terminals, use `:history` or `:again`.

@@ -187,6 +187,7 @@ class Keyboard:
         self.pending = ""
         self.line_mode = False
         self.nav_pending = ""
+        self.nav_event = None
 
     def set_encoding(self, encoding):
         self.decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
@@ -255,6 +256,12 @@ class Keyboard:
                 return lower
             if re.fullmatch(r"([hjkl])\1{1,127}", lower):
                 return str(len(lower)) + lower[0]
+            # Some legacy terminal programs buffer arrow sequences until
+            # Enter as well. A run of identical arrows is one counted step.
+            arrow = re.fullmatch(r"(\x1b(?:\[|O)?[ABCD])\1*", value)
+            if arrow:
+                token = arrow[1]
+                return str(len(value)//len(token)) + {"A":"k", "B":"j", "C":"l", "D":"h"}[token[-1]]
             if value.isascii() and value.isdecimal():
                 if len(value)>6:
                     return "\x1b"
@@ -279,7 +286,14 @@ class Keyboard:
         return value[0].lower() if len(value) == 1 else "\x1b"
 
 async def read_key(reader, immediate_digits=(), *, counted=False):
+    if reader.nav_event is not None:
+        key, reader.nav_event = reader.nav_event, None
+        return key
     key = await reader.read_navigation(immediate_digits, counted=counted)
+    return await decode_navigation_key(reader, key)
+
+
+async def decode_navigation_key(reader, key):
     if reader.line_mode or key != "\x1b":
         return key.lower() if key.isascii() and key.isalpha() else key
     # VT52 sends ESC A/B/C/D; VT100 sends ESC [ A/B/C/D (or ESC O).
@@ -304,3 +318,38 @@ def navigation_step(key, digits=""):
     if match:
         return match[2], int(match[1])
     return key, None
+
+
+NAVIGATION_SETTLE = 0.4
+NAVIGATION_MAX_BURST = 2.0
+
+async def navigation_burst(reader, writer, key, count):
+    """Coalesce consecutive movement events before a costly full repaint.
+
+    Keep order (page changes and selection changes are not interchangeable).
+    The first non-movement key is retained for the next navigation iteration;
+    it is never consumed as a movement, and Enter still opens the final item.
+    Raw-mode digit prefixes and line-mode submissions remain separate commands.
+    """
+    moves = [(key, count)]
+    if writer.can_position or reader.line_mode:
+        return moves
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + NAVIGATION_MAX_BURST
+    while len(moves) < 256:
+        wait = min(NAVIGATION_SETTLE, deadline-loop.time())
+        if wait <= 0:
+            break
+        try:
+            # Time out only while waiting for the FIRST byte. Once an ESC
+            # arrives, decode the complete arrow with the normal timeout.
+            raw = await asyncio.wait_for(reader.read_navigation(counted=True), wait)
+        except asyncio.TimeoutError:
+            break
+        next_key = await decode_navigation_key(reader, raw)
+        direction, n = navigation_step(next_key)
+        if n is None:
+            reader.nav_event = next_key
+            break
+        moves.append((direction,n))
+    return moves

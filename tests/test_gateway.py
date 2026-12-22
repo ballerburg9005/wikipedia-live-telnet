@@ -64,6 +64,8 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
             for i in (0, 10):
                 self.assertIn(f"line{i:02}".encode(), wire.data)
             if profile == "dumb":
+                self.assertEqual(wire.data.count(b"Page "),2)
+            if profile == "dumb":
                 self.assertNotIn(b"\x1b", wire.data)
             elif profile == "vt52":
                 self.assertNotIn(b"\x1b[", wire.data)

@@ -18,4 +18,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/test_web_terminal.js
+      - run: node --test tests/test_web_terminal.js tests/test_emulator_display.js

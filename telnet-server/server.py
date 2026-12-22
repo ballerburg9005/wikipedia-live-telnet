@@ -4,7 +4,7 @@ import sys
 import telnetlib3
 from wiki_service import WikiService, DisambiguationError, WikiError
 from research import ResearchService, ProviderError, load_config as load_ai_config
-from terminal import Terminal, Keyboard, read_key, navigation_step, detect_profile, printable, ENCODINGS, PROFILES
+from terminal import Terminal, Keyboard, read_key, navigation_step, navigation_burst, detect_profile, printable, ENCODINGS, PROFILES
 from wcwidth import wcswidth
 from console import History, read_command_line, stray_navigation
 from knowledge import FEEDS, route_query
@@ -203,7 +203,8 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
             digit_buffer = ""
             need_reprint = True
         elif count is not None:
-            new_page = (page_index + (count if key in ("l", "j") else -count)) % total_pages
+            moves = await navigation_burst(reader, writer, key, count)
+            new_page = (page_index + sum(n if direction in ("l", "j") else -n for direction,n in moves)) % total_pages
             need_reprint = new_page != page_index or bool(digit_buffer)
             digit_buffer = ""
             page_index = new_page
@@ -716,24 +717,25 @@ async def paginate_article(
 
         elif count is not None:
             digits, digit_buffer = digit_buffer, ""
-            if key in ("h", "l"):
-                new_page = (page_index + (count if key == "l" else -count)) % total_pages
-                if new_page != page_index:
-                    page_index = new_page
-                    selected_link = None
-                    need_reprint = True
-                elif digits:
-                    need_reprint = True
-            elif page_links:
-                old_sel = selected_link
-                # Preserve the existing cycle: unselected, link 0 ... N-1.
-                new_sel = ((0 if selected_link is None else selected_link + 1)
-                           + (count if key == "j" else -count)) % (len(page_links) + 1)
-                selected_link = new_sel - 1 if new_sel else None
-                if old_sel != selected_link or digits:
-                    await update_link_selection(old_sel, selected_link, page_index, digits)
-            elif digits:
+            old_page, old_sel = page_index, selected_link
+            moves = await navigation_burst(reader, writer, key, count)
+            for direction, n in moves:
+                if direction in ("h", "l"):
+                    new_page = (page_index + (n if direction == "l" else -n)) % total_pages
+                    if new_page != page_index:
+                        page_index = new_page
+                        selected_link = None
+                else:
+                    page_links = get_page_links(page_index)
+                    if page_links:
+                        # Preserve the existing cycle: unselected, link 0 ... N-1.
+                        new_sel = ((0 if selected_link is None else selected_link + 1)
+                                   + (n if direction == "j" else -n)) % (len(page_links) + 1)
+                        selected_link = new_sel - 1 if new_sel else None
+            if page_index != old_page:
                 need_reprint = True
+            elif old_sel != selected_link or digits:
+                await update_link_selection(old_sel, selected_link, page_index, digits)
 
         elif key == "t" and toc:
             toc_opts = [header for header, _ in toc]
@@ -1314,7 +1316,8 @@ async def show_guestbook(writer, reader, line_width, page_size):
             continue
         key, count = navigation_step(key, digit_buffer)
         if count is not None:
-            new_page = (page_index + (count if key in ("l", "j") else -count)) % max(1, total_pages)
+            moves = await navigation_burst(reader, writer, key, count)
+            new_page = (page_index + sum(n if direction in ("l", "j") else -n for direction,n in moves)) % max(1, total_pages)
             need_reprint = new_page != page_index or bool(digit_buffer)
             page_index = new_page
             digit_buffer = ""
@@ -1567,13 +1570,16 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
         elif count is not None:
             digits, digit_buffer = digit_buffer, ""
             old_sel, old_page = selected, page_index
-            if key in ("j", "k"):
-                selected = (selected + (count if key == "j" else -count)) % total
-                page_index = selected // page_size
-            elif total_pages > 1 and count:
-                page_index = (page_index + (count if key == "l" else -count)) % total_pages
-                if page_index != old_page:
-                    selected = page_index * page_size
+            moves = await navigation_burst(reader, writer, key, count)
+            for direction, n in moves:
+                if direction in ("j", "k"):
+                    selected = (selected + (n if direction == "j" else -n)) % total
+                    page_index = selected // page_size
+                elif total_pages > 1 and n:
+                    previous_page = page_index
+                    page_index = (page_index + (n if direction == "l" else -n)) % total_pages
+                    if page_index != previous_page:
+                        selected = page_index * page_size
             if page_index != old_page:
                 if not await print_full_page(page_index, selected, ""):
                     return None
@@ -2104,7 +2110,7 @@ async def show_brief(conf,writer,reader,width,page_size):
 
 MORE_HELP={
     "web":"Search websites or enter a URL. Enter opens links, p/n changes search result, i lists pictures, a asks about the document. :wiby searches small/retro sites; :news searches dispatches.",
-    "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Prefix h/j/k/l with a count: 4j moves four entries, 3l moves three pages. In -line mode jjjj then Enter is the same as 4j then Enter; the next Enter opens. Number + Enter selects an item or page directly. Arrow keys work where supported.",
+    "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Prefix h/j/k/l with a count: 4j moves four entries, 3l moves three pages. In -line mode jjjj then Enter is the same as 4j then Enter; the next Enter opens. Number + Enter selects an item or page directly. Arrow keys work where supported. On terminals without cursor addressing, quick consecutive movement presses are grouped into one repaint.",
     "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
     "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. ASCII marks are actual provider bars: hourly on 7/14/28-day charts, daily over six months. Several bars may occupy one cell. Single stocks use trading time (observed bars only). A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, v seven days, b fourteen, m twenty-eight, s six months. The original 7/2/4/6 shortcuts also work followed by Enter. f/t/g sends a chart; o shows raw provider timestamped values.",
     "weather":"Use :weather city, country for the seven-day Open-Meteo forecast. i opens observed radar; u opens hourly wind/gusts/rain. :radar city is direct; p/n moves through past observations; z changes scale; m opens hourly cloud/precipitation forecasts with wind arrows. :forecast city opens these maps directly; p/n steps through 24 hours, u toggles wind, z changes scale. :wind or :windy city opens model wind data and a Windy map link; m opens the regional model wind field. i previews graphics, f/t/g sends images. :solar lists actual NASA/NOAA solar images (i), and :aurora provides space-weather data. No arrow keys required.",

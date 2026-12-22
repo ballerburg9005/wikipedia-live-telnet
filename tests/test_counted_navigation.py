@@ -1,9 +1,10 @@
 """Counted navigation at the wire: no intermediate redraws or accidental opens."""
+import asyncio
 import unittest
 from unittest.mock import patch, AsyncMock
 from aiohttp.test_utils import TestClient, TestServer
 from test_gateway import Wire, keyboard
-from terminal import Terminal, read_key
+from terminal import Terminal, Keyboard, read_key
 from wiki_service import Article
 from web_demo import Demo
 import server
@@ -24,6 +25,62 @@ class CountedNavigation(unittest.IsolatedAsyncioTestCase):
                          ["4j", "4k", "3l", "2h", "\n", "12", "\n", "q"])
         _, _, keys = fixture(b"jjjj", line=False)
         self.assertEqual([await read_key(keys, counted=True) for _ in range(4)], ["j"]*4)
+
+    async def test_raw_dumb_burst_one_repaint(self):
+        for profile in ("dumb", "osborne", "ansi-redraw", "vt52-redraw"):
+            for data,expected in ((b"jjjj\r",4),(b"\x1b[B\x1bB\x1bOBj\r",4),
+                                  (b"jjkj\r",2),(b"ljjk\r",11),(b"jjjjg",("g",4))):
+                with self.subTest(profile=profile,data=data):
+                    wire,term,keys=fixture(data,profile=profile)
+                    result=await server.select_option([f"Item {i}" for i in range(25)],
+                        term,keys,10,"Menu",action_keys=("g",))
+                    self.assertEqual(result,expected)
+                    self.assertEqual(wire.data.count(b"Page "),2)
+                    self.assertNotIn(b"1. -> Item 1\r\n",wire.data)
+
+    async def test_burst_waits_for_quiet_and_does_not_accidentally_open(self):
+        raw=asyncio.StreamReader();wire=Wire();term=Terminal(wire, profile="dumb");keys=Keyboard(raw)
+        task=asyncio.create_task(server.select_option([f"Item {i}" for i in range(20)],term,keys,10,"Menu"))
+        try:
+            await asyncio.sleep(.01)
+            for event in (b"j",b"\x1b[B",b"j",b"\x1bOB"):
+                raw.feed_data(event)
+                await asyncio.sleep(.04)
+                self.assertEqual(wire.data.count(b"Page "),1)
+            await asyncio.sleep(.45)
+            self.assertEqual(wire.data.count(b"Page "),2)
+            self.assertIn(b"4. -> Item 4",wire.data)
+            self.assertFalse(task.done())
+            raw.feed_data(b"\r\n")
+            self.assertEqual(await asyncio.wait_for(task,1),4)
+        finally:
+            if not task.done():task.cancel()
+            raw.feed_eof()
+
+    async def test_article_burst_repaints_only_final_link(self):
+        lines=["[Apple] [Berry] [Cherry] [Date] [Elderberry]"]
+        article=Article("Start",lines[0],["Apple","Berry","Cherry","Date","Elderberry"])
+        wire,term,keys=fixture(b"j\x1b[Bjj\rqq")
+        with patch.object(server.WikiService,"page",new=AsyncMock(return_value=Article("Date","Linked article",[]))) as get:
+            await server.paginate_article({"LANG":"en","AI_ACTIVATED":False},lines,term,keys,12,78,lines,[],page_title="Start",article=article)
+            get.assert_awaited_once_with("Date")
+        self.assertIn(b"<Date>",wire.data)
+        self.assertNotIn(b"<Apple>",wire.data)
+        self.assertNotIn(b"<Berry>",wire.data)
+        self.assertNotIn(b"<Cherry>",wire.data)
+
+    async def test_pager_burst_arrow_and_letter(self):
+        wire,term,keys=fixture(b"l\x1b[C\x1bBjq")
+        state={}
+        await server.paginate([f"Line {i}" for i in range(100)],term,keys,10,state=state)
+        self.assertEqual(state["page"],4)
+        self.assertEqual(wire.data.count(b"Page "),2)
+        self.assertIn(b"Page 5/10",wire.data)
+
+    async def test_line_buffered_arrows(self):
+        wire,term,keys=fixture(b"\x1b[B"*4+b"\r\r",line=True)
+        self.assertEqual(await server.select_option([f"Item {i}" for i in range(10)],term,keys,10,"Menu"),4)
+        self.assertEqual(wire.data.count(b"Page "),2)
 
     async def test_overlong_line_is_not_truncated_into_action(self):
         _, _, keys = fixture(b"j"*129+b"\r1234567\r2j\r", line=True)

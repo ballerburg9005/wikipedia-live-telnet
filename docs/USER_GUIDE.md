@@ -97,6 +97,7 @@ it does not require the terminal to download ZIM files.
 | Number then Enter | Select numbered result or jump to page |
 | Number then h/j/k/l | Relative jump (e.g. 4j or 3l), one update |
 | Repeated movement letters then Enter | Line mode only: jjjj moves four entries with one redraw |
+| Rapid movement presses | Dumb, Osborne and redraw-only profiles group a burst of arrows/hjkl into one repaint after a brief pause; Enter and other actions are preserved. |
 | t | Wikipedia table of contents |
 | s, then d / f | Find text and jump between matches in Wikipedia |
 | i | List images or preview the current still |

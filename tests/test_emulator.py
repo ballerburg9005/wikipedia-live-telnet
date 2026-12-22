@@ -88,7 +88,7 @@ class EmulatedScreens(unittest.IsolatedAsyncioTestCase):
                 choice=await server.select_option(opts,term,key_data(b"j\x1b[Bk\x1b[A\r\n"),term.body_rows,"")
                 self.assertEqual(choice,0)
                 screens=wire.snapshots
-                for screen,index in zip(screens,[0,1,2,1,0]):
+                for screen,index in zip(screens,[0,1,2,1,0] if term.can_position else [0,0]):
                     page="\n".join(screen)
                     self.assertIn(f"{index}. -> {opts[index]}",page)
                     self.assertIn("AGI news",page)
@@ -101,7 +101,8 @@ class EmulatedScreens(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(wire.raw.count(b"AGI news"),1)
                     self.assertLess(len(wire.raw.split(b"q/w:exit")[-1]),150)
                 else:
-                    self.assertGreaterEqual(wire.raw.count(b"AGI news"),5)
+                    self.assertEqual(wire.raw.count(b"AGI news"),1)
+                    # Rapid opposite movements cancel without a redundant repaint.
 
     async def test_known_ansi_client_selects_osborne_safely(self):
         class UrxvtWire(ScreenWire):
@@ -131,7 +132,7 @@ class EmulatedScreens(unittest.IsolatedAsyncioTestCase):
                 lines=["[First] and [Second] are links."] + ["Keep this line visible."]*(term.body_rows-1)
                 article=Article("Test","",["First","Second"])
                 await server.paginate_article({"LANG":"en","AI_ACTIVATED":False},lines,term,key_data(b"j\x1b[Bkjq"),term.body_rows,term.width,lines,[],article=article)
-                for snapshot,highlight in zip(wire.snapshots,[None,"<First>","<Second>","<First>","<Second>"]):
+                for snapshot,highlight in zip(wire.snapshots,[None,"<First>","<Second>","<First>","<Second>"] if term.can_position else [None,"<Second>"]):
                     page="\n".join(snapshot)
                     self.assertIn("Keep this line visible.",page)
                     if highlight:
@@ -140,3 +141,5 @@ class EmulatedScreens(unittest.IsolatedAsyncioTestCase):
                 if term.can_position:
                     self.assertEqual(wire.raw.count(b"are links."),1)
                     self.assertLess(len(wire.raw.split(b"r:redraw")[-1]),180)
+                else:
+                    self.assertEqual(wire.raw.count(b"are links."),2)

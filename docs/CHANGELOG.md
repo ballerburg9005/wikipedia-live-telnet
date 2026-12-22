@@ -2,6 +2,11 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.26 — low-bandwidth navigation and emulator rendering
+- Group rapid arrows and h/j/k/l movement on dumb, Osborne and redraw-only terminals; repaint once after roughly 400 ms of quiet (bounded to two seconds). Preserve Enter and other queued actions, and leave incremental ANSI/VT52 updates unchanged. Repeated buffered arrow sequences are also counted in line mode.
+- Render the actual PCjs text framebuffer directly on the physical pixel grid, with stroke-preserving reduction when the monitor is narrower than its native raster. No browser-composited fractional second scaling; both IBM and Terminus character ROMs remain unchanged.
+- Windows 1.01 lab: explicit serial mouse scale, stable movement accumulation, capture without a stale-coordinate jump, and relative fallback if pointer lock is unavailable. Link to the laboratory from both the main header and access directory.
+
 ## 1.2.25 — broader dated search fallback
 - If an exact news search returns no matching records, retry with generic coverage qualifiers (such as "research" or "headlines") removed while retaining the actual subject. Use only dated, relevant results and identify the broader topic in the reader and AI evidence. No paid search or invented results.
 - Reject oversized line-mode commands rather than executing a truncated count.
