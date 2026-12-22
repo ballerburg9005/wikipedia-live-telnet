@@ -22,7 +22,7 @@ and picture traffic. `:term` restores normal settings.
 
 - Use the **number + Enter** to open an item instead of repeatedly
   moving the cursor and reprinting the menu.
-- h/l + Enter changes a page, q + Enter returns, w + Enter exits the reader.
+- h/l + Enter changes a page; 3l + Enter advances three pages; 4j or jjjj + Enter moves four entries with only one redraw. Press Enter separately to open, q + Enter returns, w + Enter exits the reader.
 - Compact high-value data: `:weather`, `:brief`, `:wire`, `:market`,
   `:pubmed`, `:science`, `:board`, or a Wikipedia topic.
 - At 300 baud with 8N1 asynchronous serial framing, about 30 characters

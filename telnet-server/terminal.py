@@ -157,6 +157,17 @@ class Terminal:
     def restore_footer_cursor(self, body_count, digits=""):
         self.goto(body_count + self.footer_lines, self.footer_col + len(digits))
 
+    def erase_navigation_digits(self, body_count, digits):
+        """Clear an echoed count if the footer is still safely addressable."""
+        if not digits:
+            return True
+        if not self.can_position or self.footer_col + len(digits) >= self.cols:
+            return False
+        self.restore_footer_cursor(body_count)
+        self.write(" " * len(digits))
+        self.restore_footer_cursor(body_count)
+        return True
+
     def cell_width(self, text):
         return wcswidth(printable(text, self.encoding))
 
@@ -206,7 +217,7 @@ class Keyboard:
                 continue
             return ch
 
-    async def read_navigation(self, immediate_digits=()):
+    async def read_navigation(self, immediate_digits=(), *, counted=False):
         if not self.line_mode:
             return await self.read(1)
         if self.nav_pending:
@@ -224,11 +235,22 @@ class Keyboard:
             if ch in ("\x08", "\x7f"):
                 if buf:
                     buf.pop()
-            elif len(buf) < 16:
+            elif len(buf) < (128 if counted else 16):
                 buf.append(ch)
         value = "".join(buf).strip()
         if not value:
             return "\n"
+        if counted:
+            # One submitted movement command, one render. Do not enqueue
+            # individual keystrokes or let the terminating Enter open an item.
+            lower = value.lower()
+            if re.fullmatch(r"[0-9]{1,6}[hjkl]", lower):
+                return lower
+            if re.fullmatch(r"([hjkl])\1{1,127}", lower):
+                return str(len(lower)) + lower[0]
+            if value.isascii() and value.isdecimal() and len(value)<=6:
+                self.nav_pending = "\n"
+                return value
         if value.isascii() and value.isdecimal():
             # A market range shortcut such as 7+Enter must not leave a
             # second Enter that exits the newly opened screen. Multi-digit
@@ -247,8 +269,8 @@ class Keyboard:
             return "w" if "w" in value.lower() else "q"
         return value[0].lower() if len(value) == 1 else "\x1b"
 
-async def read_key(reader, immediate_digits=()):
-    key = await reader.read_navigation(immediate_digits)
+async def read_key(reader, immediate_digits=(), *, counted=False):
+    key = await reader.read_navigation(immediate_digits, counted=counted)
     if reader.line_mode or key != "\x1b":
         return key.lower() if key.isascii() and key.isalpha() else key
     # VT52 sends ESC A/B/C/D; VT100 sends ESC [ A/B/C/D (or ESC O).
@@ -260,3 +282,16 @@ async def read_key(reader, immediate_digits=()):
     except asyncio.TimeoutError:
         return "\x1b"
     return {"A": "k", "B": "j", "C": "l", "D": "h"}.get(suffix, "\x1b")
+
+
+def navigation_step(key, digits=""):
+    """Return (direction, count) for a movement, otherwise (key, None).
+    Raw-mode digits are accumulated by the reader; line-mode counts arrive as
+    one event. Absolute numbers followed by Enter still select a page/item.
+    """
+    if key in ("h", "j", "k", "l"):
+        return key, int(digits) if digits else 1
+    match = re.fullmatch(r"([0-9]{1,6})([hjkl])", key)
+    if match:
+        return match[2], int(match[1])
+    return key, None

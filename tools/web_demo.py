@@ -155,7 +155,7 @@ class Demo:
         if name not in ("index.html", "terminal.js", "app.js", "style.css", "sstv.js", "sw.js", "manifest.webmanifest", "nic.svg", "nic-192.png", "nic-512.png"):
             raise web.HTTPNotFound()
         return web.FileResponse(ASSETS / name, headers={
-            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.23" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
+            "Cache-Control": "public, max-age=86400" if request.query.get("v") == "1.2.24" and name in ("terminal.js", "app.js", "style.css", "sstv.js") else "no-cache",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -163,7 +163,10 @@ class Demo:
 
     async def dual_assets(self, request):
         name=request.match_info.get("asset","dual.html")
-        if name=="dual.html" and request.query:raise web.HTTPBadRequest(text="Use /dual without emulator overrides.")
+        if name=="dual.html" and request.query_string:
+            # PCjs interprets some URL parameters as machine overrides. Strip
+            # all query parameters (including link tracking) before it boots.
+            raise web.HTTPFound(location="/dual")
         if name in ("dual.html","dual.js","dual.css","dual-font.js","dual-render.js"):
             path=ASSETS/name
         elif name in ("pcx86.js","bios.json","font.json","font-1218.json","font-clean-1219.json","font-period-1219.json","oldschool-license.txt","boot.img","boot-select.img","pcjs-license.txt","terminus-license.txt","sources.txt"):
@@ -181,7 +184,9 @@ class Demo:
 
     async def win1_assets(self, request):
         name=request.match_info.get("asset","win1.html")
-        if name not in ("win1.html","win1.js","win1.css") or (name=="win1.html" and request.query):
+        if name=="win1.html" and request.query_string:
+            raise web.HTTPFound(location="/win1")
+        if name not in ("win1.html","win1.js","win1.css"):
             raise web.HTTPNotFound()
         # Browser-only access to the original PCjs archive images. Do not proxy
         # or cache the proprietary software on the NIC server.

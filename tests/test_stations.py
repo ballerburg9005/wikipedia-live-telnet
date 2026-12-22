@@ -33,7 +33,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             data=await market_data('TEST','week');self.assertEqual(len(data[1]),2)
         wire=Wire();term=Terminal(wire,cols=40,rows=16,profile='dumb')
         with patch('server.market_data',new=AsyncMock(return_value=data)) as f:
-            await server.show_market(term,keyboard(b'd7q'),'TEST',38,12)
+            await server.show_market(term,keyboard(b'dvq'),'TEST',38,12)
             self.assertEqual([a.args[1] for a in f.await_args_list],['week','day','week'])
             self.assertNotIn(b'\x1b',wire.data)
     async def test_catalog_public_api(self):

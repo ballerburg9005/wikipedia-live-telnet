@@ -54,7 +54,7 @@ volume.addEventListener("input",()=>{if(gain)gain.gain.value=Number(volume.value
 let socket = null, imageURL = null, count = 0, paintPending = false;
 updateProfile();
 let uploadPrompt=false,outputTail="",uploading=false,uploadGeneration=0;
-const initial = "WIKI TELNET NIC 1.2.23\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
+const initial = "WIKI TELNET NIC 1.2.24\r\n\r\nReference / research / dispatch / market wire\r\n\r\nConnect to initiate a session.\r\nAnswer the access check. Type at Wiki>.\r\n:help lists the stations.\r\n\r\n";
 function newScreen() {
   const [cols, rows] = sizeSelect.value.split("x").map(Number);
   screen = new RnetScreen(cols, rows);

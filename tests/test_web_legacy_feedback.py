@@ -62,9 +62,9 @@ class WebLegacyFeedback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await read_key(keys),"q")
         self.assertEqual(await read_key(keys),"w")
         self.assertEqual(await read_key(keys),"\x1b")
-        for value in ("q","w","qqqqq","wqq","W"):
+        for value in ("q","w","qqqqq","wqq","W","4j","12L","jjjj","KKK"):
             self.assertTrue(stray_navigation(value))
-        for value in ("Windows","Q fever",":find Q","www.example.com","wiki"):
+        for value in ("Windows","Q fever",":find Q","www.example.com","wiki","J","12","4j satellite"):
             self.assertFalse(stray_navigation(value))
     async def test_navigation_visible_on_short_screens(self):
         for profile in ("dumb","osborne","ansi","vt52"):

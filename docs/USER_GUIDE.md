@@ -180,10 +180,10 @@ be delayed, and can be missing. Metals are futures rather than spot quotes.
 | Key | Period |
 | --- | --- |
 | d | Latest observed day/session, with five-minute samples where available |
-| 7 or v | Last seven trading sessions; calendar days for crypto |
-| 2 | 14 calendar days |
-| 4 | 28 calendar days |
-| 6 | Six months |
+| v or 7 + Enter | Last seven trading sessions; calendar days for crypto |
+| b or 2 + Enter | 14 calendar days |
+| m or 4 + Enter | 28 calendar days |
+| s or 6 + Enter | Six months |
 | f / t / g | Transmit full, tiny or huge picture chart |
 | o | Inspect dated provider observations and historical-series URLs |
 
@@ -280,7 +280,13 @@ for relay topology and efficient navigation.
 - If the navigation footer is missing, use the actual visible text grid at
   login or in `:term` (try 80x16 or 40x12 for a small window); do not enter
   the pixel dimensions. On Windows 1.x or unknown clients try `dumb-line`,
-  then Enter after each key. `r` redraws the page. At the `Wiki>` prompt,
+  then Enter after each command. If keys are sent immediately, choose
+  `dumb` instead. Use `4j` to move down four entries, `4k` to move up,
+  or `3l` / `3h` to advance/return three pages, with only one redraw.
+  In line mode, `jjjj` + Enter is equivalent to `4j` + Enter; use a
+  separate Enter to open. In raw mode each single movement letter is
+  independent. Numeric selection (`12` + Enter) is unchanged.
+  `r` redraws the page. At the `Wiki>` prompt,
   q/w and repeated combinations are ignored rather than searched; use
   `:find Q` or `:find W` if you want those letters as article topics.
 - ASCII is safest on unknown hardware. Latin-1, CP437 and UTF-8 are

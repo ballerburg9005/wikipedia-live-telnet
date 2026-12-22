@@ -2,6 +2,11 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.24 — counted navigation and emulator links
+- Prefix h/j/k/l with a number for a single relative jump in text readers, article links, TOCs, image lists, search results and other selectors. Line mode also accepts repeated movement letters in one submitted command (jjjj + Enter); the terminating Enter is consumed. ANSI/VT52 same-page changes remain targeted.
+- Market ranges now have immediate letter shortcuts d/v/b/m/s; the old 7/2/4/6 keys work with Enter so they cannot steal numeric movement prefixes.
+- Both emulator entry pages redirect tracking/other query parameters to their canonical URL before PCjs loads, without enabling machine overrides. Add original Windows 1.01 Terminal instructions and counted-navigation tests.
+
 ## 1.2.23 — public wiki retrieval and legacy navigation
 - Read public MediaWiki article APIs on Fandom and wiki.gg, including links, images and infobox facts; native site-restricted search and a bounded in-memory directory of reachable public wiki hosts; direct web failures identify HTTP, timeout or unsupported-content errors instead of saying the search returned no matches.
 - Retain completed search-provider results when another provider stalls; support title-only results, prefer relevant lite-search results and require more complete coverage of multiword queries.

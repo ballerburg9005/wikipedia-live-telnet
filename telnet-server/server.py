@@ -4,7 +4,7 @@ import sys
 import telnetlib3
 from wiki_service import WikiService, DisambiguationError, WikiError
 from research import ResearchService, ProviderError, load_config as load_ai_config
-from terminal import Terminal, Keyboard, read_key, detect_profile, printable, ENCODINGS, PROFILES
+from terminal import Terminal, Keyboard, read_key, navigation_step, detect_profile, printable, ENCODINGS, PROFILES
 from wcwidth import wcswidth
 from console import History, read_command_line, stray_navigation
 from knowledge import FEEDS, route_query
@@ -154,10 +154,10 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
             except (BrokenPipeError, ConnectionError):
                 return False
             need_reprint = False
-        key = await read_key(reader, tuple(k for k in (extra_keys or {}) if k.isdecimal()))
+        key = await read_key(reader, counted=True)
         if not key:
             return False
-        if extra_keys and key in extra_keys and not (key.isdecimal() and digit_buffer):
+        if extra_keys and key in extra_keys and not key.isdecimal():
             writer.finish_line()
             await writer.drain()
             return extra_keys[key]
@@ -166,12 +166,16 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
             need_reprint=True
             continue
         if key.isascii() and key.isdecimal():
-            if len(digit_buffer) < 6:
+            if len(digit_buffer) + len(key) <= 6:
                 digit_buffer += key
                 writer.write(key)
                 await writer.drain()
             continue
         if key in ("\r", "\n"):
+            if digit_buffer and extra_keys and digit_buffer in extra_keys:
+                writer.finish_line()
+                await writer.drain()
+                return extra_keys[digit_buffer]
             if digit_buffer:
                 try:
                     new_page = int(digit_buffer) - 1
@@ -194,19 +198,15 @@ async def paginate(lines, writer, reader, page_size, is_guestbook=False, enter_l
                 await writer.drain()
                 return "query"
             continue
+        key, count = navigation_step(key, digit_buffer)
         if key == "r":
             digit_buffer = ""
             need_reprint = True
-        elif key in ("l", "j"):
-            if total_pages > 1:
-                page_index = (page_index + 1) % total_pages
-                digit_buffer = ""
-                need_reprint = True
-        elif key in ("h", "k"):
-            if total_pages > 1:
-                page_index = (page_index - 1) % total_pages
-                digit_buffer = ""
-                need_reprint = True
+        elif count is not None:
+            new_page = (page_index + (count if key in ("l", "j") else -count)) % total_pages
+            need_reprint = new_page != page_index or bool(digit_buffer)
+            digit_buffer = ""
+            page_index = new_page
         elif key == "q":
             writer.finish_line()
             await writer.drain()
@@ -378,8 +378,8 @@ async def configure_terminal(writer, reader, conf):
     writer.write(picture_status(writer)+"\r\n")
     writer.write("\r\nCommands: :help :morehelp :web :ai :term :quit\r\n")
     writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n"
-                 "Read: h/l page, j/k select, Enter open, q back, w Wiki, r redraw.\r\n"
-                 +("Keys require Enter in line mode.\r\n" if line_mode else "If keys require Enter, use :term and choose a -line type.\r\n")
+                 "Read: h/l page, j/k select, Enter open, q back, w Wiki, r redraw.\r\nCount first: 4j selects 4 down; 3l advances 3 pages.\r\n"
+                 +("Line mode: jjjj or 4j, then Enter; Enter again opens.\r\n" if line_mode else "If keys require Enter, use :term and choose a -line type.\r\n")
                  +"\r\n")
     await writer.drain()
     return enc, writer.width, writer.body_rows
@@ -564,7 +564,7 @@ async def paginate_article(
                 out_lines[i] = highlighted if len(printable(highlighted, writer.encoding)) <= line_width else re.sub(re.escape(search_state.term), lambda m: m.group(0).upper(), line, flags=re.I)
         return out_lines
 
-    async def update_link_selection(old_idx, new_idx, page_idx):
+    async def update_link_selection(old_idx, new_idx, page_idx, digits=""):
         nonlocal need_reprint
         if not writer.can_position or search_state.term or total_pages > 9999:
             need_reprint = True
@@ -573,7 +573,7 @@ async def paginate_article(
         total_lines_on_page = min(page_size, total_lines - page_idx * page_size)
         # Do not address a screen that may have wrapped unexpectedly.
         visible = wrapped_lines[page_idx * page_size:page_idx * page_size + total_lines_on_page]
-        if any(not 0 <= writer.cell_width(line) <= writer.width for line in visible) or digit_buffer:
+        if any(not 0 <= writer.cell_width(line) <= writer.width for line in visible):
             need_reprint = True
             return
         positions = []
@@ -589,6 +589,9 @@ async def paginate_article(
                 return
             positions.append((line_idx - page_idx * page_size, offset, span, left, right))
         try:
+            if not writer.erase_navigation_digits(total_lines_on_page, digits):
+                need_reprint = True
+                return
             for row, offset, span, left, right in positions:
                 writer.goto(row, offset)
                 writer.write(left)
@@ -620,7 +623,7 @@ async def paginate_article(
                 return False
             need_reprint = False
 
-        key = await read_key(reader)
+        key = await read_key(reader, counted=True)
         if not key:
             return False
 
@@ -629,13 +632,14 @@ async def paginate_article(
             need_reprint=True
             continue
         if key.isascii() and key.isdecimal():
-            if len(digit_buffer) < 6:
+            if len(digit_buffer) + len(key) <= 6:
                 digit_buffer += key
                 writer.write(key)
                 await writer.drain()
             continue
 
 
+        key, count = navigation_step(key, digit_buffer)
         page_links = get_page_links(page_index)
 
         if key in ("\r", "\n"):
@@ -710,41 +714,26 @@ async def paginate_article(
             digit_buffer = ""
             need_reprint = True
 
-        elif key == "l":
-            if total_pages > 1:
-                page_index = (page_index + 1) % total_pages
-                selected_link = None
+        elif count is not None:
+            digits, digit_buffer = digit_buffer, ""
+            if key in ("h", "l"):
+                new_page = (page_index + (count if key == "l" else -count)) % total_pages
+                if new_page != page_index:
+                    page_index = new_page
+                    selected_link = None
+                    need_reprint = True
+                elif digits:
+                    need_reprint = True
+            elif page_links:
+                old_sel = selected_link
+                # Preserve the existing cycle: unselected, link 0 ... N-1.
+                new_sel = ((0 if selected_link is None else selected_link + 1)
+                           + (count if key == "j" else -count)) % (len(page_links) + 1)
+                selected_link = new_sel - 1 if new_sel else None
+                if old_sel != selected_link or digits:
+                    await update_link_selection(old_sel, selected_link, page_index, digits)
+            elif digits:
                 need_reprint = True
-                digit_buffer = ""
-
-        elif key == "h":
-            if total_pages > 1:
-                page_index = (page_index - 1) % total_pages
-                selected_link = None
-                need_reprint = True
-                digit_buffer = ""
-
-        elif key == "j" and page_links:
-            old_sel = selected_link
-            if selected_link is None:
-                selected_link = 0
-            elif selected_link < len(page_links) - 1:
-                selected_link += 1
-            else:
-                selected_link = None
-            if old_sel != selected_link:
-                await update_link_selection(old_sel, selected_link, page_index)
-
-        elif key == "k" and page_links:
-            old_sel = selected_link
-            if selected_link is None:
-                selected_link = len(page_links) - 1
-            elif selected_link > 0:
-                selected_link -= 1
-            else:
-                selected_link = None
-            if old_sel != selected_link:
-                await update_link_selection(old_sel, selected_link, page_index)
 
         elif key == "t" and toc:
             toc_opts = [header for header, _ in toc]
@@ -1240,7 +1229,7 @@ async def show_guestbook(writer, reader, line_width, page_size):
             except (BrokenPipeError, ConnectionError):
                 return False
             need_reprint = False
-        key = await read_key(reader)
+        key = await read_key(reader, counted=True)
         if not key:
             return False
         if key in ("\x08","\x7f","\x15") and digit_buffer:
@@ -1248,7 +1237,7 @@ async def show_guestbook(writer, reader, line_width, page_size):
             need_reprint=True
             continue
         if key.isascii() and key.isdecimal():
-            if len(digit_buffer) < 6:
+            if len(digit_buffer) + len(key) <= 6:
                 digit_buffer += key
                 writer.write(key)
                 await writer.drain()
@@ -1319,16 +1308,15 @@ async def show_guestbook(writer, reader, line_width, page_size):
                     need_reprint = True
                     break
             continue
-        if key in ("l", "j"):
-            if total_pages > 1:
-                page_index = (page_index + 1) % total_pages
-                digit_buffer = ""
-                need_reprint = True
-        elif key in ("h", "k"):
-            if total_pages > 1:
-                page_index = (page_index - 1) % total_pages
-                digit_buffer = ""
-                need_reprint = True
+        key, count = navigation_step(key, digit_buffer)
+        if count is not None:
+            new_page = (page_index + (count if key in ("l", "j") else -count)) % max(1, total_pages)
+            need_reprint = new_page != page_index or bool(digit_buffer)
+            page_index = new_page
+            digit_buffer = ""
+        elif key == "r":
+            digit_buffer = ""
+            need_reprint = True
         elif key == "q":
             try:
                 writer.write("\r\n")
@@ -1498,10 +1486,12 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
             return False
         return True
 
-    async def update_selection_inplace(old_sel, new_sel):
-        if not writer.can_position or digit_buffer:
+    async def update_selection_inplace(old_sel, new_sel, digits=""):
+        if not writer.can_position:
             return await print_full_page(page_index, new_sel, digit_buffer)
         line_count = min(page_size, total - page_index * page_size)
+        if not writer.erase_navigation_digits(line_count, digits):
+            return await print_full_page(page_index, new_sel, "")
         for index, arrow in ((old_sel, "  "), (new_sel, "->")):
             writer.goto(index - page_index * page_size, len(f"{index}. "))
             writer.write(arrow)
@@ -1513,7 +1503,7 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
         return None
 
     while True:
-        key = await read_key(reader)
+        key = await read_key(reader, counted=True)
         if not key:
             return None
         if key in ("\x08","\x7f","\x15") and digit_buffer:
@@ -1521,7 +1511,7 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
             if not await print_full_page(page_index,selected,digit_buffer):return None
             continue
         if key.isascii() and key.isdecimal():
-            if len(digit_buffer) < 6:
+            if len(digit_buffer) + len(key) <= 6:
                 digit_buffer += key
                 writer.write(key)
                 await writer.drain()
@@ -1565,50 +1555,27 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
             return "superquit"
         if key == "t" and is_toc:
             return TOC_GO_TO_ARTICLE_START
-        if key in ("h","j","k","l") and digit_buffer:
-            digit_buffer=""
-            # Clear the numeric prompt before updating a screen in place.
-            if not await print_full_page(page_index,selected,digit_buffer):return None
+        key, count = navigation_step(key, digit_buffer)
         if key == "r":
             digit_buffer = ""
             if not await print_full_page(page_index, selected, digit_buffer):
                 return None
-        elif key == "k":
-            old_sel = selected
-            selected = (selected - 1) % total
-            new_page = selected // page_size
-            if new_page != page_index:
-                page_index = new_page
-                if not await print_full_page(page_index, selected, digit_buffer):
+        elif count is not None:
+            digits, digit_buffer = digit_buffer, ""
+            old_sel, old_page = selected, page_index
+            if key in ("j", "k"):
+                selected = (selected + (count if key == "j" else -count)) % total
+                page_index = selected // page_size
+            elif total_pages > 1 and count:
+                page_index = (page_index + (count if key == "l" else -count)) % total_pages
+                if page_index != old_page:
+                    selected = page_index * page_size
+            if page_index != old_page:
+                if not await print_full_page(page_index, selected, ""):
                     return None
-            else:
-                if not await update_selection_inplace(old_sel, selected):
+            elif selected != old_sel or digits:
+                if not await update_selection_inplace(old_sel, selected, digits):
                     return None
-        elif key == "j":
-            old_sel = selected
-            selected = (selected + 1) % total
-            new_page = selected // page_size
-            if new_page != page_index:
-                page_index = new_page
-                if not await print_full_page(page_index, selected, digit_buffer):
-                    return None
-            else:
-                if not await update_selection_inplace(old_sel, selected):
-                    return None
-        elif key == "l" and total_pages > 1:
-            page_index = (page_index + 1) % total_pages
-            selected = page_index * page_size
-            if selected >= total:
-                selected = total - 1
-            if not await print_full_page(page_index, selected, digit_buffer):
-                return None
-        elif key == "h" and total_pages > 1:
-            page_index = (page_index - 1) % total_pages
-            selected = page_index * page_size
-            if selected >= total:
-                selected = total - 1
-            if not await print_full_page(page_index, selected, digit_buffer):
-                return None
 
 # --------------------- SHELL ---------------------
 
@@ -1662,10 +1629,10 @@ async def show_market(writer,reader,query,width,page_size):
             data=await asyncio.gather(*(market_data(symbol,period) for symbol in symbols))
         valid=all(data)
         lines=(comparison_lines(*data,period,width,page_size) if len(data)==2 else chart_lines(*data[0],period,width,page_size)) if valid else ["Market data unavailable for "+", ".join(symbols),"Try another symbol or period."]
-        keys={"d":"day","v":"week","7":"week","2":"fortnight","4":"month","6":"halfyear"}
+        keys={"d":"day","v":"week","b":"fortnight","m":"month","s":"halfyear","7":"week","2":"fortnight","4":"month","6":"halfyear"}
         if valid:keys["o"]="observations"
         if valid and writer.picture_mode!="off":keys.update({"f":"frame","t":"tiny","g":"huge"})
-        result=await paginate(lines,writer,reader,page_size,enter_label="back",state=state,extra_keys=keys,extra_hint="d:day 7:7d 2:14d 4:28d 6:6mo"+(" o:data" if valid else "")+(" f/t/g:pic" if "f" in keys else ""))
+        result=await paginate(lines,writer,reader,page_size,enter_label="back",state=state,extra_keys=keys,extra_hint="d:day v:7d b:14d m:28d s:6mo"+(" o:data" if valid else "")+(" f/t/g:pic" if "f" in keys else ""))
         if result in ("day","week","fortnight","month","halfyear"):
             period=result;data=None;state={};continue
         if result=="observations":
@@ -2133,9 +2100,9 @@ async def show_brief(conf,writer,reader,width,page_size):
 
 MORE_HELP={
     "web":"Search websites or enter a URL. Enter opens links, p/n changes search result, i lists pictures, a asks about the document. :wiby searches small/retro sites; :news searches dispatches.",
-    "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Arrow keys work where supported.",
+    "reader":"h/l previous/next page; j/k select; Enter opens; q back, w exit, r redraw. Prefix h/j/k/l with a count: 4j moves four entries, 3l moves three pages. In -line mode jjjj then Enter is the same as 4j then Enter; the next Enter opens. Number + Enter selects an item or page directly. Arrow keys work where supported.",
     "ai":":ai question opens the assistant. In a reader press a for context. Enter asks follow-ups, b transcript, s sources, q back, w exit. During generation c cancels. Say research in depth to request additional source tools.",
-    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. ASCII marks are actual provider bars: hourly on 7/14/28-day charts, daily over six months. Several bars may occupy one cell. Single stocks use trading time (observed bars only). A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, 7 seven days, 2 fourteen, 4 twenty-eight, 6 six months. f/t/g sends a chart; o shows raw provider timestamped values.",
+    "market":"Examples: :market BTC in EUR; :market BTC vs gold; :market NVDA. ASCII marks are actual provider bars: hourly on 7/14/28-day charts, daily over six months. Several bars may occupy one cell. Single stocks use trading time (observed bars only). A comparison starts in the first common time bucket, shows each asset's observed quoted-currency change and leaves gaps during missing sessions. d latest session, v seven days, b fourteen, m twenty-eight, s six months. The original 7/2/4/6 shortcuts also work followed by Enter. f/t/g sends a chart; o shows raw provider timestamped values.",
     "weather":"Use :weather city, country for the seven-day Open-Meteo forecast. i opens observed radar; u opens hourly wind/gusts/rain. :radar city is direct; p/n moves through past observations; z changes scale; m opens hourly cloud/precipitation forecasts with wind arrows. :forecast city opens these maps directly; p/n steps through 24 hours, u toggles wind, z changes scale. :wind or :windy city opens model wind data and a Windy map link; m opens the regional model wind field. i previews graphics, f/t/g sends images. :solar lists actual NASA/NOAA solar images (i), and :aurora provides space-weather data. No arrow keys required.",
     "index":"Use :index to browse Singularity Index. :index trends, hockey, flat, current, tokens or all opens the publisher CSV exports. :index <indicator> searches reviewed indicators. Data is reported as published; correlations do not prove causation.",
     "science":"Use :science topic, :pubmed topic, :arxiv topic, :paper PMID/PMCID/arXiv ID. :doi or :oa DOI searches open copies; :oa title searches open-access indexes; :pdf public URL extracts text, i lists pages.",
@@ -2146,7 +2113,7 @@ MORE_HELP={
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally. Escape, Ctrl-C or :cancel discards any draft; publication requires final y confirmation.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
     "donate":"Inside the HTTPS browser terminal, :donate opens private local key entry, :donate remove removes a contribution, :donate status checks availability. Help keep AI research available by contributing unused free requests. OpenRouter offers 50/day, or 1000/day after buying $10 in credits once (account-wide; limits may change). Only dedicated zero-credit inference keys are accepted. Raw Telnet must never carry credentials.",
-    "packet":"Use :packet for 40x16 ASCII line-mode with graphics disabled, or :packet 60x20. Number + Enter selects; q/w + Enter exits, h/l + Enter changes page. Use :term to restore normal settings. An AX.25/TNC gateway or TCP relay is required; the NIC does not transmit RF.",
+    "packet":"Use :packet for 40x16 ASCII line-mode with graphics disabled, or :packet 60x20. Number + Enter selects; q/w + Enter exits, h/l + Enter changes page. 4j or jjjj + Enter moves four entries with one redraw; 3l + Enter advances three pages. Use :term to restore normal settings. An AX.25/TNC gateway or TCP relay is required; the NIC does not transmit RF.",
     "asmr":"Use :asmr for Rapunzel ASMR recent videos, or :asmr followed by a title fragment. Enter checks public captions; i previews the thumbnail, f/t/g transmits, p/n changes video. When captions are inaccessible the source's timestamped chapter notes are shown if available, not invented dialogue.",
     "comics":"Use :comics to choose xkcd, SMBC, Qwantz/Dinosaur Comics, CommitStrip, Extra Ordinary or Bug Martini. :comics 123 jumps to an xkcd comic, p/n previous/next, z random, i preview, f/t/g transmit. :guestbook opens the older guestbook."
 }
@@ -2507,7 +2474,7 @@ async def run_shell(reader, writer):
                     writer.encoding=enc="ascii";reader.set_encoding("ascii")
                     writer.picture_mode="off"
                     article_width,page_size=writer.width,writer.body_rows
-                    writer.write("PACKET / ASCII line mode; graphics off.\r\nNumeric selection + Enter; q + Enter backs out.\r\n:term restores normal settings.\r\n")
+                    writer.write("PACKET / ASCII line mode; graphics off.\r\nNumber + Enter opens; 4j or jjjj + Enter jumps 4. q + Enter backs out.\r\n:term restores normal settings.\r\n")
                     await writer.drain()
                 elif c == ":term":
                     enc, article_width, page_size = await configure_terminal(writer, reader, CONF)
@@ -2524,7 +2491,7 @@ async def run_shell(reader, writer):
                     shell_mode = "wiki"
                 elif c == ":help":
                     writer.finish_line()
-                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [webp|jpeg|gif|pcx|robot36|cga]; off disables frames.",":morehelp pictures for graphics instructions.", "No arrows: h/l page, j/k select, Enter open, q back, w exit. Use :history or :again."],article_width):
+                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [webp|jpeg|gif|pcx|robot36|cga]; off disables frames.",":morehelp pictures for graphics instructions.", "No arrows: h/l page, j/k select; 4j or 3l jumps with one redraw. Enter open, q back, w exit. Use :history or :again."],article_width):
                         writer.write(line+"\r\n")
                     await writer.drain()
                 elif c==":morehelp":
