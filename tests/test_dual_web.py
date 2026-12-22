@@ -1,5 +1,8 @@
 """The PC laboratory accepts only native serial frames."""
 import asyncio,io,unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from aiohttp.test_utils import TestClient,TestServer
 from aiohttp import WSMsgType
 from PIL import Image
@@ -9,6 +12,16 @@ from split_link import frame_wire
 from cga_codec import cga_payload
 
 class DualWeb(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_lab_files_are_not_silent_blank_screens(self):
+        async with TestClient(TestServer(Demo(["http://test.local"],23).app())) as client:
+            with TemporaryDirectory() as empty, patch("web_demo.ASSETS",Path(empty)):
+                for path in ("/dual","/win1"):
+                    response=await client.get(path)
+                    self.assertEqual(response.status,503)
+                    self.assertIn("emulator assets are not installed",await response.text())
+                response=await client.get("/dual?utm_source=chatgpt.com",allow_redirects=False)
+                self.assertEqual(response.status,302)
+                self.assertEqual(response.headers["Location"],"/dual")
     async def test_native_cga(self):
         codec="cga"
         image=Image.new("RGB",(320,240),"cyan")

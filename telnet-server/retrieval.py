@@ -719,6 +719,72 @@ async def bounded_group(coros, seconds, defaults=None):
 def unavailable_page(source, message):
     return Source(source.url[:150],source.url,message,opened=True,kind="unavailable")
 
+def substack_profile(url):
+    parsed=urlsplit(url)
+    return (parsed.hostname in ("substack.com","www.substack.com") and
+            re.fullmatch(r"/@[A-Za-z0-9_-]+(?:/posts)?/?",parsed.path) is not None)
+
+def substack_publications(html, profile_url):
+    """Only take publications owned by the requested profile, not subscriptions."""
+    soup=BeautifulSoup(html,"html.parser")
+    script=soup.find("script",id="preloads-json",type="application/json")
+    if not script or not script.string:return []
+    try:
+        data=json.loads(script.string)
+        profile=data.get("profile")
+        if not isinstance(profile,dict):return []
+        handle=urlsplit(profile_url).path.split("/")[1][1:]
+        if str(profile.get("handle","")).casefold()!=handle.casefold():return []
+        pub=profile.get("primaryPublication")
+        if not isinstance(pub,dict):return []
+        if profile.get("id") is None or profile.get("id") not in (pub.get("author_id"),pub.get("primary_user_id"),pub.get("user_id")):
+            return []
+        name=str(pub.get("name") or handle)[:150]
+        hosts=[]
+        custom=pub.get("custom_domain")
+        sub=pub.get("subdomain")
+        if isinstance(custom,str) and re.fullmatch(r"[a-zA-Z0-9.-]+",custom):
+            hosts.append(custom)
+        if isinstance(sub,str) and re.fullmatch(r"[a-zA-Z0-9-]+",sub):
+            hosts.append(sub+".substack.com")
+        return [(name,"https://"+host+"/feed") for host in hosts]
+    except (ValueError,TypeError,AttributeError):return []
+
+async def substack_entries(session,source,html,final):
+    """Open actual public RSS from an author profile or publication homepage."""
+    target=[]
+    if substack_profile(final):
+        target=await asyncio.to_thread(substack_publications,html,final)
+        if not target:
+            return [unavailable_page(source,"No public newsletter could be identified for this Substack profile. Try the author's publication URL or /feed.")]
+    else:
+        p=urlsplit(final)
+        if p.path.rstrip("/") not in ("","/archive","/posts"):return None
+        if not (p.hostname and p.hostname.endswith(".substack.com")) and not (
+                'id="preloads-json"' in html and ('substackcdn.com' in html or 'substack.com' in html)):
+            return None
+        soup=BeautifulSoup(html,"html.parser")
+        # Custom domains advertise their public feed in a standard HTML link.
+        for link in soup.find_all("link",rel="alternate",type="application/rss+xml"):
+            href=urljoin(final,link.get("href",""))
+            if urlsplit(href).hostname==p.hostname:
+                target.append((soup.title.get_text(strip=True) if soup.title else p.hostname,href))
+        if not target and p.hostname and p.hostname.endswith(".substack.com"):
+            target=[(p.hostname,f"https://{p.hostname}/feed")]
+        if not target:return None
+    for name,url in target[:2]:
+        try:
+            raw,feed_url=await asyncio.wait_for(fetch(session,url),7)
+            entries=await asyncio.to_thread(parse_feed,raw,feed_url,MAX_RESULTS)
+            if entries:
+                for entry in entries:
+                    entry.publisher=name[:100]
+                    entry.publisher_url=urljoin(feed_url,"/")
+                    entry.text="Public newsletter preview: "+entry.text
+                return entries
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError):continue
+    return [unavailable_page(source,"The publication's public RSS feed was unavailable. No article text returned.")]
+
 async def retrieve(query, report_failure=False):
     from singularity import is_dashboard,overview
     if is_dashboard(query.strip()) or query.strip().casefold().rstrip("/")=="singularity-index.org":
@@ -820,6 +886,11 @@ async def retrieve(query, report_failure=False):
                     native=None
                 if native:return native
                 html, final = await asyncio.wait_for(fetch(session, source.url),7)
+                if direct:
+                    publications=await substack_entries(session,source,html,final)
+                    if publications is not None:
+                        sections.extend(publications)
+                        return None
                 if direct and re.match(r"\s*(?:<\?xml[^>]*>\s*)?<(?:rss|feed|rdf:RDF)\b",html,re.I):
                     feed_entries=parse_feed(html,final,limit=20)
                     if feed_entries:

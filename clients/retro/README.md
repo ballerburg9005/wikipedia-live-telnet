@@ -1,8 +1,8 @@
-# NIC native serial terminal clients
+# NIC native retro terminal clients
 
 Experimental native applications for 8-bit and 16-bit systems. No network, JPEG
 or SSTV decoder is required on the old CPU. All receive ASCII text; selected
-clients also receive the legacy packed monochrome bitmap over a serial connection. No TCP stack is included; use a Telnet-aware Wi-Fi modem,
+clients also receive the legacy packed monochrome bitmap over a serial connection. No TCP stack is included in the serial programs; use a Telnet-aware Wi-Fi modem,
 serial-to-Telnet bridge or an actual modem connected to a suitable gateway.
 
 | File | System | Graphics destination |
@@ -12,6 +12,7 @@ serial-to-Telnet bridge or an actual modem connected to a suitable gateway.
 
 | [NIC8080.COM](bin/NIC8080.COM) | Intel 8080 / CP/M | Text; independent graphics receiver |
 | [NICDOS.COM](bin/NICDOS.COM) | 8086/8088 IBM-compatible DOS | Text; independent graphics receiver |
+| [NICNET.EXE](bin/NICNET.EXE) | IBM-compatible DOS, existing mTCP packet-driver network, MDA+CGA | Native CGA on separate monitor with `-dual`; [Ethernet setup](mtcp/README.md) |
 | [NICDUAL.COM](bin/NICDUAL.COM) | IBM-compatible DOS 8086/8088, separate MDA+CGA | Native 320×200 four-color CGA, MDA text |
 | [NIC64SL.PRG](bin/NIC64SL.PRG) | C64 with SwiftLink | PBM disk capture |
 | [NIC128.PRG](bin/NIC128.PRG) | C128 with SwiftLink | PBM disk capture |
@@ -23,7 +24,7 @@ serial-to-Telnet bridge or an actual modem connected to a suitable gateway.
 | [NICATARIX.XEX](bin/NICATARIX.XEX) | Atari XL/XE, XL R: driver | PBM disk capture |
 | [NICATMOS.TAP](bin/NICATMOS.TAP) | Oric Atmos with ACIA | Text; independent graphics receiver |
 
-[SHA-256 checksums](bin/SHA256SUMS). Source and reproducible build recipe below.
+[Serial SHA-256 checksums](bin/SHA256SUMS) · [NICNET checksums](mtcp/SHA256SUMS). Source and reproducible build recipe below.
 
 ## Choose the actual connection hardware
 
@@ -38,6 +39,7 @@ they do **not** contain an Ethernet driver or a TCP/IP library.
 | C64/C128, Apple II or Atari with a supported Ethernet adapter | [IP65 / Telnet65](https://cc65.github.io/ip65/) for its supported hardware | Normal Telnet text, graphics none (not the NIC custom serial binary) |
 | Any system with an existing TCP/IP Telnet client | Connect using its normal hostname/port syntax | Text; only enable a graphics mode that the client actually implements |
 | Serial-equipped system, including CP/M, C64, Apple II, Atari, DOS | Real RS-232/TTL interface with the appropriate level conversion, serial-to-Telnet bridge or Telnet-aware Wi-Fi modem | Native binaries below; normal software terminal also works in graphics-none mode |
+| IBM PC with separate MDA + CGA and DOS packet driver | [NICNET.EXE](mtcp/README.md) | Text on MDA, color graphics on CGA over standard TCP |
 | IBM PC with separate MDA + CGA | NICDUAL.COM on an actual COM port, coupled to a real serial-to-Telnet gateway | Text on MDA, color graphics on CGA |
 
 ### Direct DOS Ethernet (no modem)
@@ -65,12 +67,20 @@ Neither mode is appropriate for MDA-only hardware or a plain terminal.
 Our encoder is tested against the published formats and mTCP parser model;
 we have not yet performed a physical DOS Ethernet session with those modes.
 
-**NICDUAL.COM is a separate serial client.** Installing mTCP on DOS does not
-turn COM1 into a network port. For simultaneous MDA text and CGA pictures
-use the real serial setup below; a directly networked dual-display client
-would require integrating the network stack into the program. The
-`ATDT5550100` number belongs strictly to the browser's private emulator
-gateway. It is not a real telephone number or a prerequisite for any hardware.
+**For simultaneous MDA text and CGA graphics over Ethernet**, use
+[**NICNET.EXE**](bin/NICNET.EXE), the mTCP-derived native program, with
+exactly the same packet driver and configuration described above:
+
+```dos
+MODE MONO
+NICNET -dual TELNET.WIKI.GD 23
+```
+
+Choose `companion cga`. This is a genuine single TCP connection; no
+serial modem, adapter bridge or browser is needed. See [NICNET setup,
+source, and compatibility tests](mtcp/README.md). NICDUAL.COM remains
+the separate serial program. The `ATDT5550100` number is only the private
+browser emulator gateway, never a real modem number.
 
 ## Connect via serial
 

@@ -229,4 +229,4 @@ transmit the actual respective terminal escape graphics protocols, not
 RNET base64 frames. Wait for the image to complete and press a key
 locally in mTCP to restore the text screen. Opt in only on a compatible
 color display; text-only clients should keep graphics off. The NIC's
-MDA+CGA serial dual-monitor binary still uses C1 and a real COM port.
+MDA+CGA serial dual-monitor binary uses C1 and a real COM port. The native [NICNET.EXE](../clients/retro/mtcp/README.md) mTCP variant also decodes C1 over an ordinary packet-driver TCP connection into independent CGA memory.

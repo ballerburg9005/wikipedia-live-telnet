@@ -1,6 +1,7 @@
 """A Windows 1.x guest uses a transparent serial phone call, not browser setup."""
 import asyncio
 import unittest
+from unittest.mock import patch
 from aiohttp.test_utils import TestClient,TestServer
 from aiohttp import WSMsgType
 import telnetlib3
@@ -25,7 +26,8 @@ class Win1Lab(unittest.IsolatedAsyncioTestCase):
         port=gateway.sockets[0].getsockname()[1]
         try:
             async with TestClient(TestServer(Demo(["http://test.local"],port).app())) as client:
-                resp=await client.get("/win1")
+                with patch.object(Demo,"require_lab_assets"):
+                    resp=await client.get("/win1")
                 self.assertEqual(resp.status,200)
                 page=await resp.text()
                 self.assertIn("PCDOS200-WIN101-CGA.json",page)

@@ -283,3 +283,23 @@ Or dial ATDTtelnet.wiki.gd:23 directly. On dialers accepting digits only, the cu
   CompuServe RLE raster. Both Telnet ports and the web version were
   checked after the live update. This verifies emitted bytes, not a
   physical packet driver or display.
+
+
+## NIC 1.2.28 — network dual display and restored emulator
+
+- Open Watcom 2.0 native ARM64 compiler built a 121,348-byte DOS MZ
+  target using 8086 instructions and pinned upstream mTCP sources.
+- FreeDOS in QEMU using Crynwr's real ISA NE2000 packet driver connected
+  to a private TCP peer, negotiated Telnet, displayed ANSI text, sent
+  keyboard data and refused dual mode on a single-adapter color console.
+- Separate Watcom-compiled 8086 fixture exercised all six C1 scale/raw/RLE
+  combinations in Unicorn: CGA I/O, both VRAM banks, preserved MDA,
+  receiving status, invalid CRC and lack-of-adapter failure. Physical
+  dual-adapter network operation remains unverified.
+- Restored the PCjs JavaScript, GLaBIOS ROM, FreeDOS disk and character
+  ROMs to the live 1.2.27 demo after discovering missing deployment assets.
+  Chromium loaded the live tracking-parameter URL, powered both video
+  adapters and reached the native NICDUAL.COM modem prompt.
+- Substack profile discovery tests check author identity, custom
+  publication domains and real RSS entries; missing assets and feeds
+  give explicit diagnostics instead of bogus pages.

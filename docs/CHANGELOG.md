@@ -2,6 +2,11 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.28 — DOS Ethernet dual display and Substack
+- NICNET.EXE links the official mTCP release with native C1 separate MDA/CGA support; existing packet-driver and MTCPCFG setups work without a modem. Published GPL corresponding sources, build recipe and CPU/network tests.
+- Open Substack author URLs directly to their verified public newsletter RSS, honoring custom publication domains, dates and article links. No account or paid search required.
+- Restored the PC-88 emulator assets omitted from the previous deployment; both emulator entry pages report unavailable assets rather than rendering blank screens.
+
 ## 1.2.27 — native retro hardware connectivity
 - Explicit mTCP/compatible terminal graphics modes: Sixel and historical CompuServe RLE, sent natively over TCP Telnet without a modem or Base64 companion. No graphics escape codes unless explicitly enabled.
 - Z80 CP/M Osborne 1 banked ACIA and CP/M 3 AUX serial backends; incremental bitmap Base64 decoding and lower-cost CRC on 8-bit CPUs.
