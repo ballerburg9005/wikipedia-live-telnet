@@ -215,3 +215,5 @@ GPLv3. Contributions welcome.
 <img width="1903" height="761" alt="1797902004" src="https://github.com/user-attachments/assets/2a5c37e0-5041-4e97-a0e3-0edbef0c07fc" />
 
 **Windows 1.01 laboratory (1985):** [boot the actual Windows Terminal guest](https://telnet.wiki.gd/win1), configure COM1, and dial `ATDT5550100`. Unlike the DOS lab, this modem bridge does not supply NIC terminal settings automatically. Original IBM ROMs and the PC DOS / Windows disk are fetched by the browser from the PCjs preservation archive; this repository does not contain those files.
+
+<img width="1236" height="818" alt="1797937319" src="https://github.com/user-attachments/assets/65c462d7-29f6-4f04-9e1e-d21b8df36536" />
