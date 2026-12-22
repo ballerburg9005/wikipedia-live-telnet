@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NIC / Windows 1.01 laboratory</title>
-<link rel="stylesheet" href="/win1-assets/win1.css?v=1">
+<link rel="stylesheet" href="/win1-assets/win1.css?v=2">
 <script defer src="/dual-assets/pcx86.js"></script>
-<script defer src="/win1-assets/win1.js?v=1"></script>
+<script defer src="/win1-assets/win1.js?v=2"></script>
 </head>
 <body>
 <header><a href="/">WIKI TELNET NIC</a><span>WINDOWS 1.01 / 1985</span><a href="/dual">PC-88</a></header>
@@ -21,7 +21,7 @@
   <div class="monitor-label"><span>IBM PC XT / CGA</span><span class="indicator"><i></i> POWER</span></div>
 </section>
 <section class="console">
-  <div class="modem"><span class="model">COM1 / VIRTUAL MODEM</span><span id="status" role="status">LOADING PCJS ARCHIVE</span><span id="baud"></span></div>
+  <div class="modem"><span class="model">COM1 / VIRTUAL MODEM</span><span id="status" role="status">LOADING PCJS ARCHIVE</span><span id="baud"></span></div><div id="mouse-status" class="mouse-status" role="status">Click screen to capture mouse</div>
   <div class="buttons"><button id="hangup" disabled>Hang up</button><button id="reset">Reset PC</button></div>
 </section>
 <section class="instructions">
@@ -33,7 +33,7 @@
     <li>Enter the actual text dimensions of the Terminal window, not the pixel resolution. Use <kbd>dumb</kbd> initially (or <kbd>dumb-line</kbd> if keys only send on Enter), ASCII, and no graphics. Try ANSI or VT52 only if your Terminal emulates them.</li>
     <li>Use <kbd>4j</kbd> to move down four entries or <kbd>3l</kbd> to move three pages with one redraw. In dumb-line, <kbd>jjjj</kbd> then Enter also moves four entries. Press Enter separately to open; in dumb mode movement executes immediately.</li>
   </ol>
-  <p>Click the CGA screen to capture the keyboard and mouse; Esc releases the pointer. The original guest handles all characters and cursor controls. The modem only dials the NIC test number; it cannot connect to arbitrary hosts.</p>
+  <p>Click the CGA screen once to capture the keyboard and mouse; the first click captures only. Esc releases the pointer. The period COM2 serial mouse is relative, so move the Windows cursor from its current guest position after capturing. The original guest handles all characters and cursor controls. The modem only dials the NIC test number; it cannot connect to arbitrary hosts.</p>
   <p class="credits">Windows 1.01 and PC DOS 2.00 disk, DOS boot floppies, saved machine state and original IBM XT ROMs load directly from the <a href="https://www.pcjs.org/software/pcx86/sys/windows/1.01/cga/">PCjs preservation archive</a>. They are not stored or redistributed by NIC. Browser downloads may take a moment. <a href="/dual-assets/pcjs-license.txt">PCjs emulator license</a>.</p>
 </section>
 <div class="pcx86-rom-object component" data-value='{"id":"ibm5160-cga-win101.romHDC","addr":819200,"size":8192,"file":"https://www.pcjs.org/machines/pcx86/ibm/5160/rom/hdc/IBM-XEBEC-1982.json5"}'></div>
@@ -47,7 +47,7 @@
 <div class="pcx86-hdc-object component" data-value='{"id":"ibm5160-cga-win101.hdcXT","type":"XT","drives":[{"name":"PC DOS 2.00 / Windows 1.01","type":3,"path":"https://harddisks.pcjs.org/pcx86/10mb/PCDOS200-WIN101-CGA.json"}]}'></div>
 <div class="pcx86-serial-object component" data-value='{"id":"ibm5160-cga-win101.com1","adapter":1}'></div>
 <div class="pcx86-serial-object component" data-value='{"id":"ibm5160-cga-win101.com2","adapter":2}'></div>
-<div class="pcx86-mouse-object component" data-value='{"id":"ibm5160-cga-win101.mouse","serial":"com2"}'></div>
+<div class="pcx86-mouse-object component" data-value='{"id":"ibm5160-cga-win101.mouse","serial":"com2","scaleMouse":1}'></div>
 <div class="pcx86-computer-object component" data-value='{"id":"ibm5160-cga-win101.xt-cga-256k","name":"IBM PC XT / Windows 1.01","autoPower":true,"state":"https://www.pcjs.org/software/pcx86/sys/windows/1.01/cga/state.json"}'></div>
 </main>
 <footer>IBM PC XT (5160) · 8088 / 4.77 MHz · 256 KB · CGA · 10 MB hard disk</footer>

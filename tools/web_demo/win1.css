@@ -23,3 +23,5 @@ kbd{font:13px ui-monospace,monospace;color:#e3edcc;background:#353c31;padding:1p
 .credits{font-size:13px;color:#a6a99a}footer{max-width:1040px;margin:12px auto 28px;padding:0 16px;color:#a6a99a;font:11px ui-monospace,monospace}
 .component{display:none}
 @media(max-width:600px){header{font-size:10px;padding:10px 12px;letter-spacing:0}main{padding:0 8px;margin:12px auto}.monitor{padding:8px 8px 5px;border-radius:12px}.bezel{padding:4px;border-radius:6px}.console{padding:9px}.monitor-label{font-size:9px}.instructions{padding:8px}}
+
+.mouse-status{color:#a7ab9b;font:11px ui-monospace,monospace}
