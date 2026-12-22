@@ -22,6 +22,8 @@ test: all
 	sim65 build/check6502 < build/frames.txt
 	cc tests/cpm_harness.c -lz80ex -o build/cpm_harness
 	build/cpm_harness bin/NIC.COM build/cpm-frame.txt
+	build/cpm_harness bin/NIC.COM build/cpm-frame.txt --osborne
+	build/cpm_harness bin/NIC.COM build/cpm-frame.txt --aux
 
 # Native, standalone serial variants. Each embeds its cc65 serial driver;
 # there is no disk-time dependency on a separate .ser module.

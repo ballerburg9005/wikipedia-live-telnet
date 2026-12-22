@@ -254,3 +254,27 @@ Or dial ATDTtelnet.wiki.gd:23 directly. On dialers accepting digits only, the cu
   visible. This validates the VM path, not physical serial timing.
 - 29 selected Docker regression tests passed (CGA, existing image formats,
   compact link, web demo, inline reader, monochrome and stations).
+
+## NIC 1.2.27 native hardware audit (22 December 2026)
+
+- Rebuilt all 14 published native binaries from their checked-in assembly
+  and C sources in the ARM64 retro toolchain. Before changes, every binary
+  matched its published SHA-256 exactly; updated binaries have new checksums.
+- Actual Z80 CP/M executable passed three separate Z80Ex runs: generic
+  port I/O, Osborne bank-switched memory-mapped ACIA (including normal
+  bank restoration before BDOS), and CP/M 3 AUX status/data calls. Each
+  test exercised bidirectional characters and compared the PBM disk records.
+- Native host and sim65 (6502 instructions) verified all three M1 image
+  geometries, corrupt CRC recovery and reception before the Base64 line
+  terminator. All platform-specific cc65 binaries compiled.
+- Actual 8080-subset binary passed modelled serial I/O and exit. Actual
+  DOS/8086 COM passed 1200-baud UART transmit/receive, missing COM refusal
+  and register restore in Unicorn. The real NICDUAL.COM executed each
+  CGA size/compression mode in the same CPU emulator: verified both CGA
+  banks, preserved MDA text, and rejected a corrupt CRC.
+- 225 Python regression tests passed, including Sixel and CompuServe RLE
+  byte-to-raster reconstruction and native physical-test-frame integrity.
+  The Sixel check models the mTCP decoder, not a complete mTCP DOS machine.
+- The offline physical serial fixture is available to owners of genuine
+  hardware. None of the modeled-peripheral tests certifies a particular
+  physical UART, cable, modem, graphics-card revision or CP/M BIOS.

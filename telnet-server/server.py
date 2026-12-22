@@ -297,7 +297,7 @@ def wrap_block_of_text(lines_list, width, encoding=None):
 
 # --------------------- CONFIGURE TERMINAL ---------------------
 
-PICTURE_FORMATS=("jpeg","webp","gif","pcx","robot36","mono","cga") # mono: legacy receiver compatibility only
+PICTURE_FORMATS=("jpeg","webp","gif","pcx","robot36","mono","cga","sixel","rle") # mono: legacy receiver compatibility only
 
 def picture_choice(value):
     """Explicit capability declaration: never infer graphics support from TERM."""
@@ -306,7 +306,7 @@ def picture_choice(value):
     if len(parts)==1 and parts[0] in PICTURE_FORMATS:return "companion",parts[0]
     mode="off" if parts[0] in ("none","off") else parts[0]
     codec=parts[1] if len(parts)==2 else "jpeg"
-    if mode not in ("off","companion","capture") or codec not in PICTURE_FORMATS:return None
+    if mode not in ("off","companion","capture") or codec not in PICTURE_FORMATS or (codec in ("sixel","rle") and mode!="companion"):return None
     return mode,codec
 
 def picture_status(writer):
@@ -366,6 +366,7 @@ async def configure_terminal(writer, reader, conf):
     default_graphics="none" if writer.picture_mode=="off" else writer.picture_mode+" "+writer.picture_codec
     writer.write("\r\nGraphics: none (text only), companion FORMAT (decoder),\r\n"
                  "capture FORMAT (save terminal log). Formats: webp/jpeg/gif/pcx/robot36/cga.\r\n"
+                 "Native mTCP: sixel or rle (single-screen graphics).\r\n"
                  f"Graphics channel [{default_graphics}]: ")
     await writer.drain()
     choice=picture_choice((await read_line_custom(writer,reader)).strip() or default_graphics)
@@ -2064,6 +2065,19 @@ async def send_pending_picture(writer,reader,state):
 
 async def send_picture_frame(writer,reader,jpeg,width,codec,size="full",deferred=None,inline=False):
     mode=writer.picture_mode
+    if codec in ("sixel","rle"):
+        # Explicit opt-in; send only our generated, bounded DCS, never
+        # escape sequences obtained from a remote webpage.
+        if mode!="companion":return False
+        from sixel_codec import sixel_payload,rle_payload
+        try:payload=await asyncio.to_thread(sixel_payload if codec=="sixel" else rle_payload,jpeg,size)
+        except (ValueError,OSError,KeyError):
+            writer.write("Terminal graphics conversion failed.\r\n");await writer.drain();return False
+        writer.finish_line()
+        writer.write(f"Picture / {codec.upper()}. In mTCP, press a key after receipt to return to text.\r\n")
+        writer.control(payload)
+        await writer.drain()
+        return False
     if deferred is not None and writer.inline_pictures and mode=="companion":
         deferred["_picture"]=(jpeg,width,codec,size)
         return False
@@ -2119,7 +2133,7 @@ MORE_HELP={
     "archive":"Use :archive search for Internet Archive books or :archive URL for Wayback snapshots. :library searches original research collections; :kiwix lists offline archives. :learn topic opens a research syllabus.",
     "hn":"Use :hn for the Hacker News front page; :hn new, :hn ask, :hn show, :hn best, :hn jobs, or :hn search topic. Enter opens the linked article; c opens the actual HN discussion. Enter in a thread opens links and comment subthreads. HN text is reader comments, not verified reporting.",
     "feeds":"Use :feeds to choose an index; :feed URL opens RSS, Atom, JSON Feed, or an advertised publisher feed. :brief opens dispatches;  :wire opens network and research dispatches; :outages, :incidents, :disasters, :solar, :aurora. Excerpts do not imply access to entire articles.",
-    "pictures":"At login select none, companion or capture with webp/jpeg/gif/pcx/robot36/cga. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Standard Telnet only carries framed raster data; use the companion for audio. WebP supports compact lossless charts and photographic compression.",
+    "pictures":"At login select none, companion or capture with webp/jpeg/gif/pcx/robot36/cga, or sixel/rle for native mTCP/compatible terminals. :pictures changes channel. i lists illustrations; f full (Robot36), t tiny (Robot24), g huge (Robot72). In the web demo the audio occupies the line until scan completion. Sixel and RLE are native terminal graphics; other codecs use framed raster data. Use a companion for audio. WebP supports compact lossless charts and photographic compression.",
     "board":"Read :board, :board global, :board EU, :board DE, or :board DE:rhine-ruhr. Neighbouring cities share an area board; country/region/global aggregate smaller boards. Posting reveals the area, not your IP. Posts are public. Only suspicious spam is sent to the AI classifier. No private information. :exchange is the classified exchange board; offer, seek, propose a public meeting venue. Optional JPEG attachments are reduced locally. Escape, Ctrl-C or :cancel discards any draft; publication requires final y confirmation.",
     "console":"Enter a Wikipedia topic; :find searches titles, :wiki switches back, :home menu. Up/Down history, Tab completion on supported terminals. :history or :again on plain terminals. :term reconfigure, :quit disconnect.",
     "donate":"Inside the HTTPS browser terminal, :donate opens private local key entry, :donate remove removes a contribution, :donate status checks availability. Help keep AI research available by contributing unused free requests. OpenRouter offers 50/day, or 1000/day after buying $10 in credits once (account-wide; limits may change). Only dedicated zero-credit inference keys are accepted. Raw Telnet must never carry credentials.",
@@ -2401,7 +2415,7 @@ async def run_shell(reader, writer):
                         writer.picture_mode,writer.picture_codec=choice
                         writer.write(picture_status(writer)+"\r\n")
                     else:
-                        writer.write(picture_status(writer)+"\r\nUsage: :pictures off | companion [webp|jpeg|gif|pcx|robot36|cga] | capture [format]\r\n")
+                        writer.write(picture_status(writer)+"\r\nUsage: :pictures off | companion [webp|jpeg|gif|pcx|robot36|cga|sixel|rle] | capture [format]\r\n")
                     await writer.drain()
                 elif c in (":image",":frame",":tinyframe",":hugeframe"):
                     url=cmd.partition(" ")[2].strip()
@@ -2501,7 +2515,7 @@ async def run_shell(reader, writer):
                     shell_mode = "wiki"
                 elif c == ":help":
                     writer.finish_line()
-                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [webp|jpeg|gif|pcx|robot36|cga]; off disables frames.",":morehelp pictures for graphics instructions.", "No arrows: h/l page, j/k select; 4j or 3l jumps with one redraw. Enter open, q back, w exit. Use :history or :again."],article_width):
+                    for line in wrap_block_of_text(HOME_LINES+["",":pictures companion [webp|jpeg|gif|pcx|robot36|cga|sixel|rle]; off disables frames.",":morehelp pictures for graphics instructions.", "No arrows: h/l page, j/k select; 4j or 3l jumps with one redraw. Enter open, q back, w exit. Use :history or :again."],article_width):
                         writer.write(line+"\r\n")
                     await writer.drain()
                 elif c==":morehelp":

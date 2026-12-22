@@ -549,7 +549,7 @@ def market_picture(data,period,size="full",codec="jpeg",web_hd=False):
         image=image.resize((w,h),Image.Resampling.BOX if codec=="webp" else Image.Resampling.LANCZOS)
     limit=48000 # companion frame cap; preserve native graph resolution
     target=5000 if tiny else 12000 if not huge else limit
-    if codec=="cga":
+    if codec in ("cga","sixel","rle"):
         out=BytesIO();image.save(out,format="PNG");return out.getvalue()
     if codec=="webp":
         from webp_codec import encode_webp

@@ -1,3 +1,3 @@
 """Semantic version of the NIC protocol/application release."""
-NIC_VERSION = "1.2.26"
+NIC_VERSION = "1.2.27"
 NIC_BANNER = "WIKI TELNET NIC " + NIC_VERSION

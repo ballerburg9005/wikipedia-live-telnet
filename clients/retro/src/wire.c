@@ -6,19 +6,24 @@ uint8_t nic_valid;
 /* Numeric wire constants: cc65 target charmaps must never translate ASCII. */
 static const char prefix[]={66,69,71,73,78,32,82,78,69,84,45,77,49,32,0};
 static const char ending[]={69,78,68,32,82,78,69,84,45,77,49,0};
-static uint8_t state,match,line_len,quad_len,quad[4],bad,padded;
+static uint8_t state,match,line_len,quad_len,quad[4],bad,padded,body_mode;
 static uint16_t expected,received,chars;
 static char line[97];
 enum {TEXT,HEADER,BODY};
+enum {PROBE,PAYLOAD,MARKER};
 uint16_t nic_crc_byte(uint16_t crc,uint8_t byte){
-    uint8_t i;
-    crc^=(uint16_t)byte<<8;
-    for(i=0;i<8;i++)crc=(uint16_t)((crc<<1)^((crc&0x8000u)?0x1021u:0u));
+    /* Nibble lookup: bounded ROM cost, substantially less work than eight
+       shift/XOR iterations for each byte on an unbuffered 8-bit UART. */
+    static const uint16_t t[16]={0x0000,0x1021,0x2042,0x3063,
+        0x4084,0x50a5,0x60c6,0x70e7,0x8108,0x9129,0xa14a,0xb16b,
+        0xc18c,0xd1ad,0xe1ce,0xf1ef};
+    crc=(uint16_t)((crc<<4)^t[(crc>>12)^(byte>>4)]);
+    crc=(uint16_t)((crc<<4)^t[(crc>>12)^(byte&15)]);
     return crc;
 }
 void nic_reset(void){
     state=TEXT;match=line_len=quad_len=bad=padded=0;
-    expected=received=chars=0;nic_valid=0;nic_crc=0xffffu;
+    expected=received=chars=0;nic_valid=0;nic_crc=0xffffu;body_mode=PROBE;
 }
 static uint8_t hexchar(uint8_t c){return (c>=48&&c<=57)||(c>=97&&c<=102);}
 static uint8_t header(const char *p){
@@ -78,23 +83,24 @@ static void complete_line(void){
     uint8_t i;
     line[line_len]=0;
     if(state==HEADER){
-        if(header(line)){state=BODY;}
+        if(!bad&&header(line)){state=BODY;}
         else{state=TEXT;nic_bad_frame();}
-    }else if(!strcmp(line,ending)){
+    }else if(body_mode==MARKER&&!strcmp(line,ending)){
         state=TEXT;finish_frame();
-    }else if(!strncmp(line,prefix,sizeof(prefix)-1)){
+    }else if(body_mode==MARKER&&!strncmp(line,prefix,sizeof(prefix)-1)){
         nic_valid=0;nic_bad_frame();
+        /* A fresh header can recover from a corrupt/interrupted body. */
         state=header(line+sizeof(prefix)-1)?BODY:TEXT;
-    }else{
+    }else if(body_mode!=PAYLOAD){
         for(i=0;i<line_len;i++)base64_char((uint8_t)line[i]);
     }
-    line_len=0;
+    line_len=0;body_mode=PROBE;
 }
 void nic_feed(uint8_t c){
     uint8_t i;
     if(state==TEXT){
         if(c==(uint8_t)prefix[match]){
-            if(++match==sizeof(prefix)-1){state=HEADER;line_len=0;match=0;nic_valid=0;}
+            if(++match==sizeof(prefix)-1){state=HEADER;line_len=0;match=0;nic_valid=0;bad=0;}
             return;
         }
         for(i=0;i<match;i++)nic_text((uint8_t)prefix[i]);
@@ -105,6 +111,21 @@ void nic_feed(uint8_t c){
     if(state==BODY&&++chars>16000u){state=TEXT;match=line_len=0;nic_valid=0;nic_bad_frame();return;}
     if(c==13)return;
     if(c==10){complete_line();return;}
+    if(state==BODY&&body_mode==PAYLOAD){base64_char(c);return;}
     if(line_len<sizeof(line)-1)line[line_len++]=(char)c;
-    else{bad=1;}
+    else{bad=1;return;}
+    if(state==BODY&&body_mode==PROBE){
+        /* Hold only potential control prefixes, not an entire Base64
+           line. Decode the rest as received to avoid a burst on CR/LF. */
+        if(line_len<=sizeof(prefix)-1&&!memcmp(line,prefix,line_len)){
+            if(line_len==sizeof(prefix)-1)body_mode=MARKER;
+            return;
+        }
+        if(line_len<=sizeof(ending)-1&&!memcmp(line,ending,line_len)){
+            if(line_len==sizeof(ending)-1)body_mode=MARKER;
+            return;
+        }
+        for(i=0;i<line_len;i++)base64_char((uint8_t)line[i]);
+        line_len=0;body_mode=PAYLOAD;
+    }
 }

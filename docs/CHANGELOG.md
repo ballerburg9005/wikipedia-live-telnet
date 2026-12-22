@@ -2,6 +2,12 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.27 — native retro hardware connectivity
+- Explicit mTCP/compatible terminal graphics modes: Sixel and historical CompuServe RLE, sent natively over TCP Telnet without a modem or Base64 companion. No graphics escape codes unless explicitly enabled.
+- Z80 CP/M Osborne 1 banked ACIA and CP/M 3 AUX serial backends; incremental bitmap Base64 decoding and lower-cost CRC on 8-bit CPUs.
+- Offline physical serial test fixture for real cables/UARTs and known M1/CGA graphics. Native connection matrix distinguishes actual Ethernet, actual serial and emulator-only dial numbers.
+- All fourteen custom binaries reproducibly rebuild; native CPU and modeled peripheral checks are not a physical-hardware certification.
+
 ## 1.2.26 — low-bandwidth navigation and emulator rendering
 - Group rapid arrows and h/j/k/l movement on dumb, Osborne and redraw-only terminals; repaint once after roughly 400 ms of quiet (bounded to two seconds). Preserve Enter and other queued actions, and leave incremental ANSI/VT52 updates unchanged. Repeated buffered arrow sequences are also counted in line mode.
 - Render the actual PCjs text framebuffer directly on the physical pixel grid, with stroke-preserving reduction when the monitor is narrower than its native raster. No browser-composited fractional second scaling; both IBM and Terminus character ROMs remain unchanged.

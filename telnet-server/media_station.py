@@ -248,12 +248,12 @@ def encode_station_picture(data,codec="jpeg",size="full"):
     JPEG round trip.
     """
     from PIL import Image
-    if codec not in ("jpeg","webp","gif","pcx","mono","cga","robot24","robot36","robot72") or size not in ("tiny","full","huge"):
+    if codec not in ("jpeg","webp","gif","pcx","mono","cga","sixel","rle","robot24","robot36","robot72") or size not in ("tiny","full","huge"):
         return None
     if not 4<=len(data)<=1024*1024:return None
     with Image.open(io.BytesIO(data),formats=["PNG"]) as source:
-        if source.size!=(320,240) and not (source.size==(640,480) and codec in ("jpeg","webp") and size=="huge"):return None
-        if codec in ("mono","cga"):return data
+        if source.size!=(320,240) and not (source.size==(640,480) and codec in ("jpeg","webp","sixel") and size=="huge"):return None
+        if codec in ("mono","cga","sixel","rle"):return data
         im=source.convert("RGB")
     if size=="tiny":
         im=im.resize((160,120) if codec=="robot24" else (80,60),Image.Resampling.LANCZOS)

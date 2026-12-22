@@ -2,7 +2,7 @@
 #include "wire.h"
 #include <string.h>
 #include <stdio.h>
-static uint8_t dp,sp,rx,tx,ri,ti;
+static uint8_t dp,sp,rx,tx,ri,ti,osborne,aux;
 static uint8_t fcb[36],dma[128];
 static uint16_t file_no;
 static uint16_t bdos(uint16_t fn,uint16_t arg ) __sdcccall(0) __naked {
@@ -19,6 +19,15 @@ static uint16_t bdos(uint16_t fn,uint16_t arg ) __sdcccall(0) __naked {
     call 5
     ld l,a
     ld h,#0
+    ret
+    __endasm;
+}
+/* CP/M 3 standard AUX device status calls; CP/M 2.2 uses different
+   functions at 7/8, so explicitly check the version before using them. */
+static uint16_t version(void) __sdcccall(0) __naked {
+    __asm
+    ld c,#12
+    call 5
     ret
     __endasm;
 }
@@ -48,6 +57,70 @@ static void outp(uint16_t port,uint16_t val ) __sdcccall(0) __naked {
     ret
     __endasm;
 }
+/* Osborne 1: the ACIA occupies 2A00/2A01 in the shadow bank.
+   The upper 48K remains visible in both banks. Install a small routine
+   at 6000h, above our static data and away from the top-of-TPA stack.
+   No BIOS/BDOS calls while the shadow bank is selected. */
+static void osb_install(void) __naked {
+    __asm
+    ld hl,#osb_start
+    ld de,#0x6000
+    ld bc,#osb_end-osb_start
+    ldir
+    ret
+osb_start:
+    ld b,a
+    ld a,i
+    di
+    push af
+    out (0),a
+    ld hl,#0
+    ld a,b
+    or a
+    jr nz,osb_tx
+    ld a,(0x2a00)
+    bit 0,a
+    jr z,osb_restore
+    ld a,(0x2a01)
+    ld l,a
+    ld h,#1
+    jr osb_restore
+osb_tx:
+    ld a,(0x2a00)
+    bit 1,a
+    jr z,osb_restore
+    ld a,e
+    ld (0x2a01),a
+    ld h,#1
+osb_restore:
+    out (1),a
+    pop af
+    jp po,0x6000+(osb_noei-osb_start)
+    ei
+osb_noei:
+    ret
+osb_end:
+    __endasm;
+}
+static uint16_t osb_read(void) __sdcccall(0) __naked {
+    __asm
+    xor a
+    call 0x6000
+    ret
+    __endasm;
+}
+static uint8_t osb_write(uint8_t v) __sdcccall(0) __naked {
+    v;
+    __asm
+    ld hl,#2
+    add hl,sp
+    ld e,(hl)
+    ld a,#1
+    call 0x6000
+    ld l,h
+    ret
+    __endasm;
+}
 static void put(uint8_t c){bdos(2,c);}
 static void puts0(const char *s){while(*s)put(*s++);}
 static uint8_t key(void){return (uint8_t)bdos(6,255);}
@@ -68,8 +141,23 @@ static uint8_t askhex(const char *s){puts0(s);return hex();}
 static void setup(void){
     uint8_t k,b;
     uint16_t div;
-    puts0("\r\nUART: 1=8250/16450  2=preconfigured custom\r\n");
-    do{k=waitkey();}while(k!='1'&&k!='2');
+    osborne=aux=0;
+    for(;;){
+        puts0("\r\nUART: 1=8250/16450  2=preconfigured custom  3=Osborne 1  4=CP/M 3 AUX\r\n");
+        do{k=waitkey();}while(k!='1'&&k!='2'&&k!='3'&&k!='4');
+        if(k=='4'){
+            uint16_t ver=version();
+            if(ver<0x30u||ver>=0x40u){puts0("CP/M 3 required for AUX status calls.\r\n");continue;}
+            aux=1;puts0("Configure AUXIN/AUXOUT serial devices with DEVICE first.\r\n");return;
+        }
+        if(k!='3')break;
+        if(*(uint16_t *)0x0006<0x6200u){
+            puts0("TPA too small for Osborne bank shim.\r\n");continue;
+        }
+        puts0("Only on Osborne 1; configure serial via SETUP first. Y to confirm: ");
+        k=waitkey()&0xdf;
+        if(k=='Y'){osb_install();osborne=1;puts0("\r\n");return;}
+    }
     if(k=='1'){
         dp=askhex("8250 base port (hex): ");sp=dp+5;
         puts0("Baud: 1=300 2=600 3=1200 4=2400 5=4800 6=9600\r\n");
@@ -87,8 +175,15 @@ static void setup(void){
 }
 static void send(uint8_t c){
     uint16_t tries=65535;
-    while(((inp(sp)^ti)&tx)!=tx){if(!--tries){puts0("\r\nTX timeout\r\n");return;}}
-    outp(dp,c);
+    if(osborne){
+        while(!osb_write(c)){if(!--tries){puts0("\r\nTX timeout\r\n");return;}}
+    }else if(aux){
+        while(bdos(8,0)!=255u){if(!--tries){puts0("\r\nTX timeout\r\n");return;}}
+        bdos(4,c);
+    }else{
+        while(((inp(sp)^ti)&tx)!=tx){if(!--tries){puts0("\r\nTX timeout\r\n");return;}}
+        outp(dp,c);
+    }
 }
 void nic_text(uint8_t c){if(c==13||c==10||c==8||(c>=32&&c<127))put(c);}
 void nic_picture(void){puts0("\r\n[M1 picture verified; Ctrl-] S saves PBM]\r\n");}
@@ -129,7 +224,12 @@ void main(void){
     nic_reset();file_no=0;setup();
     puts0("NIC serial / Ctrl-] then S save, C configure, Q quit, other resume.\r\n");
     for(;;){
-        if(((inp(sp)^ri)&rx)==rx)nic_feed(inp(dp));
+        if(osborne){
+            uint16_t v=osb_read();
+            if(v&256)nic_feed((uint8_t)v);
+        }else if(aux){
+            if(bdos(7,0)==255u)nic_feed((uint8_t)bdos(3,0));
+        }else if(((inp(sp)^ri)&rx)==rx)nic_feed(inp(dp));
         c=key();
         if(c==29){
             puts0("\r\nLOCAL: S save / C configure / Q quit / other resume\r\n");

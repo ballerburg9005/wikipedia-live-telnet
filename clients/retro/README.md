@@ -7,11 +7,12 @@ serial-to-Telnet bridge or an actual modem connected to a suitable gateway.
 
 | File | System | Graphics destination |
 | --- | --- | --- |
-| [NIC.COM](bin/NIC.COM) | Z80 / CP/M 2.2 (TPA through at least 5300h) | numbered PBM files written to the current drive |
+| [NIC.COM](bin/NIC.COM) | Z80 / CP/M 2.2 or 3 (TPA through at least 5300h; Osborne mode requires 6200h) | numbered PBM files written to the current drive |
 | [NIC64.PRG](bin/NIC64.PRG) | Commodore 64 | VIC-II 320×200 high-resolution bitmap; F1 returns to the text screen |
 
 | [NIC8080.COM](bin/NIC8080.COM) | Intel 8080 / CP/M | Text; independent graphics receiver |
 | [NICDOS.COM](bin/NICDOS.COM) | 8086/8088 IBM-compatible DOS | Text; independent graphics receiver |
+| [NICDUAL.COM](bin/NICDUAL.COM) | IBM-compatible DOS 8086/8088, separate MDA+CGA | Native 320×200 four-color CGA, MDA text |
 | [NIC64SL.PRG](bin/NIC64SL.PRG) | C64 with SwiftLink | PBM disk capture |
 | [NIC128.PRG](bin/NIC128.PRG) | C128 with SwiftLink | PBM disk capture |
 | [NIC12880.PRG](bin/NIC12880.PRG) | C128, 80-column VDC, SwiftLink | PBM disk capture |
@@ -24,7 +25,54 @@ serial-to-Telnet bridge or an actual modem connected to a suitable gateway.
 
 [SHA-256 checksums](bin/SHA256SUMS). Source and reproducible build recipe below.
 
-## Connect
+## Choose the actual connection hardware
+
+The NIC is a standard TCP Telnet server on **telnet.wiki.gd:23** (also
+port **10023**). There is no required proprietary or hypothetical modem.
+The serial binaries in this repository speak the terminal-side byte stream;
+they do **not** contain an Ethernet driver or a TCP/IP library.
+
+| What your vintage machine has | How to connect | Picture capability |
+| --- | --- | --- |
+| IBM PC/XT/AT or DOS compatible with Ethernet and DOS packet driver | [mTCP Telnet](https://www.brutman.com/mTCP/) | `sixel` (October 2026 or newer mTCP) or `rle`, monochrome on a CGA/EGA/VGA-compatible color display; no second-monitor support in stock mTCP |
+| C64/C128, Apple II or Atari with a supported Ethernet adapter | [IP65 / Telnet65](https://cc65.github.io/ip65/) for its supported hardware | Normal Telnet text, graphics none (not the NIC custom serial binary) |
+| Any system with an existing TCP/IP Telnet client | Connect using its normal hostname/port syntax | Text; only enable a graphics mode that the client actually implements |
+| Serial-equipped system, including CP/M, C64, Apple II, Atari, DOS | Real RS-232/TTL interface with the appropriate level conversion, serial-to-Telnet bridge or Telnet-aware Wi-Fi modem | Native binaries below; normal software terminal also works in graphics-none mode |
+| IBM PC with separate MDA + CGA | NICDUAL.COM on an actual COM port, coupled to a real serial-to-Telnet gateway | Text on MDA, color graphics on CGA |
+
+### Direct DOS Ethernet (no modem)
+
+Install the Ethernet card's DOS packet driver at its configured interrupt.
+Use your existing mTCP configuration, or configure a new one with the
+matching `PACKETINT` in the file pointed to by the `MTCPCFG` environment
+variable. Run mTCP's DHCP client if your network uses DHCP, then:
+
+```dos
+DHCP
+TELNET TELNET.WIKI.GD 23
+```
+
+Choose the actual text dimensions (usually 80x25), ANSI, ASCII, and
+`sixel` or `rle` for a supported color display, otherwise `none`.
+The NIC's Sixel stream uses monochrome mode-6-compatible graphics; RLE
+is the historical CompuServe monochrome format (128x96/256x192). In mTCP,
+wait for the image to complete, then press a key to return to the text
+screen. The picture-specific command is `:pictures companion sixel`
+or `:pictures companion rle`; `:pictures off` restores text-only mode.
+Sixel requires a release with its Sixel implementation enabled (the October
+2026 release restored it). RLE is the option for older mTCP graphics builds.
+Neither mode is appropriate for MDA-only hardware or a plain terminal.
+Our encoder is tested against the published formats and mTCP parser model;
+we have not yet performed a physical DOS Ethernet session with those modes.
+
+**NICDUAL.COM is a separate serial client.** Installing mTCP on DOS does not
+turn COM1 into a network port. For simultaneous MDA text and CGA pictures
+use the real serial setup below; a directly networked dual-display client
+would require integrating the network stack into the program. The
+`ATDT5550100` number belongs strictly to the browser's private emulator
+gateway. It is not a real telephone number or a prerequisite for any hardware.
+
+## Connect via serial
 
 1. Transfer the binary to the machine using your usual disk image, file
    transfer or SD-card workflow. The CP/M binary is a normal COM file (not an
@@ -104,9 +152,22 @@ No machine-specific port addresses are assumed.
   channel with data/control ports 10h/11h: `10 11 01 04 00 00`.
   (These addresses are **examples**, not Osborne or Kaypro defaults.)
   Configure the USART/SIO clock and handshake with the machine-specific
-  utility first. Port I/O is eight-bit; this does not support memory-mapped
-  UARTs on CP/M. Some systems route the modem through BIOS AUX instead;
-  those need a machine-specific adapter or future BIOS backend.
+  utility first. Custom port I/O is eight-bit.
+- **Osborne 1:** choose option 3 in NIC.COM, only on the Osborne 1 with
+  the documented bank-switched ACIA. Configure the serial line in the
+  machine's SETUP utility first and use 300 or 1200 baud; this mode
+  does not alter the ACIA configuration. The resident shim runs at
+  6000h and requires the TPA/stack through 6200h or higher. Use the
+  proper Osborne connector/level converter; do not assume the modem
+  connector accepts RS-232 voltages. This backend has been exercised
+  with a modeled Osborne banking/ACIA interface, not a physical Osborne.
+- **CP/M 3 (Plus):** option 4 uses the standard BDOS AUXIN/AUXOUT
+  readiness and data calls, so it avoids machine-specific I/O maps.
+  Configure and map the actual serial device with CP/M 3's DEVICE utility
+  first; the BIOS must implement the auxiliary status calls. The client
+  rejects CP/M 2.2 for this mode, as its BDOS calls 7/8 are different.
+  Tested using a modeled CP/M 3 BDOS. Use options 1/2 or your normal
+  terminal software on other CP/M 2.2 machines.
 - PBM uses the portable raw P4 layout. CP/M files are 128-byte records;
   the last record can contain padding after the bitmap. The client
   does not overwrite existing numbered images. View/convert a saved image
@@ -164,6 +225,29 @@ continues to navigate the NIC over the data path. At the receiving end
 and sends it to the second machine's serial port. No changes to the
 COM/PRG files are needed.
 
+## Physical hardware acceptance check
+
+First validate the actual cable/adapter and client without relying on DNS,
+Telnet negotiation or a remote image:
+
+```sh
+python3 -m pip install pyserial
+python3 tools/native_serial_check.py --device /dev/ttyUSB0 --baud 300 --format text
+# Bitmap receiver (e.g. C64 or Z80 CP/M):
+python3 tools/native_serial_check.py --device /dev/ttyUSB0 --baud 300 --format mono
+# Native dual-display DOS (match its configured baud):
+python3 tools/native_serial_check.py --device /dev/ttyUSB0 --baud 1200 --format cga
+```
+
+Use a null-modem wiring arrangement appropriate to the serial adapter,
+and start the client before sending. The fixture checks the real keyboard
+return path and sends a known checkerboard or four-color test pattern.
+Look at the hardware screen/saved PBM yourself; the tool cannot certify a
+display it cannot see. If the fixture fails, do not debug Internet/Telnet
+until the UART works. Then run the normal serial bridge and connect to the NIC.
+With wired RTS/CTS support on both sides, use `--rtscts`. Do not enable
+hardware flow control on an unconnected signal.
+
 ## M1 wire protocol
 
 Printable ASCII framing, compatible with the existing RNET channel:
@@ -202,7 +286,9 @@ CPU test also install `python3-unicorn` and run `make test-dos`.
   (sim65), including all three sizes, corrupt CRC and frame recovery.
 - Actual SDCC-produced CP/M COM: Z80Ex executes it with modelled raw serial
   ports and CP/M BDOS, configures the UART, verifies an incoming image and
-  checks every byte of the PBM disk records.
+  checks every byte of the PBM disk records. Separate runs model the
+  Osborne shadow ACIA and CP/M 3 AUX calls. The 6502 test also checks
+  incremental Base64 reception before a line ends.
 - The 8080-subset binary executes in Z80Ex with modelled raw serial ports
   and BDOS; the DOS binary executes in Unicorn x86 real mode with modelled
   BIOS and UART (transmit, receive, configuration and restore).

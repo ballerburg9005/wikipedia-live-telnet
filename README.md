@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.26 — Network Information Center**
+**WIKI TELNET NIC 1.2.27 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research
@@ -27,7 +27,15 @@ legacy packed bitmap as a PBM file. Text-only machines can use a separate
 SSTV or digital graphics terminal via the serial relay.
 None of these binaries requires a vintage TCP stack; they require a
 compatible serial adapter/modem or the provided serial-to-Telnet relay.
-They are experimental hardware builds.
+They are experimental hardware builds. The Z80 binary also includes
+specific Osborne 1 and CP/M 3 AUX serial backends.
+
+**Already networked DOS?** Use your normal packet driver and mTCP's
+`TELNET TELNET.WIKI.GD 23`; choose `sixel` on recent mTCP or `rle`
+(CompuServe) for native single-screen monochrome pictures. The color
+MDA+CGA NICDUAL.COM remains a serial client, so an actual serial-to-Telnet
+gateway is required for it. No emulator or fictional dial number is
+required on physical hardware. See the [connection and hardware guide](clients/retro/README.md#choose-the-actual-connection-hardware).
 
 ### AI indicators
 

@@ -218,3 +218,15 @@ otherwise lossy WebP is used. Source photographs use the smaller suitable
 lossless or lossy encoding. Each frame is independently decodable, with a
 verified length and SHA-256 digest; no previous image is required. The
 companion protocol tag is RNET-WEBP. JPEG remains available for older clients.
+
+## Native TCP Telnet graphics
+
+The DOS mTCP Telnet program uses a normal Ethernet packet driver and TCP
+connection, without our serial gateway. Its native graphics-capable
+versions can request `:pictures companion rle` (CompuServe, monochrome)
+or `:pictures companion sixel` (October 2026 release or newer). These
+transmit the actual respective terminal escape graphics protocols, not
+RNET base64 frames. Wait for the image to complete and press a key
+locally in mTCP to restore the text screen. Opt in only on a compatible
+color display; text-only clients should keep graphics off. The NIC's
+MDA+CGA serial dual-monitor binary still uses C1 and a real COM port.
