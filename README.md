@@ -1,5 +1,5 @@
 # Wikipedia Live Telnet
-**WIKI TELNET NIC 1.2.24 — Network Information Center**
+**WIKI TELNET NIC 1.2.25 — Network Information Center**
 
 An information network for vintage computers, DIY terminals, serial bridges and
 modern Telnet clients. Explore encyclopedias, scientific literature, research

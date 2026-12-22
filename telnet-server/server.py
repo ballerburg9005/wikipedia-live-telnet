@@ -942,7 +942,11 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
             if source.snippet_only and hasattr(conf["RESEARCH"],"open_source"):
                 writer.write("\r\nOpening publisher page...\r\n")
                 await writer.drain()
+                topic=source.related_query
                 source=await conf["RESEARCH"].open_source(source)
+                if topic:
+                    from retrieval import mark_related
+                    mark_related(source,topic)
                 # Lazy publisher metadata becomes visible on returning to the list.
                 if source.published and source.url==sources[source_index].url:
                     sources[source_index].published=source.published

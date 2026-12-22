@@ -333,3 +333,9 @@ steps refresh the graphics monitor automatically after the first send.
 Classic terminals, capture clients and SSTV retain explicit sends.
 Low data defaults to adaptive WebP for immediate pictures; JPEG is still selectable. Select SSTV manually
 for locally generated audio or switch to Retro line for live server PCM.
+
+When an exact news search produces no matches, NIC may retry without generic
+coverage qualifiers such as "research" or "headlines", preserving the named
+subject. Results are dated and identified as broader-topic coverage, not
+exact research matches. Search remains entirely free; publisher access
+restrictions and rate limits may still prevent full-text retrieval.

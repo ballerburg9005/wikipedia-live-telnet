@@ -66,3 +66,30 @@ class SearchLists(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(direct),1)
         self.assertEqual(direct[0].url,article)
         self.assertTrue(direct[0].snippet_only)
+
+    async def test_no_exact_news_relaxes_only_coverage_qualifier(self):
+        from datetime import datetime, timezone, timedelta
+        from email.utils import format_datetime
+        from retrieval import broader_news_query, retrieve_evidence
+        fresh=format_datetime(datetime.now(timezone.utc)-timedelta(days=1))
+        old=format_datetime(datetime.now(timezone.utc)-timedelta(days=90))
+        def item(label,slug,date):
+            return f"<item><title>{label}</title><link>https://news.google.com/rss/articles/{slug}</link><pubDate>{date}</pubDate></item>"
+        body="<rss><channel>"+item("OpenAI announces AGI milestone","new",fresh)+item("AGI stock price today","finance",fresh)+item("AGI Jambor concert","unrelated",fresh)+item("OpenAI discusses AGI","old",old)+item("OpenAI debates AGI","undated","")+"</channel></rss>"
+        async def fake_fetch(session,url,params=None):
+            if "news.google.com" in url:return body,url
+            if "bing.com" in url:return "<rss><channel/></rss>",url
+            if "hn.algolia.com" in url:return '{"hits":[]}',url
+            raise AssertionError(url)
+        self.assertEqual(broader_news_query("AGI research latest"),"AGI")
+        self.assertEqual(broader_news_query("AGI Nvidia latest"),"")
+        self.assertEqual(broader_news_query("research latest"),"")
+        with patch("retrieval.fetch",fake_fetch),patch("source_index.curated",new=AsyncMock(return_value=[])):
+            result=await retrieve("AGI research latest")
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0].related_query,"AGI")
+        self.assertIn("Broader topic result: AGI",result[0].text)
+        with patch("retrieval.retrieve",new=AsyncMock(return_value=result)),patch("knowledge.open_source",new=AsyncMock(return_value=Source("OpenAI announces AGI milestone","https://publisher.example/agi","Confirmed text",published=fresh))):
+            evidence=await retrieve_evidence("AGI research latest")
+        self.assertEqual(len(evidence),1)
+        self.assertIn("Broader topic result: AGI",evidence[0].text)

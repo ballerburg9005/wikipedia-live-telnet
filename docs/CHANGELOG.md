@@ -2,6 +2,10 @@
 
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
+## 1.2.25 — broader dated search fallback
+- If an exact news search returns no matching records, retry with generic coverage qualifiers (such as "research" or "headlines") removed while retaining the actual subject. Use only dated, relevant results and identify the broader topic in the reader and AI evidence. No paid search or invented results.
+- Reject oversized line-mode commands rather than executing a truncated count.
+
 ## 1.2.24 — counted navigation and emulator links
 - Prefix h/j/k/l with a number for a single relative jump in text readers, article links, TOCs, image lists, search results and other selectors. Line mode also accepts repeated movement letters in one submitted command (jjjj + Enter); the terminating Enter is consumed. ANSI/VT52 same-page changes remain targeted.
 - Market ranges now have immediate letter shortcuts d/v/b/m/s; the old 7/2/4/6 keys work with Enter so they cannot steal numeric movement prefixes.

@@ -25,6 +25,12 @@ class CountedNavigation(unittest.IsolatedAsyncioTestCase):
         _, _, keys = fixture(b"jjjj", line=False)
         self.assertEqual([await read_key(keys, counted=True) for _ in range(4)], ["j"]*4)
 
+    async def test_overlong_line_is_not_truncated_into_action(self):
+        _, _, keys = fixture(b"j"*129+b"\r1234567\r2j\r", line=True)
+        self.assertEqual(await read_key(keys,counted=True),"\x1b")
+        self.assertEqual(await read_key(keys,counted=True),"\x1b")
+        self.assertEqual(await read_key(keys,counted=True),"2j")
+
     async def test_menu_one_redraw_and_open(self):
         for data, line in ((b"4j\r", False), (b"jjjj\r\n\r", True),
                            (b"4J\r\n\r\n", True)):

@@ -38,6 +38,7 @@ class Source:
     opened: bool = False
     images: list = field(default_factory=list)
     priority: int = 0
+    related_query: str = ""
 
 def public_ip(address):
     try:
@@ -379,6 +380,30 @@ def query_terms(query):
     words -= QUESTION_STOP | {"news", "latest", "recent", "today", "updates", "current", "new", "week", "days", "past", "last"}
     return words
 
+def broader_news_query(query):
+    """Drop only generic coverage qualifiers, never a named subject.
+    Use this fallback only for dated news after no exact matches survive.
+    """
+    if re.search(r"https?://|\bsite:", query, re.I):
+        return ""
+    topic = re.sub(r"\b(research|reports?|articles?|headlines|coverage|developments|information)\b", " ", query, flags=re.I)
+    if topic == query:
+        return ""
+    topic = re.sub(r"\b(news|latest|recent|today|updates|current|new|this week|last week|past week)\b", " ", topic, flags=re.I)
+    topic = " ".join(topic.split())
+    return topic if query_terms(topic) and query_terms(topic) < query_terms(query) else ""
+
+
+def mark_related(source, topic):
+    """Preserve provenance even when a result is opened on the publisher."""
+    if topic:
+        source.related_query = topic
+        note = "Broader topic result: " + topic
+        if note not in source.text.splitlines()[:4]:
+            source.text = note + "\n" + source.text
+    return source
+
+
 def expanded_query(query):
     # The short acronym alone commonly surfaces unrelated companies and tokens.
     return re.sub(r"\bAGI\b", "artificial general intelligence", query, flags=re.I) if re.search(r"\bAGI\b", query, re.I) else query
@@ -703,6 +728,7 @@ async def retrieve(query, report_failure=False):
         direct=["https://"+query.strip()]
     news = bool(re.search(r"\b(news|latest|recent|today|updates|current)\b", query, re.I)) and not direct
     expanded = expanded_query(query[:300])
+    broader = ""
     async with web_session() as session:
         # Explicit wiki site searches require no generic search engine.
         if not direct and re.search(r"(?:^|\s)site:[a-z0-9.-]+\.(?:fandom\.com|wiki\.gg)(?=\s|$)",query,re.I):
@@ -748,14 +774,32 @@ async def retrieve(query, report_failure=False):
             searches.append(curated(query,news))
             if not news:searches.append(public_wiki_search(session,query))
             groups = await bounded_group(searches,7.5)
-            ranked=deduplicate([x for group in groups for x in group],query,news)
+            pool=[x for group in groups for x in group]
+            ranked=deduplicate(pool,query,news)
+            # If no exact dated coverage survived, keep the actual subject
+            # and broaden only generic coverage qualifiers (e.g. AGI research
+            # -> AGI). Do not silently drop a specific search term.
+            alternate=broader_news_query(query) if news and not ranked else ""
+            if alternate:
+                broad=deduplicate([x for x in pool if publication_date(x.published)],alternate,True)
+                if len(broad)<TARGET_RESULTS:
+                    extra=[search("https://news.google.com/rss/search",parse_feed,
+                                  {"q":alternate+" when:7d","hl":"en-US","gl":"US","ceid":"US:en"}),
+                           search(hn_endpoint,parse_hn,{"query":alternate,"tags":"story","hitsPerPage":"30"})]
+                    groups.extend(await bounded_group(extra,3))
+                    pool=[x for group in groups for x in group]
+                    ranked=deduplicate(pool,query,news)
+                    broad=deduplicate([x for x in pool if publication_date(x.published)],alternate,True)
+                if not ranked and broad:
+                    broader=query=alternate
+                    ranked=broad
             # If providers are sparse or returned mostly category pages,
             # supplement with independent news/reference results.
-            if len([item for item in ranked if not section_url(item.url)])<TARGET_RESULTS:
+            if not broader and len([item for item in ranked if not section_url(item.url)])<TARGET_RESULTS:
                 extra=[search("https://news.google.com/rss/search",parse_feed,{"q":expanded,"hl":"en-US","gl":"US","ceid":"US:en"})]
                 if not news:extra.append(wiki_evidence(expanded))
                 groups.extend(await bounded_group(extra,3))
-            ranked=deduplicate([x for group in groups for x in group],query,news)
+                ranked=deduplicate([x for group in groups for x in group],query,news)
             # Prefer concrete article/document URLs; leave a bounded budget
             # to resolve category links instead of returning teaser pages.
             results=[x for x in ranked if not section_url(x.url)][:MAX_OPEN_CANDIDATES]
@@ -857,7 +901,7 @@ async def retrieve(query, report_failure=False):
         # A provider may supply only a title and a valid target URL.
         for s in enriched:
             if s and not s.text and s.snippet_only:s.text=s.title
-        results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
+        results = deduplicate([s for s in enriched if s and s.text and (not broader or publication_date(s.published))], query, news)[:MAX_RESULTS]
         for s in results:
             if s.snippet_only:
                 if not any(u==s.url for _,u in s.links): s.links.insert(0,("Open source URL",s.url))
@@ -867,6 +911,7 @@ async def retrieve(query, report_failure=False):
                 s.text = "Publisher: " + s.publisher + "\n" + s.text
             if s.published:
                 s.text = "Published: " + s.published + "\n" + s.text
+            if broader:mark_related(s,broader)
         return results
 
 # Search engine inputs should be topic keywords, not the whole instruction
@@ -980,7 +1025,12 @@ async def retrieve_evidence(question, history=()):
         wiki,web=[],await bounded(retrieve(query))
     else:
         wiki,web=await asyncio.gather(bounded(wiki_evidence(expanded_query(query))),bounded(retrieve(query)))
-    candidates=[source for source in wiki+web if relevance(source,query)]
+    candidates=[source for source in wiki+web if not source.related_query and relevance(source,query)]
+    if not candidates and fresh:
+        alternate=broader_news_query(query)
+        if alternate:
+            candidates=[s for s in web if s.related_query==alternate and relevance(s,alternate)]
+            if candidates:query=alternate
     if week:
         # A week request never presents undated excerpts or old Wikipedia
         # material as this week's news. Keep future-clock tolerance small.
@@ -996,5 +1046,5 @@ async def retrieve_evidence(question, history=()):
             except (asyncio.TimeoutError,aiohttp.ClientError,ValueError):return source
         pending=[i for i,source in enumerate(ranked) if source.snippet_only][:2]
         opened=await asyncio.gather(*(open_one(ranked[i]) for i in pending))
-        for i,source in zip(pending,opened):ranked[i]=source
+        for i,source in zip(pending,opened):ranked[i]=mark_related(source,ranked[i].related_query)
     return ranked

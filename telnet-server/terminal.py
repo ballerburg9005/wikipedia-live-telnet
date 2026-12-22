@@ -226,6 +226,7 @@ class Keyboard:
         # Line-mode clients send all commands followed by Enter. Consume that
         # Enter for letters; retain it only for numeric selection/empty Enter.
         buf = []
+        overflow = 0
         while True:
             ch = await self.read(1)
             if not ch:
@@ -233,10 +234,16 @@ class Keyboard:
             if ch == "\n":
                 break
             if ch in ("\x08", "\x7f"):
-                if buf:
+                if overflow:
+                    overflow -= 1
+                elif buf:
                     buf.pop()
             elif len(buf) < (128 if counted else 16):
                 buf.append(ch)
+            elif counted:
+                overflow += 1
+        if overflow:
+            return "\x1b"
         value = "".join(buf).strip()
         if not value:
             return "\n"
@@ -248,7 +255,9 @@ class Keyboard:
                 return lower
             if re.fullmatch(r"([hjkl])\1{1,127}", lower):
                 return str(len(lower)) + lower[0]
-            if value.isascii() and value.isdecimal() and len(value)<=6:
+            if value.isascii() and value.isdecimal():
+                if len(value)>6:
+                    return "\x1b"
                 self.nav_pending = "\n"
                 return value
         if value.isascii() and value.isdecimal():
