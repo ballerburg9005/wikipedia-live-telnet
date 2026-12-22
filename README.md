@@ -13,6 +13,7 @@ it was built for: display characters.
 | --- | --- |
 | Browser terminal + graphics monitor | **[telnet.wiki.gd](https://telnet.wiki.gd/)** |
 | CGA + MDA dual screen DOS version | **[telnet.wiki.gd/dual](https://telnet.wiki.gd/dual)** |
+| Windows 1.01 Terminal test | **[telnet.wiki.gd/win1](https://telnet.wiki.gd/win1)** |
 | Raw Telnet | `telnet telnet.wiki.gd 23` (alternative: `telnet telnet.wiki.gd 10023`) |
 | SIP audio laboratory | `telnet.wiki.gd:5068` (UDP, credentials required; [setup](tools/sip/README.md)) |
 
@@ -204,3 +205,5 @@ GPLv3. Contributions welcome.
 <img width="1904" height="758" alt="1797902036" src="https://github.com/user-attachments/assets/c07f2152-bae5-49b9-a6ab-1c83382f34bf" />
 
 <img width="1903" height="761" alt="1797902004" src="https://github.com/user-attachments/assets/2a5c37e0-5041-4e97-a0e3-0edbef0c07fc" />
+
+**Windows 1.01 laboratory (1985):** [boot the actual Windows Terminal guest](https://telnet.wiki.gd/win1), configure COM1, and dial `ATDT5550100`. Unlike the DOS lab, this modem bridge does not supply NIC terminal settings automatically. Original IBM ROMs and the PC DOS / Windows disk are fetched by the browser from the PCjs preservation archive; this repository does not contain those files.

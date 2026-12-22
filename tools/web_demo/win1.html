@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NIC / Windows 1.01 laboratory</title>
+<link rel="stylesheet" href="/win1-assets/win1.css?v=1">
+<script defer src="/dual-assets/pcx86.js"></script>
+<script defer src="/win1-assets/win1.js?v=1"></script>
+</head>
+<body>
+<header><a href="/">WIKI TELNET NIC</a><span>WINDOWS 1.01 / 1985</span><a href="/dual">PC-88</a></header>
+<main id="winpc" class="pcx86-machine" data-value='{"id":"winpc","resume":0}'>
+<section class="monitor" aria-label="Emulated IBM PC XT">
+  <div class="bezel">
+    <div class="screen pcx86-video-object" data-value='{"id":"winpc.video","model":"cga","screenWidth":1280,"screenHeight":800,"touchScreen":"mouse","autoLock":true,"fontROM":"https://www.pcjs.org/machines/pcx86/ibm/video/cga/IBM-CGA.json5"}'>
+      <canvas class="pcjs-canvas" width="1280" height="800" aria-label="IBM PC XT CGA display"></canvas>
+      <textarea class="pcjs-overlay" aria-label="IBM PC keyboard"></textarea>
+    </div>
+  </div>
+  <div class="monitor-label"><span>IBM PC XT / CGA</span><span class="indicator"><i></i> POWER</span></div>
+</section>
+<section class="console">
+  <div class="modem"><span class="model">COM1 / VIRTUAL MODEM</span><span id="status" role="status">LOADING PCJS ARCHIVE</span><span id="baud"></span></div>
+  <div class="buttons"><button id="hangup" disabled>Hang up</button><button id="reset">Reset PC</button></div>
+</section>
+<section class="instructions">
+  <h1>Windows Terminal compatibility test</h1>
+  <ol>
+    <li>Wait for the IBM PC XT to boot. If it stops at DOS, type <kbd>WIN</kbd>.</li>
+    <li>Open <strong>TERMINAL.EXE</strong> in the Windows MS-DOS Executive. Maximize its window, and select COM1 under communications settings (COM2 is the mouse). Use 1200 or 9600 baud, 8 data bits, no parity, 1 stop bit.</li>
+    <li>Type <kbd>ATDT5550100</kbd> and Enter in Terminal, or use its dialing function with number <kbd>5550100</kbd>. Answer NIC's normal terminal-size, emulation, charset, graphics and access-check prompts yourself. No configuration is sent for you.</li>
+    <li>Enter the actual text dimensions of the Terminal window, not the pixel resolution. Use <kbd>dumb</kbd> initially (or <kbd>dumb-line</kbd> if keys only send on Enter), ASCII, and no graphics. Try ANSI or VT52 only if your Terminal emulates them.</li>
+  </ol>
+  <p>Click the CGA screen to capture the keyboard and mouse; Esc releases the pointer. The original guest handles all characters and cursor controls. The modem only dials the NIC test number; it cannot connect to arbitrary hosts.</p>
+  <p class="credits">Windows 1.01 and PC DOS 2.00 disk and original IBM XT ROMs load directly from the <a href="https://www.pcjs.org/software/pcx86/sys/windows/1.01/cga/">PCjs preservation archive</a>. They are not stored or redistributed by NIC. Browser downloads may take a moment. <a href="/dual-assets/pcjs-license.txt">PCjs emulator license</a>.</p>
+</section>
+<div class="pcx86-rom-object component" data-value='{"id":"winpc.romHDC","addr":819200,"size":8192,"file":"https://www.pcjs.org/machines/pcx86/ibm/5160/rom/hdc/IBM-XEBEC-1982.json5"}'></div>
+<div class="pcx86-rom-object component" data-value='{"id":"winpc.romBASIC","addr":1007616,"size":32768,"file":"https://www.pcjs.org/machines/pcx86/ibm/5160/rom/basic/BASIC110.json5"}'></div>
+<div class="pcx86-rom-object component" data-value='{"id":"winpc.romBIOS","addr":1040384,"size":8192,"file":"https://www.pcjs.org/machines/pcx86/ibm/5160/rom/bios/1982-11-08/XTBIOS-REV1.json5"}'></div>
+<div class="pcx86-ram-object component" data-value='{"id":"winpc.ramLow","addr":0,"size":262144,"test":false}'></div>
+<div class="pcx86-cpu-object component" data-value='{"id":"winpc.cpu8088","model":8088,"autoStart":true}'></div>
+<div class="pcx86-chipset-object component" data-value='{"id":"winpc.chipset","model":"5160","sw1":"01001001"}'></div>
+<div class="pcx86-keyboard-object component" data-value='{"id":"winpc.keyboard","model":"US83"}'></div>
+<div class="pcx86-fdc-object component" data-value='{"id":"winpc.fdc"}'></div>
+<div class="pcx86-hdc-object component" data-value='{"id":"winpc.hdcXT","type":"XT","drives":[{"name":"PC DOS 2.00 / Windows 1.01","type":3,"path":"https://harddisks.pcjs.org/pcx86/10mb/PCDOS200-WIN101-CGA.json"}]}'></div>
+<div class="pcx86-serial-object component" data-value='{"id":"winpc.com1","adapter":1}'></div>
+<div class="pcx86-serial-object component" data-value='{"id":"winpc.com2","adapter":2}'></div>
+<div class="pcx86-mouse-object component" data-value='{"id":"winpc.mouse","serial":"com2"}'></div>
+<div class="pcx86-computer-object component" data-value='{"id":"winpc.computer","name":"IBM PC XT / Windows 1.01","autoPower":true}'></div>
+</main>
+<footer>IBM PC XT (5160) · 8088 / 4.77 MHz · 256 KB · CGA · 10 MB hard disk</footer>
+</body>
+</html>

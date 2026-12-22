@@ -179,18 +179,37 @@ class Demo:
             "Content-Security-Policy":"default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         })
 
+    async def win1_assets(self, request):
+        name=request.match_info.get("asset","win1.html")
+        if name not in ("win1.html","win1.js","win1.css") or (name=="win1.html" and request.query):
+            raise web.HTTPNotFound()
+        # Browser-only access to the original PCjs archive images. Do not proxy
+        # or cache the proprietary software on the NIC server.
+        return web.FileResponse(ASSETS/name,headers={
+            "Cache-Control":"no-cache","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",
+            "Content-Security-Policy":"default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://www.pcjs.org https://harddisks.pcjs.org; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        })
+
+    async def win1_socket(self, request):
+        """Unmodified serial session: there is no Setup or terminal rendering."""
+        return await self.serial_socket(request,manual=True)
+
     async def dual_socket(self, request):
         """Native CGA via UART: all picture decoding happens inside DOS."""
+        return await self.serial_socket(request,manual=False)
+
+    async def serial_socket(self, request, manual=False):
         if request.headers.get("Origin") not in self.origins:
-            raise web.HTTPForbidden(text="Open the NIC DOS laboratory.")
+            raise web.HTTPForbidden(text="Open the NIC emulator laboratory.")
         key=client_key(request)
         if self.active>=MAX_SESSIONS or self.clients[key]>=MAX_PER_IP:
             raise web.HTTPTooManyRequests(text="NIC busy")
         codec=request.query.get("picture","cga")
-        if codec != "cga" or set(request.query)-{"picture","baud"}:
-            raise web.HTTPBadRequest(text="Unsupported graphics mode.")
-        selected=request.query.get("baud","9600")
-        if selected not in ("300","1200","2400","4800","9600"):
+        if (manual and set(request.query)-{"baud"}) or (not manual and (codec != "cga" or set(request.query)-{"picture","baud"})):
+            raise web.HTTPBadRequest(text="Unsupported serial parameters.")
+        selected=request.query.get("baud","1200" if manual else "9600")
+        speeds=("110","150","300","600","1200","2400","4800","9600","19200") if manual else ("300","1200","2400","4800","9600")
+        if selected not in speeds:
             raise web.HTTPBadRequest(text="Unsupported modem speed.")
         baud=int(selected)
         ws=web.WebSocketResponse(max_msg_size=MAX_INPUT,heartbeat=25,receive_timeout=IDLE_TIME)
@@ -199,31 +218,38 @@ class Demo:
         try:
             await ws.prepare(request)
             reader,writer=await asyncio.wait_for(telnetlib3.open_connection(
-                "127.0.0.1",self.upstream_port,encoding=False,term="ANSI-NIC-DOS",
-                cols=80,rows=25,connect_minwait=.1,connect_maxwait=2),10)
-            setup=Setup(80,25,codec)
+                "127.0.0.1",self.upstream_port,encoding=False,term="UNKNOWN" if manual else "ANSI-NIC-DOS",
+                cols=80,rows=24 if manual else 25,connect_minwait=.1,connect_maxwait=2),10)
+            setup=None if manual else Setup(80,25,codec)
             last_input=time.monotonic()
+            manual_ready=False
+            prompt_tail=b""
             async def down():
                 nonlocal last_input
                 tokens=2048.;previous=time.monotonic()
                 while True:
-                    remain=last_input+(IDLE_TIME if setup.step>=3 else PREAUTH_IDLE_TIME)-time.monotonic()
+                    remain=last_input+(IDLE_TIME if (manual_ready if manual else setup.step>=3) else PREAUTH_IDLE_TIME)-time.monotonic()
                     if remain<=0:return
                     msg=await asyncio.wait_for(ws.receive(),remain)
                     if msg.type in (WSMsgType.CLOSE,WSMsgType.CLOSED,WSMsgType.CLOSING,WSMsgType.ERROR):return
                     if msg.type!=WSMsgType.BINARY:continue
                     raw=msg.data
-                    if any(c>=127 or (c<32 and c not in (3,8,9,10,13,27)) for c in raw):continue
-                    now=time.monotonic();tokens=min(2048.,tokens+(now-previous)*1024);previous=now
+                    if not manual and any(c>=127 or (c<32 and c not in (3,8,9,10,13,27)) for c in raw):continue
+                    now=time.monotonic();tokens=min(2048.,tokens+(now-previous)*(2048 if manual else 1024));previous=now
                     if len(raw)>tokens:return
                     tokens-=len(raw)
-                    if setup.step<3:continue
+                    if not manual and setup.step<3:continue
                     writer.write(raw);await writer.drain();last_input=time.monotonic()
             async def up():
+                nonlocal manual_ready,prompt_tail
                 while chunk:=await reader.read(4096):
-                    command=setup.feed(chunk)
-                    if command:
-                        writer.write(command);await writer.drain()
+                    if manual:
+                        prompt_tail=(prompt_tail+chunk)[-1024:]
+                        if b"Wiki> " in prompt_tail:manual_ready=True
+                    else:
+                        command=setup.feed(chunk)
+                        if command:
+                            writer.write(command);await writer.drain()
                     async for part in paced_chunks(chunk,baud):
                         await ws.send_bytes(part)
             tasks=[asyncio.create_task(up()),asyncio.create_task(down())]
@@ -522,6 +548,7 @@ class Demo:
         app.on_shutdown.append(self.shutdown)
         app.add_routes([web.get("/", self.assets), web.get("/ws", self.socket), web.get("/dual",self.dual_assets),
                         web.get("/dual-ws",self.dual_socket),web.get("/dual-assets/{asset}",self.dual_assets),
+                        web.get("/win1",self.win1_assets),web.get("/win1-ws",self.win1_socket),web.get("/win1-assets/{asset}",self.win1_assets),
                         web.get("/donations/status", self.donation_status),
                         web.post("/donations/add", self.donation_post),
                         web.post("/donations/revoke", self.donation_post),
