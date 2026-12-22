@@ -416,11 +416,16 @@ class ResearchService:
                     # A blocked web search should not fabricate results. Offer
                     # clearly labeled encyclopedic evidence and external links
                     # only for non-news keyword searches.
-                    fallback = await asyncio.wait_for(wiki_evidence(query), 15)
+                    fallback = await asyncio.wait_for(wiki_evidence(query), 12)
                     sources = deduplicate(fallback, query)
                     if not sources:
-                        sources = fallback[:2]
-                        for source in sources: source.text = "Approximate related reference (Wikipedia search).\n"+source.text
+                        terms=query.split()
+                        if 3<=len(terms)<=8:
+                            from retrieval import bounded_group
+                            groups=await bounded_group([wiki_evidence(" ".join(terms[:-1])),wiki_evidence(" ".join(terms[1:]))],5)
+                            sources=deduplicate([x for group in groups for x in group],query)[:4]
+                        if not sources:sources=fallback[:2]
+                        for source in sources: source.text = "Approximate related reference (Wikipedia search; not an exact web result).\n"+source.text
                     else:
                         for source in sources: source.text = "Web search unavailable; Wikipedia fallback.\n"+source.text
                 return sources

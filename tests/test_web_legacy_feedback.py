@@ -29,6 +29,16 @@ class WebLegacyFeedback(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Order | Cheese pizza",page.text)
             self.assertIn(("Pizza recipe","https://good-pizza-great-pizza.fandom.com/wiki/Pizza"),page.links)
             self.assertTrue(page.opened);self.assertFalse(page.snippet_only)
+    async def test_public_wiki_site_search(self):
+        async def fake(session,url,params=None):
+            self.assertEqual(url,"https://good-pizza-great-pizza.fandom.com/api.php")
+            self.assertEqual(params["list"],"search")
+            self.assertEqual(params["srsearch"],"Iris")
+            return json.dumps({"query":{"search":[{"title":"Iris","snippet":"Character"}]}}),url
+        with patch("retrieval.fetch",fake):
+            records=await retrieve("site:good-pizza-great-pizza.fandom.com Iris")
+        self.assertEqual(records[0].url,FANDOM)
+        self.assertTrue(records[0].snippet_only)
     async def test_error_not_evidence_private_never_fetched(self):
         fake=AsyncMock(side_effect=aiohttp.ClientConnectionError("private diagnostic detail"))
         with patch("retrieval.fetch",fake):

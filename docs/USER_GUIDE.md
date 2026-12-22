@@ -29,7 +29,10 @@ browser screen itself accepts keyboard input; click or tap it first.
 
 Direct `:web` URLs use readable public HTML and supported native APIs.
 Fandom and wiki.gg article URLs use their public MediaWiki parse API when
-available. A failed public URL reports its connection/HTTP/content failure;
+available. Search a particular wiki with e.g.
+`:web site:good-pizza-great-pizza.fandom.com Iris`. After a successful visit,
+its public hostname is temporarily indexed for site-name keyword queries.
+A failed public URL reports its connection/HTTP/content failure;
 a search excerpt is not a retrieved article. Search providers run within
 bounded time budgets, so a failed provider does not erase completed results.
 Sites requiring a login, disallowing the server, or returning only JavaScript

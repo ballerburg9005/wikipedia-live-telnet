@@ -3,7 +3,7 @@
 [README](../README.md) · [Test evidence](RETRO_TESTS.md)
 
 ## 1.2.23 — public wiki retrieval and legacy navigation
-- Read public MediaWiki article APIs on Fandom and wiki.gg, including links, images and infobox facts; direct web failures identify HTTP, timeout or unsupported-content errors instead of saying the search returned no matches.
+- Read public MediaWiki article APIs on Fandom and wiki.gg, including links, images and infobox facts; native site-restricted search and a bounded in-memory directory of reachable public wiki hosts; direct web failures identify HTTP, timeout or unsupported-content errors instead of saying the search returned no matches.
 - Retain completed search-provider results when another provider stalls; support title-only results, prefer relevant lite-search results and require more complete coverage of multiword queries.
 - Do not interpret repeated bare exit keys at the Wiki prompt as Wikipedia queries. Line-mode repeated q/w is one navigation command. Improve size and key-mode guidance, reserve footer space and verify navigation on short 20-, 40- and 80-column rendered screens.
 - Existing incremental ANSI/VT52 selection refresh is preserved.

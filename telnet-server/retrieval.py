@@ -21,6 +21,7 @@ MAX_RESULTS = 16
 MAX_CANDIDATES = 32
 TARGET_RESULTS = 12
 MAX_OPEN_CANDIDATES = 24
+_public_wikis = {}
 
 @dataclass
 class Source:
@@ -636,8 +637,40 @@ async def public_wiki_page(session, source):
     if not body:return None
     from media_station import image_links
     title=str(record.get("title") or page)
+    # Catalog only the publicly reachable wiki host, never user queries.
+    if len(_public_wikis)>=128 and host not in _public_wikis:
+        _public_wikis.pop(next(iter(_public_wikis)))
+    _public_wikis[host]=re.sub(r"[-_.]+"," ",host.split(".")[0]).casefold()
     return Source(title+" | "+host,url,body,links,published=source.published,
                   opened=True,images=await asyncio.to_thread(image_links,html,url),priority=source.priority)
+
+async def public_wiki_search(session, query):
+    """Native search using an explicit site: filter or a previously read wiki."""
+    match=re.search(r"(?:^|\s)site:([a-z0-9.-]+)(?=\s|$)",query,re.I)
+    host=""
+    term=query
+    if match:
+        host=match[1].casefold()
+        term=(query[:match.start()]+" "+query[match.end():]).strip()
+    else:
+        normalized=" ".join(re.findall(r"\w+",query.casefold()))
+        for candidate,alias in sorted(_public_wikis.items(),key=lambda x:-len(x[1])):
+            if alias and normalized.startswith(alias+" "):
+                host=candidate;term=normalized[len(alias):].strip();break
+    if not host.endswith((".fandom.com",".wiki.gg")) or not term:return []
+    try:
+        raw,_=await fetch(session,"https://"+host+"/api.php",{"action":"query","list":"search","srsearch":term[:200],"srnamespace":"0","srlimit":"12","format":"json","formatversion":"2"})
+        from urllib.parse import quote
+        out=[]
+        for item in json.loads(raw).get("query",{}).get("search",[])[:12]:
+            title=item.get("title","")
+            if not isinstance(title,str) or not title:continue
+            url="https://"+host+"/wiki/"+quote(title.replace(" ","_"),safe="")
+            label=title+" | "+host
+            snippet=BeautifulSoup(str(item.get("snippet","")),"html.parser").get_text(" ",strip=True)
+            out.append(Source(label,url,snippet or title,snippet_only=True,priority=5))
+        return out
+    except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,AttributeError):return []
 
 async def bounded_group(coros, seconds, defaults=None):
     """Return completed results in order, even when another provider stalls."""
@@ -671,6 +704,9 @@ async def retrieve(query, report_failure=False):
     news = bool(re.search(r"\b(news|latest|recent|today|updates|current)\b", query, re.I)) and not direct
     expanded = expanded_query(query[:300])
     async with web_session() as session:
+        # Explicit wiki site searches require no generic search engine.
+        if not direct and re.search(r"(?:^|\s)site:[a-z0-9.-]+\.(?:fandom\.com|wiki\.gg)(?=\s|$)",query,re.I):
+            return await public_wiki_search(session,query)
         async def search(endpoint, parser, params):
             try:
                 html, _ = await fetch(session, endpoint, params)
@@ -710,6 +746,7 @@ async def retrieve(query, report_failure=False):
             if expanded_query(topic)!=topic:
                 searches.append(search(hn_endpoint,parse_hn,{"query":expanded_query(topic),"tags":"story","hitsPerPage":"30"}))
             searches.append(curated(query,news))
+            if not news:searches.append(public_wiki_search(session,query))
             groups = await bounded_group(searches,7.5)
             ranked=deduplicate([x for group in groups for x in group],query,news)
             # If providers are sparse or returned mostly category pages,
