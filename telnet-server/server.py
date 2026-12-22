@@ -6,7 +6,7 @@ from wiki_service import WikiService, DisambiguationError, WikiError
 from research import ResearchService, ProviderError, load_config as load_ai_config
 from terminal import Terminal, Keyboard, read_key, detect_profile, printable, ENCODINGS, PROFILES
 from wcwidth import wcswidth
-from console import History, read_command_line
+from console import History, read_command_line, stray_navigation
 from knowledge import FEEDS, route_query
 import textwrap
 import os
@@ -324,7 +324,8 @@ async def configure_terminal(writer, reader, conf):
         default_cols, default_rows = 80, 24
     if not (20 <= default_cols <= 240 and 8 <= default_rows <= 100):
         default_cols, default_rows = 80, 24
-    writer.write(f"Terminal size (cols x rows) [{default_cols}x{default_rows}]: ")
+    writer.write("Use visible text columns/rows, not the window dimensions.\r\n"
+                 f"Terminal size (cols x rows) [{default_cols}x{default_rows}]: ")
     await writer.drain()
     size_input = (await read_line_custom(writer, reader)).strip()
     try:
@@ -335,6 +336,7 @@ async def configure_terminal(writer, reader, conf):
         cols, rows = default_cols, default_rows
         writer.write(f"Invalid size; using {cols}x{rows}.\r\n")
     default_profile = writer.profile if writer.profile != "dumb" else detect_profile(writer.get_extra_info("TERM", ""))
+    if writer.line_mode:default_profile+="-line"
     writer.write(f"Terminal type (dumb/vt52/ansi/osborne/ansi-redraw/vt52-redraw; -line for Enter) [{default_profile}]: ")
     await writer.drain()
     profile = (await read_line_custom(writer, reader)).strip().lower() or default_profile
@@ -375,7 +377,10 @@ async def configure_terminal(writer, reader, conf):
     writer.hd_pictures=term_name=="ANSI-NIC-WEB-LOW"
     writer.write(picture_status(writer)+"\r\n")
     writer.write("\r\nCommands: :help :morehelp :web :ai :term :quit\r\n")
-    writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n\r\n")
+    writer.write(f"Article wrapping: {writer.width}, page_size: {writer.body_rows}\r\n"
+                 "Read: h/l page, j/k select, Enter open, q back, w Wiki, r redraw.\r\n"
+                 +("Keys require Enter in line mode.\r\n" if line_mode else "If keys require Enter, use :term and choose a -line type.\r\n")
+                 +"\r\n")
     await writer.drain()
     return enc, writer.width, writer.body_rows
 
@@ -607,8 +612,9 @@ async def paginate_article(
                 for line in page_lines:
                     writer.write(line + "\r\n")
                 await send_pending_picture(writer,reader,picture_state)
-                writer.footer(f"Page {page_index+1}/{total_pages} h/l:page j/k:link t:TOC q/w:exit s/d/f:find r:redraw"
-                              f"{' a:AI' if conf['AI_ACTIVATED'] else ''} i:image {digit_buffer}")
+                writer.footer((f"Page {page_index+1}/{total_pages} h/l j/k q/w r t s/d/f" if writer.width<30 else
+                               f"Page {page_index+1}/{total_pages} h/l:page j/k:link t:TOC q/w:exit s/d/f:find r:redraw")
+                              + f"{' a:AI' if conf['AI_ACTIVATED'] else ''} i:image {digit_buffer}")
                 await writer.drain()
             except (BrokenPipeError, ConnectionError):
                 return False
@@ -914,7 +920,9 @@ async def browse_web(conf, writer, reader, query, line_width, page_size):
     quote_data=await quote_task if quote_task else None
     # An asset chart remains discoverable even if the quote service is temporarily down.
     if not sources and not hint:
-        if mode in ("pubmed","science","oa","arxiv","paper","arxiv-id"):
+        if query.strip().lower().startswith(("https://","http://")):
+            writer.write("Could not retrieve this URL. It may be blocked, unavailable or unsupported.\r\n")
+        elif mode in ("pubmed","science","oa","arxiv","paper","arxiv-id"):
             writer.write("No matching records returned (or index unavailable). Try fewer terms.\r\n")
         else:
             writer.write("No matching records returned. Try fewer search terms, :library or a direct URL.\r\n")
@@ -1481,7 +1489,7 @@ async def select_option(options, writer, reader, page_size, prompt, previous_pag
                 suffix=suffixes[i] if suffixes and not is_toc else ""
                 writer.write(result_row(writer,i,i==sel_idx,display_options[i],suffix)+"\r\n")
             if action_keys:
-                writer.footer(f"Page {page_idx+1}/{total_pages} j/k f:send t:tiny g:huge Enter:{action_enter} q/w r h/l {digits}")
+                writer.footer(f"Page {page_idx+1}/{total_pages} q/w r h/l j/k f:send t:tiny g:huge Enter:{action_enter} {digits}")
             else:
                 writer.footer(f"Page {page_idx+1}/{total_pages} h/l:page j/k:select Enter:go q/w:exit r:redraw"
                               f"{' t:TOC' if is_toc else ''} {digits}")
@@ -2338,6 +2346,10 @@ async def run_shell(reader, writer):
             cmd = line.strip()
             if cmd == "":
                 await show_home(writer)
+                continue
+            if shell_mode=="wiki" and stray_navigation(cmd):
+                writer.write("Already at Wiki>. Type a topic or :help.\r\n")
+                await writer.drain()
                 continue
             if cmd.lower() in (":history",":again"):
                 if not history.entries:

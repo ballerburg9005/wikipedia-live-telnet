@@ -411,7 +411,7 @@ class ResearchService:
                     return await asyncio.wait_for(read_feed(term), 18)
                 if mode == "news":
                     query = term + " news"
-                sources = await asyncio.wait_for(retrieve(query), 30)
+                sources = await asyncio.wait_for((retrieve(query, report_failure=True) if re.search(r"https?://",query,re.I) or re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:/[^\s]*)?",query.strip()) else retrieve(query)), 30)
                 if not sources and not re.search(r"https?://|\b(news|latest|recent|today|updates|current)\b", query, re.I):
                     # A blocked web search should not fabricate results. Offer
                     # clearly labeled encyclopedic evidence and external links

@@ -71,7 +71,7 @@ class Terminal:
     @property
     def body_rows(self):
         # Reserve a blank + wrapped command footer on 40-column devices.
-        longest = "Page 99999/99999 h/l:page j/k:link t:TOC q/w:exit s/d/f:find r:redraw a:AI 999999"
+        longest = "Page 99999/99999 h/l:page j/k:link t:TOC q/w:exit s/d/f:find r:redraw a:AI i:image 999999"
         return max(1, self.rows - max(4 if self.width < 40 else 2, 1 + len(textwrap.wrap(longest, self.width))))
 
     def is_closing(self):
@@ -242,6 +242,9 @@ class Keyboard:
         if value.startswith("\x1b"):
             return {"\x1bA": "k", "\x1bB": "j", "\x1bC": "l", "\x1bD": "h",
                     "\x1b[A": "k", "\x1b[B": "j", "\x1b[C": "l", "\x1b[D": "h", "\x1bOA":"k", "\x1bOB":"j", "\x1bOC":"l", "\x1bOD":"h"}.get(value, "\x1b")
+        if value and set(value.lower()) <= {"q","w"}:
+            # Treat a repeated/mixed exit command as one navigation event.
+            return "w" if "w" in value.lower() else "q"
         return value[0].lower() if len(value) == 1 else "\x1b"
 
 async def read_key(reader, immediate_digits=()):

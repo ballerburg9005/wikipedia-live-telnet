@@ -507,6 +507,10 @@ def headline_query(title):
 async def article_page(session, item, original_title=None):
     """Only public article HTML. Do not treat consent/login/JS shells as text."""
     try:
+        from retrieval import public_wiki_page
+        try:native=await asyncio.wait_for(public_wiki_page(session,item),4)
+        except (ValueError,aiohttp.ClientError,asyncio.TimeoutError,TypeError):native=None
+        if native:return native
         raw,final=await fetch(session,item.url)
         title,body=await asyncio.to_thread(extract_text,raw,"",18000)
         from retrieval import section_url

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
 from dataclasses import dataclass, field
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit, unquote
 import aiohttp
 from bs4 import BeautifulSoup
 
@@ -216,7 +216,7 @@ def parse_results(html):
         seen.add(url)
         snippet = item.select_one(".result__snippet")
         results.append(Source(link.get_text(" ", strip=True)[:150], url,
-                              snippet.get_text(" ", strip=True)[:700] if snippet else "", snippet_only=True))
+                              snippet.get_text(" ", strip=True)[:700] if snippet else link.get_text(" ", strip=True)[:150], snippet_only=True))
         if len(results) >= MAX_CANDIDATES:
             break
     return results
@@ -237,7 +237,8 @@ def parse_lite(html):
             if nextrow:
                 node=nextrow.select_one(".result-snippet")
                 if node:snippet=node.get_text(" ",strip=True)
-        result.append(Source(a.get_text(" ",strip=True)[:300],url,snippet[:700],snippet_only=True))
+        title=a.get_text(" ",strip=True)[:300]
+        if title:result.append(Source(title,url,snippet[:700] or title,snippet_only=True,priority=2))
     return result
 
 def parse_wiby(raw):
@@ -307,7 +308,7 @@ def parse_bing(html):
         seen.add(url)
         snippet = item.select_one(".b_caption p") or item.find("p")
         results.append(Source(link.get_text(" ", strip=True)[:150], url,
-                              snippet.get_text(" ", strip=True)[:700] if snippet else "", snippet_only=True))
+                              snippet.get_text(" ", strip=True)[:700] if snippet else link.get_text(" ", strip=True)[:150], snippet_only=True))
         if len(results) >= MAX_CANDIDATES:
             break
     return results
@@ -394,6 +395,7 @@ def relevance(source, query):
         if not re.search(r"\b(artificial general intelligence|artificial intelligence|AI|OpenAI|DeepMind|Anthropic|GPT(?:-\d+)?|LLM|large language model|machine learning|neural network|superintelligence|reasoning model|intelligent systems|ARC-AGI|Nvidia|AGI research|AGI development|AGI breakthrough)\b", finance, re.I):
             return 0
     title = set(re.findall(r"\w+", source.title.casefold()))
+    address = set(re.findall(r"\w+", unquote(source.url).casefold()))
     body = set(re.findall(r"\w+", source.text.casefold()))
     if "agi" in terms:
         terms.remove("agi")
@@ -404,10 +406,10 @@ def relevance(source, query):
         terms.add("agi")
     if not terms:
         return 1
-    matches = len(terms & (title | body))
-    if matches < (len(terms) if len(terms) <= 2 else max(2, (len(terms)+1)//2)):
+    matches = len(terms & (title | body | address))
+    if matches < (len(terms) if len(terms) <= 2 else max(2, (2*len(terms)+2)//3)):
         return 0
-    return 4*len(terms & title) + matches
+    return 4*len(terms & title) + matches + len(terms & address) + (3 if matches==len(terms) else 0)
 
 def feed_content(raw, base):
     """Readable paragraphs and links supplied by the feed itself, not fetched elsewhere."""
@@ -596,7 +598,70 @@ def deduplicate(sources, query, news=False):
         result.append(s)
     return result
 
-async def retrieve(query):
+async def public_wiki_page(session, source):
+    """Use the host's public read-only MediaWiki API for known wiki hosts."""
+    url=validate_url(source.url)
+    parsed=urlsplit(url)
+    host=parsed.hostname or ""
+    if not host.endswith((".fandom.com",".wiki.gg")) or not parsed.path.startswith("/wiki/"):
+        return None
+    page=unquote(parsed.path[6:]).replace("_"," ")
+    if not page or len(page)>300:return None
+    endpoint="https://"+host+"/api.php"
+    raw,_=await fetch(session,endpoint,{"action":"parse","page":page,"prop":"text|displaytitle","redirects":"1","format":"json","formatversion":"2"})
+    doc=json.loads(raw)
+    if not isinstance(doc,dict) or not isinstance(doc.get("parse"),dict):return None
+    record=doc["parse"]
+    html=record.get("text","")
+    if isinstance(html,dict):html=html.get("*","")
+    if not isinstance(html,str) or not html:return None
+    def render():
+        soup=BeautifulSoup(html,"html.parser")
+        body=soup.select_one(".mw-parser-output") or soup
+        for tag in body.select("script,style,.mw-editsection,.reference,.navbox,.toc,.pi-image,.wikia-gallery"):tag.decompose()
+        # The wiki's infoboxes and tables often contain the most useful facts.
+        rows=[]
+        for tag in body.find_all(["h1","h2","h3","h4","p","li","dt","dd","tr","div"]):
+            if tag.name=="div" and "pi-data" not in tag.get("class",[]):continue
+            if tag.find_parent("tr") or tag.find_parent(class_="pi-data"):continue
+            if tag.name=="li" and tag.find_parent("li"):continue
+            if tag.name=="tr":
+                line=" | ".join(x.get_text(" ",strip=True) for x in tag.find_all(["th","td"],recursive=False))
+            else:line=tag.get_text(" ",strip=True)
+            line=re.sub(r"\s+"," ",line).strip()
+            if line and (not rows or rows[-1]!=line):rows.append(line)
+        text="\n".join(rows) or body.get_text(" ",strip=True)
+        return text[:18000],extract_links(str(body),url)
+    body,links=await asyncio.to_thread(render)
+    if not body:return None
+    from media_station import image_links
+    title=str(record.get("title") or page)
+    return Source(title+" | "+host,url,body,links,published=source.published,
+                  opened=True,images=await asyncio.to_thread(image_links,html,url),priority=source.priority)
+
+async def bounded_group(coros, seconds, defaults=None):
+    """Return completed results in order, even when another provider stalls."""
+    tasks=[asyncio.create_task(coro) for coro in coros]
+    if not tasks:return []
+    try:
+        done,pending=await asyncio.wait(tasks,timeout=seconds)
+        values=[]
+        for i,task in enumerate(tasks):
+            default=defaults[i] if defaults is not None else []
+            if task not in done or task.cancelled():values.append(default)
+            else:
+                try:values.append(task.result())
+                except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError):values.append(default)
+        return values
+    finally:
+        for task in tasks:
+            if not task.done():task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+
+def unavailable_page(source, message):
+    return Source(source.url[:150],source.url,message,opened=True,kind="unavailable")
+
+async def retrieve(query, report_failure=False):
     from singularity import is_dashboard,overview
     if is_dashboard(query.strip()) or query.strip().casefold().rstrip("/")=="singularity-index.org":
         return [overview()]
@@ -645,14 +710,14 @@ async def retrieve(query):
             if expanded_query(topic)!=topic:
                 searches.append(search(hn_endpoint,parse_hn,{"query":expanded_query(topic),"tags":"story","hitsPerPage":"30"}))
             searches.append(curated(query,news))
-            groups = await asyncio.gather(*searches)
+            groups = await bounded_group(searches,7.5)
             ranked=deduplicate([x for group in groups for x in group],query,news)
             # If providers are sparse or returned mostly category pages,
             # supplement with independent news/reference results.
             if len([item for item in ranked if not section_url(item.url)])<TARGET_RESULTS:
                 extra=[search("https://news.google.com/rss/search",parse_feed,{"q":expanded,"hl":"en-US","gl":"US","ceid":"US:en"})]
                 if not news:extra.append(wiki_evidence(expanded))
-                groups.extend(await asyncio.gather(*extra))
+                groups.extend(await bounded_group(extra,3))
             ranked=deduplicate([x for group in groups for x in group],query,news)
             # Prefer concrete article/document URLs; leave a bounded budget
             # to resolve category links instead of returning teaser pages.
@@ -667,6 +732,12 @@ async def retrieve(query):
             if not direct and urlsplit(source.url).hostname == "news.google.com":
                 return source
             try:
+                validate_url(source.url)
+                try:
+                    native=await asyncio.wait_for(public_wiki_page(session,source),4)
+                except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError):
+                    native=None
+                if native:return native
                 html, final = await asyncio.wait_for(fetch(session, source.url),7)
                 if direct and re.match(r"\s*(?:<\?xml[^>]*>\s*)?<(?:rss|feed|rdf:RDF)\b",html,re.I):
                     feed_entries=parse_feed(html,final,limit=20)
@@ -675,7 +746,7 @@ async def retrieve(query):
                                       [(entry.title,entry.url) for entry in feed_entries],opened=True)
                 title, body = await asyncio.to_thread(extract_text, html, "", 18000)
                 if generic_page(final,title,body) or re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
-                    return source if not direct and not section_url(source.url) else None
+                    return source if not direct and not section_url(source.url) else (unavailable_page(source,"Website returned a login, consent, or access-block page; article text unavailable.") if report_failure and direct else None)
                 if not direct and section_url(final):
                     # A general site-search homepage is a legitimate
                     # navigation result, unlike a feed headline pointing there.
@@ -704,7 +775,7 @@ async def retrieve(query):
                                   links,opened=True)
                 candidate = Source(title or source.title, final, body, published=await asyncio.to_thread(extract_published,html) or source.published, publisher=source.publisher, publisher_url=source.publisher_url, kind=source.kind, opened=True, priority=source.priority, feed_body=source.feed_body)
                 if not body or generic_page(final, title, body) or urlsplit(final).hostname == "news.google.com" or re.search(r"^(?:access denied|just a moment|checking your browser|enable javascript|subscribe to continue)",body,re.I):
-                    return source if not direct and not section_url(source.url) else None
+                    return source if not direct and not section_url(source.url) else (unavailable_page(source,"The website did not return readable article text.") if report_failure and direct else None)
                 if not direct and not relevance(candidate, query):
                     # Redirected to an unrelated article (rather than an
                     # inaccessible article); discard instead of preserving.
@@ -718,8 +789,16 @@ async def retrieve(query):
                 from media_station import image_links
                 candidate.images = await asyncio.to_thread(image_links, html, final)
                 return candidate
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                return source if not direct and not section_url(source.url) else None
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+                if not direct:return source if not section_url(source.url) else None
+                if report_failure:
+                    if isinstance(exc,aiohttp.ClientResponseError):
+                        message=f"Website returned HTTP {exc.status}. Article text unavailable."
+                    elif isinstance(exc,asyncio.TimeoutError):message="Website timed out. Article text unavailable."
+                    elif isinstance(exc,ValueError):message="URL rejected or unsupported. Only public HTTP(S) documents can be opened."
+                    else:message="Website connection failed. Article text unavailable."
+                    return unavailable_page(source,message)
+                return None
         # Limit simultaneous network fetches without reducing result quality.
         gate=asyncio.Semaphore(8)
         async def one(s,expand=True):
@@ -731,13 +810,16 @@ async def retrieve(query):
             deferred=[s for s in results if s not in eager and not section_url(s.url)]
             # Preserve the remaining result pool without waiting for every
             # publisher request. Opening a result fetches its page on demand.
-            enriched=list(await asyncio.gather(*(one(s) for s in eager)))+deferred
+            enriched=await bounded_group([one(s) for s in eager],4.5,[s if not section_url(s.url) else None for s in eager])+deferred
         if sections and not direct:
             known={item.url for item in enriched if item}
             additional=[item for item in deduplicate(sections,query,news) if item.url not in known][:8]
             enriched.extend(additional)
         if direct:
             return [s for s in enriched if s and s.text]+sections[:MAX_RESULTS]
+        # A provider may supply only a title and a valid target URL.
+        for s in enriched:
+            if s and not s.text and s.snippet_only:s.text=s.title
         results = deduplicate([s for s in enriched if s and s.text], query, news)[:MAX_RESULTS]
         for s in results:
             if s.snippet_only:

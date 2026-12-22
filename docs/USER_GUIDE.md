@@ -27,6 +27,14 @@ browser screen itself accepts keyboard input; click or tap it first.
 | `:disasters` | GDACS or configured ReliefWeb reports |
 | `:solar`, `:aurora`, `:spacealerts` | NOAA and AuroraWatch UK observations/alerts |
 
+Direct `:web` URLs use readable public HTML and supported native APIs.
+Fandom and wiki.gg article URLs use their public MediaWiki parse API when
+available. A failed public URL reports its connection/HTTP/content failure;
+a search excerpt is not a retrieved article. Search providers run within
+bounded time budgets, so a failed provider does not erase completed results.
+Sites requiring a login, disallowing the server, or returning only JavaScript
+may still be unavailable.
+
 Hacker News is available both in the general search results and through its own `:hn` station. Enter opens the submitted URL, and c opens its HN discussion when available. Threads retain commenter names, reply depth, public timestamps and links; the text view is bounded, and selected comments can be opened as subthreads. If a submitted article cannot be opened, the terminal labels the discussion instead of claiming to have read the original. HN comments are user opinions, not independently verified reporting.
 
 The curated index includes Hacker News, METR, LifeArchitect, Quanta, Nature,
@@ -266,6 +274,12 @@ for relay topology and efficient navigation.
   ANSI/VT52 selection blanks the screen, try r, the corresponding
   `-redraw` profile, or `dumb`. Unsupported Osborne hardware remains
   plain-text unless its client negotiates ANSI or VT52 addressing.
+- If the navigation footer is missing, use the actual visible text grid at
+  login or in `:term` (try 80x16 or 40x12 for a small window); do not enter
+  the pixel dimensions. On Windows 1.x or unknown clients try `dumb-line`,
+  then Enter after each key. `r` redraws the page. At the `Wiki>` prompt,
+  q/w and repeated combinations are ignored rather than searched; use
+  `:find Q` or `:find W` if you want those letters as article topics.
 - ASCII is safest on unknown hardware. Latin-1, CP437 and UTF-8 are
   available for appropriate terminals. Use `-line` if the client only sends
   input on Enter. See the [vintage hardware report](RETRO_TESTS.md).
