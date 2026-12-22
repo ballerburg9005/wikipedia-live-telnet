@@ -12,6 +12,7 @@ it was built for: display characters.
 | Interface | Address |
 | --- | --- |
 | Browser terminal + graphics monitor | **[telnet.wiki.gd](https://telnet.wiki.gd/)** |
+| CGA + MGA dual screen DOS version | **[telnet.wiki.gd](https://telnet.wiki.gd/dual)** |
 | Raw Telnet | `telnet telnet.wiki.gd 23` (alternative: `telnet telnet.wiki.gd 10023`) |
 | SIP audio laboratory | `telnet.wiki.gd:5068` (UDP, credentials required; [setup](tools/sip/README.md)) |
 
@@ -199,3 +200,7 @@ GPLv3. Contributions welcome.
 
 
 **Dual-display PC laboratory:** [boot PC-88, an emulated IBM PC 5150 with MDA+CGA and FreeDOS](https://telnet.wiki.gd/dual) or [download NICDUAL.COM](clients/retro/bin/NICDUAL.COM). All images traverse the emulated serial adapter at the selected 300–9600 bps rate (default 1200, with historical era labels) and are decoded by the real-mode DOS client into CGA video memory. Choose matched Terminus-derived character ROMs or period IBM MDA/CGA glyph reconstructions (default) before dialing. Use t for an economical 160x100 frame or f/g for full 320x200. Toggle CRT scanlines independently. WebP is available on the separate regular browser terminal, not the DOS laboratory.
+
+<img width="1904" height="758" alt="1797902036" src="https://github.com/user-attachments/assets/c07f2152-bae5-49b9-a6ab-1c83382f34bf" />
+
+<img width="1903" height="761" alt="1797902004" src="https://github.com/user-attachments/assets/2a5c37e0-5041-4e97-a0e3-0edbef0c07fc" />
