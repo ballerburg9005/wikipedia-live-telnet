@@ -34,7 +34,7 @@ Use `:index` to browse the Singularity Index public datasets, or `:index tokens`
 
 ### Observatory
 
-- `:weather Duisburg, Germany`: forecast, wind direction/gusts, current model conditions. Press `i` for radar, `u` for wind, or `m` for forecast maps.
+- `:weather NY`: forecast, wind direction/gusts, current model conditions. Press `i` for radar, `u` for wind, or `m` for forecast maps.
 - `:radar Madrid, Spain`: RainViewer precipitation observations; `p/n` older/newer frame, `z` scale, `m` forecast maps.
 - `:forecast Berlin`: next 24 hours of modeled cloud cover, hourly precipitation and wind arrows; `p/n` time, `z` scale, `u` arrows.
 - `:wind Madrid` or `:windy Madrid`: hourly Open-Meteo wind and gusts, precipitation chart and `m` regional wind field; direct Windy map URL.
