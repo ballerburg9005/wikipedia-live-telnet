@@ -54,7 +54,7 @@ function modemService(){
 function poll(){
   try{
     if(!registered){
-      port=typeof Component!=="undefined"?Component.getComponentByID("winpc.com1",false):null;
+      port=typeof Component!=="undefined"?Component.getComponentByID("ibm5160-cga-win101.com1",false):null;
       if(port?.flags.powered){
         if(!port.addNumber("5550100",modemService()))throw Error("COM1 modem unavailable");
         registered=true;status("READY / DIAL 555-0100");

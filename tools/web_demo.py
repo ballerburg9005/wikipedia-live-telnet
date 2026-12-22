@@ -187,7 +187,7 @@ class Demo:
         # or cache the proprietary software on the NIC server.
         return web.FileResponse(ASSETS/name,headers={
             "Cache-Control":"no-cache","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",
-            "Content-Security-Policy":"default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://www.pcjs.org https://harddisks.pcjs.org; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+            "Content-Security-Policy":"default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://www.pcjs.org https://harddisks.pcjs.org https://diskettes.pcjs.org; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         })
 
     async def win1_socket(self, request):
