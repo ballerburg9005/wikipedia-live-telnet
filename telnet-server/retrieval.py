@@ -51,6 +51,10 @@ def public_ip(address):
         return False
 
 def validate_url(url):
+    # urlsplit silently removes some raw control characters. Reject them
+    # before parsing, rather than passing an ambiguous URL to the client.
+    if not isinstance(url,str) or any(ord(c)<=0x20 or ord(c)==0x7f for c in url) or "\\" in url:
+        raise ValueError("Invalid whitespace or control characters in URL")
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("Only public HTTP(S) URLs are permitted")
