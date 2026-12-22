@@ -278,3 +278,8 @@ Or dial ATDTtelnet.wiki.gd:23 directly. On dialers accepting digits only, the cu
 - The offline physical serial fixture is available to owners of genuine
   hardware. None of the modeled-peripheral tests certifies a particular
   physical UART, cable, modem, graphics-card revision or CP/M BIOS.
+- On the deployed ARM64 1.2.27 server, actual TCP Telnet login and BTC
+  chart requests produced a 1,395-character Sixel and a 2,769-character
+  CompuServe RLE raster. Both Telnet ports and the web version were
+  checked after the live update. This verifies emitted bytes, not a
+  physical packet driver or display.

@@ -1,0 +1,32 @@
+name: Rebuild and exercise native vintage clients
+on:
+  push:
+    paths:
+      - 'clients/retro/**'
+      - '.github/workflows/native-retro.yml'
+  pull_request:
+    paths:
+      - 'clients/retro/**'
+      - '.github/workflows/native-retro.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    container: debian:bookworm-slim
+    timeout-minutes: 15
+    steps:
+      - name: Install native cross-compilers and CPU test engines
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates make gcc libc6-dev cc65 sdcc nasm python3 python3-distutils python3-unicorn libz80ex-dev
+      - uses: actions/checkout@v4
+      - name: Rebuild actual COM, PRG, AS, XEX and TAP binaries
+        working-directory: clients/retro
+        run: |
+          make -B all
+          (cd bin && sha256sum -c SHA256SUMS)
+      - name: Exercise actual CPU binaries and shared wire decoder
+        working-directory: clients/retro
+        run: make test test-dos test-dual
